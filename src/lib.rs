@@ -1,0 +1,53 @@
+#[cfg(feature = "ui")]
+mod documents;
+pub mod server;
+pub mod share;
+mod tls;
+#[cfg(feature = "ui")]
+mod ui;
+#[cfg(any(feature = "ui", test))]
+mod updates;
+
+#[cfg(feature = "ui")]
+use std::path::PathBuf;
+
+#[cfg(feature = "ui")]
+fn launch(dir: PathBuf, options: eframe::NativeOptions) -> eframe::Result<()> {
+    eframe::run_native(
+        "EMWebShare",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::Dashboard::new(cc, dir)?))),
+    )
+}
+
+#[cfg(all(feature = "ui", not(target_os = "android")))]
+pub fn desktop() -> eframe::Result<()> {
+    let dir = directories::ProjectDirs::from("", "FC", "EMWebShare").ok_or_else(|| {
+        eframe::Error::AppCreation(std::io::Error::other("No application data directory").into())
+    })?;
+    launch(
+        dir.data_local_dir().into(),
+        eframe::NativeOptions {
+            viewport: eframe::egui::ViewportBuilder::default()
+                .with_inner_size([780., 680.])
+                .with_min_inner_size([320., 420.]),
+            ..Default::default()
+        },
+    )
+}
+
+#[cfg(all(feature = "ui", target_os = "android"))]
+#[no_mangle]
+fn android_main(app: android_activity::AndroidApp) {
+    if let Some(dir) = app.internal_data_path() {
+        if let Err(e) = launch(
+            dir,
+            eframe::NativeOptions {
+                android_app: Some(app),
+                ..Default::default()
+            },
+        ) {
+            eprintln!("{e}");
+        }
+    }
+}

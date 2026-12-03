@@ -1,0 +1,249 @@
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::{Arc, OnceLock},
+};
+use tempfile::{NamedTempFile, TempDir};
+use tokio::sync::broadcast;
+
+pub type Shared = Arc<Room>;
+
+pub struct Incoming {
+    room: Shared,
+    name: String,
+    loaded: u64,
+    last_update: std::time::Instant,
+    total: u64,
+}
+
+impl Incoming {
+    pub fn new(room: Shared, name: String, total: u64) -> Self {
+        Self {
+            room,
+            name,
+            total,
+            loaded: 0,
+            last_update: std::time::Instant::now(),
+        }
+    }
+
+    pub fn advance(&mut self, bytes: usize) {
+        self.loaded += bytes as u64;
+        if self.last_update.elapsed() >= std::time::Duration::from_millis(250) {
+            self.notify(false);
+            self.last_update = std::time::Instant::now();
+        }
+    }
+
+    fn notify(&self, done: bool) {
+        if self.room.events.receiver_count() == 0 {
+            return;
+        }
+        let payload = serde_json::json!({"filename": self.name, "loaded": self.loaded, "total": self.total, "done": done});
+        let _ = self
+            .room
+            .events
+            .send(("upload_progress", payload.to_string()));
+    }
+}
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        self.notify(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn collision_does_not_overwrite_or_escape_the_room() {
+        let parent = tempfile::tempdir().unwrap();
+        let room = Room::new(parent.path()).unwrap();
+        for bytes in [b"one", b"two"] {
+            let mut file = room.staging().unwrap();
+            file.write_all(bytes).unwrap();
+            room.publish("../report.txt", file).unwrap();
+        }
+        let original = room.file("report.txt").unwrap();
+        let other = room.file("report (2).txt").unwrap();
+        assert_eq!(std::fs::read(original.path()).unwrap(), b"one");
+        assert_eq!(std::fs::read(other.path()).unwrap(), b"two");
+        assert!(room.file("../report.txt").is_none());
+    }
+
+    #[test]
+    fn snapshot_is_reused_until_the_catalog_changes() {
+        let parent = tempfile::tempdir().unwrap();
+        let room = Room::new(parent.path()).unwrap();
+        let empty = room.snapshot();
+        room.publish("photo.jpg", room.staging().unwrap()).unwrap();
+        let published = room.snapshot();
+        assert!(empty.is_empty());
+        assert_eq!(published.len(), 1);
+        assert!(Arc::ptr_eq(&published, &room.snapshot()));
+        room.remove("photo.jpg");
+        assert!(room.snapshot().is_empty());
+        assert_eq!(published[0].name, "photo.jpg");
+    }
+
+    #[test]
+    fn chat_cursor_survives_eviction() {
+        let parent = tempfile::tempdir().unwrap();
+        let room = Room::new(parent.path()).unwrap();
+        for i in 0..501 {
+            room.post(Draft {
+                username: String::new(),
+                message: i.to_string(),
+            })
+            .unwrap();
+        }
+        assert_eq!(room.history(0).1.len(), 500);
+        assert_eq!(room.history(500).1[0].id, 501);
+        assert!(room.history(501).1.is_empty());
+    }
+}
+
+#[derive(Clone, Serialize)]
+pub struct Entry {
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Message {
+    pub username: String,
+    pub message: String,
+    pub time: String,
+    pub id: u64,
+}
+
+#[derive(Deserialize)]
+pub struct Draft {
+    #[serde(default)]
+    pub username: String,
+    pub message: String,
+}
+
+pub struct Room {
+    dir: TempDir,
+    files: RwLock<Catalog>,
+    chat: RwLock<(u64, VecDeque<Message>)>,
+    pub events: broadcast::Sender<(&'static str, String)>,
+}
+
+#[derive(Default)]
+struct Catalog {
+    entries: BTreeMap<String, (Entry, Arc<NamedTempFile>)>,
+    snapshot: OnceLock<Arc<[Entry]>>,
+}
+
+impl Room {
+    #[cfg(all(feature = "ui", not(target_os = "android")))]
+    pub(crate) fn is_private_path(&self, path: &std::path::Path) -> bool {
+        let Some(data_dir) = self.dir.path().parent().and_then(|p| p.parent()) else {
+            return false;
+        };
+        path.starts_with(data_dir)
+    }
+
+    pub fn new(parent: &std::path::Path) -> anyhow::Result<Shared> {
+        std::fs::create_dir_all(parent)?;
+        Ok(Arc::new(Self {
+            dir: tempfile::tempdir_in(parent)?,
+            files: Default::default(),
+            chat: Default::default(),
+            events: broadcast::channel(128).0,
+        }))
+    }
+
+    pub fn staging(&self) -> std::io::Result<NamedTempFile> {
+        NamedTempFile::new_in(self.dir.path())
+    }
+
+    pub fn publish(&self, name: &str, file: NamedTempFile) -> anyhow::Result<()> {
+        let name = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+        anyhow::ensure!(
+            !name.is_empty() && name != "." && name != ".." && !name.chars().any(char::is_control),
+            "Invalid filename"
+        );
+        let size = file.as_file().metadata()?.len();
+        let mut files = self.files.write();
+        let mut unique = name.to_owned();
+        let mut n = 2;
+        while files.entries.contains_key(&unique) {
+            let path = std::path::Path::new(name);
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            unique = format!("{stem} ({n})");
+            if let Some(ext) = path.extension() {
+                unique.push('.');
+                unique.push_str(&ext.to_string_lossy());
+            }
+            n += 1;
+        }
+        files.snapshot.take();
+        files.entries.insert(
+            unique.clone(),
+            (Entry { name: unique, size }, Arc::new(file)),
+        );
+        drop(files);
+        let _ = self.events.send(("file_added", "{}".into()));
+        Ok(())
+    }
+
+    pub fn list(&self) -> Vec<Entry> {
+        self.snapshot().to_vec()
+    }
+    pub fn snapshot(&self) -> Arc<[Entry]> {
+        let files = self.files.read();
+        files
+            .snapshot
+            .get_or_init(|| files.entries.values().map(|(e, _)| e.clone()).collect())
+            .clone()
+    }
+    pub fn file(&self, name: &str) -> Option<Arc<NamedTempFile>> {
+        self.files.read().entries.get(name).map(|(_, f)| f.clone())
+    }
+    pub fn remove(&self, name: &str) {
+        let mut files = self.files.write();
+        let Some(removed) = files.entries.remove(name) else {
+            return;
+        };
+        files.snapshot.take();
+        drop(files);
+        drop(removed);
+        let _ = self.events.send(("file_deleted", "{}".into()));
+    }
+    pub fn post(&self, draft: Draft) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !draft.message.trim().is_empty() && draft.message.len() <= 65536,
+            "Message must be between 1 and 65536 bytes"
+        );
+        let now =
+            time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+        let mut history = self.chat.write();
+        history.0 += 1;
+        let msg = Message {
+            id: history.0,
+            time: format!("{:02}:{:02}", now.hour(), now.minute()),
+            username: draft.username.trim().chars().take(50).collect(),
+            message: draft.message,
+        };
+        let json = serde_json::to_string(&msg)?;
+        history.1.push_back(msg);
+        if history.1.len() > 500 {
+            history.1.pop_front();
+        }
+        let _ = self.events.send(("chat_message", json));
+        Ok(())
+    }
+    pub fn history(&self, offset: u64) -> (u64, Vec<Message>) {
+        let history = self.chat.read();
+        let unseen = history.0.saturating_sub(offset).min(history.1.len() as u64) as usize;
+        let start = history.1.len() - unseen;
+        (history.0, history.1.range(start..).cloned().collect())
+    }
+}

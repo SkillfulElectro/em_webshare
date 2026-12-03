@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
+  <defs>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="1.5" result="coloredBlur"/>
+      <feMerge>
+        <feMergeNode in="coloredBlur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="32" height="32" fill="#0a0a0a"/>
+  <text x="16" y="24" fill="#00ff41" font-family="sans-serif" font-weight="bold" font-size="22" text-anchor="middle" filter="url(#glow)">E</text>
+</svg>

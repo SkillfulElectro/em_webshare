@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' version '8.7.3' }
+
+android {
+    namespace 'com.FC.EmWebShare'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.FC.EmWebShare'
+        minSdk 24
+        targetSdk 35
+        versionCode (System.getenv('EMWS_ANDROID_CODE') ?: '1').toInteger()
+        versionName System.getenv('EMWS_VERSION') ?: '1.0.0'
+        ndk { abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64' }
+    }
+}

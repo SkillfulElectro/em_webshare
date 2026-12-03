@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EMWebShare | File Transfer</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+</head>
+<body>
+
+    <!-- Password Modal -->
+    <div id="password-modal" class="modal">
+        <div class="modal-content">
+            <h2>Enter Password</h2>
+            <div style="display:flex;align-items:center;">
+                <input type="password" id="password-input" class="modal-input" placeholder="Password"/>
+                <button id="password-toggle" class="eye-btn"></button>
+            </div>
+            <p id="password-error" class="password-error">Incorrect password</p>
+            <div class="modal-buttons">
+                <button id="password-submit" class="btn-primary">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="background-glow"></div>
+
+    <div class="container">
+        <header>
+            <h1 class="glitch">EMWebShare</h1>
+            <p class="subtitle">file transfer &middot; receive &middot; chat</p>
+            <a href="/cert.crt" id="cert-download-link" class="cert-link">Download HTTPS Certificate</a>
+        </header>
+
+        <main class="combined-layout">
+
+            <!-- DOWNLOAD PANEL -->
+            <section id="receive" class="panel">
+                <div class="card download-section">
+                    <h2><span>&#11015;</span> AVAILABLE FOR DOWNLOAD</h2>
+                    <div id="download-list" class="list-container">
+                        <p class="empty-msg">No files shared yet.</p>
+                    </div>
+                    <!-- Download progress + incoming server uploads appear here -->
+                    <div id="download-progress-container"></div>
+                    <button id="refresh-btn" class="btn-primary">REFRESH LIST</button>
+                </div>
+            </section>
+
+            <!-- UPLOAD PANEL -->
+            <section id="send" class="panel">
+                <div class="card upload-section">
+                    <h2><span>&#11014;</span> UPLOAD TO DEVICE</h2>
+                    <div id="drop-area">
+                        <p>Drag &amp; Drop files here or</p>
+                        <input type="file" id="file-input" multiple hidden>
+                        <input type="file" id="folder-input" webkitdirectory multiple hidden>
+                        <button id="browse-btn" class="btn-primary">BROWSE FILES</button>
+                        <button id="folder-btn" class="btn-secondary" hidden>SELECT FOLDER</button>
+                    </div>
+                    <div id="upload-progress-container"></div>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <div id="notification-container"></div>
+
+    <!-- FIXED CHAT PANEL -->
+    <div id="chat-panel">
+        <div id="chat-toggle">
+            <div id="chat-toggle-inner">
+                <span id="chat-toggle-title">💬 &nbsp;CHAT</span>
+                <span id="chat-chevron" class="open">&#9660;</span>
+            </div>
+        </div>
+        <div id="chat-body">
+            <div id="chat-inner">
+                <!-- Username row -->
+                <div id="chat-user-row">
+                    <input id="chat-username-input" type="text"
+                           placeholder="Username (optional)"
+                           maxlength="50" autocomplete="off" spellcheck="false"/>
+                    <button id="chat-set-btn">SET</button>
+                </div>
+                <!-- Messages -->
+                <div id="chat-messages"></div>
+                <!-- Input -->
+                <div id="chat-input-row">
+                    <textarea id="chat-input" rows="1"
+                              placeholder="Type a message&hellip; (Shift+Enter for new line)"
+                              autocomplete="off" spellcheck="true"></textarea>
+                    <button id="chat-send-btn" title="Send">&#10148;</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="scripts.js"></script>
+</body>
+</html>

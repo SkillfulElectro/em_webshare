@@ -1,3 +1,8 @@
 em_webshare
 em_webshare.exe
 *.apk
+/target/
+/android/.gradle/
+/android/app/build/
+/android/app/src/main/jniLibs/
+/android/local.properties

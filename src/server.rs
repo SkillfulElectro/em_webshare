@@ -1,0 +1,295 @@
+use crate::share::{Draft, Shared};
+use axum::{
+    body::Body,
+    extract::{DefaultBodyLimit, Multipart, Query, Request, State},
+    http::{header, StatusCode},
+    middleware::{self, Next},
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        IntoResponse, Response,
+    },
+    routing::{get, post},
+    Json, Router,
+};
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+use serde::Deserialize;
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::io::AsyncWriteExt;
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
+
+#[derive(Clone)]
+struct Api {
+    room: Shared,
+    password: Arc<str>,
+    token: String,
+    https: bool,
+    pem: Arc<str>,
+    failures: Arc<parking_lot::Mutex<HashMap<IpAddr, Instant>>>,
+}
+
+#[derive(Default, Deserialize)]
+struct Params {
+    file: Option<String>,
+    #[serde(default)]
+    offset: u64,
+}
+
+async fn guard(State(api): State<Api>, req: Request, next: Next) -> Response {
+    let cookie = req
+        .headers()
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let authorized = cookie
+        .split(';')
+        .any(|pair| pair.trim().strip_prefix("emws=") == Some(api.token.as_str()));
+    if !api.password.is_empty() && !authorized {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    next.run(req).await
+}
+
+async fn upload(
+    State(api): State<Api>,
+    headers: axum::http::HeaderMap,
+    mut form: Multipart,
+) -> Result<StatusCode, StatusCode> {
+    let mut field = form
+        .next_field()
+        .await
+        .map_err(|_| StatusCode::BAD_REQUEST)?
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let name = field.file_name().ok_or(StatusCode::BAD_REQUEST)?.to_owned();
+    let total = headers
+        .get("x-file-size")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_default();
+    let mut progress = crate::share::Incoming::new(api.room.clone(), name.clone(), total);
+    let file = api
+        .room
+        .staging()
+        .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
+    let mut output = tokio::io::BufWriter::with_capacity(
+        256 * 1024,
+        tokio::fs::File::from_std(
+            file.reopen()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        ),
+    );
+    while let Some(chunk) = field.chunk().await.map_err(|_| StatusCode::BAD_REQUEST)? {
+        output
+            .write_all(&chunk)
+            .await
+            .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
+        progress.advance(chunk.len());
+    }
+    output
+        .flush()
+        .await
+        .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
+    drop(output);
+    api.room
+        .publish(&name, file)
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    Ok(StatusCode::CREATED)
+}
+
+async fn download(
+    State(api): State<Api>,
+    Query(params): Query<Params>,
+    req: Request,
+) -> Result<Response, StatusCode> {
+    let name = params.file.ok_or(StatusCode::BAD_REQUEST)?;
+    let file = api.room.file(&name).ok_or(StatusCode::NOT_FOUND)?;
+    let mut res = ServeFile::new(file.path())
+        .oneshot(req)
+        .await
+        .unwrap()
+        .map(Body::new);
+    res.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        format!(
+            "attachment; filename*=UTF-8''{}",
+            utf8_percent_encode(&name, NON_ALPHANUMERIC)
+        )
+        .parse()
+        .map_err(|_| StatusCode::BAD_REQUEST)?,
+    );
+    Ok(res)
+}
+
+async fn events(State(api): State<Api>) -> impl IntoResponse {
+    let mut rx = api.room.events.subscribe();
+    let stream = async_stream::stream! {
+        loop {
+            match rx.recv().await {
+                Ok((kind, data)) => yield Ok::<_, Infallible>(Event::default().event(kind).data(data)),
+                Err(_) => break,
+            }
+        }
+    };
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+async fn login(
+    State(api): State<Api>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
+    Json(password): Json<String>,
+) -> Response {
+    let now = Instant::now();
+    let mut failures = api.failures.lock();
+    failures.retain(|_, last| now.duration_since(*last) < Duration::from_secs(3));
+    if failures.contains_key(&peer.ip()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if password != api.password.as_ref() {
+        failures.insert(peer.ip(), now);
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let secure = if api.https { "; Secure" } else { "" };
+    let cookie = format!(
+        "emws={}; HttpOnly; SameSite=Strict; Path=/{secure}",
+        api.token
+    );
+    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response()
+}
+
+fn routes(api: Api) -> Router {
+    let protected = Router::new()
+        .route(
+            "/api/files",
+            get(|State(api): State<Api>| async move { Json(api.room.snapshot()) }),
+        )
+        .route(
+            "/api/upload",
+            post(upload).layer(DefaultBodyLimit::disable()),
+        )
+        .route("/api/download", get(download))
+        .route("/api/events", get(events))
+        .route(
+            "/api/chat",
+            post(
+                |State(api): State<Api>, Json(draft): Json<Draft>| async move {
+                    api.room
+                        .post(draft)
+                        .map(|_| StatusCode::CREATED)
+                        .map_err(|_| StatusCode::BAD_REQUEST)
+                },
+            )
+            .layer(DefaultBodyLimit::max(512 * 1024)),
+        )
+        .route(
+            "/api/chat/history",
+            get(
+                |State(api): State<Api>, Query(p): Query<Params>| async move {
+                    let (total, messages) = api.room.history(p.offset);
+                    Json(serde_json::json!({"messages": messages, "total": total}))
+                },
+            ),
+        )
+        .route_layer(middleware::from_fn_with_state(api.clone(), guard));
+    let mut app = Router::new().merge(protected);
+    for (path, mime, text) in [
+        (
+            "/",
+            "text/html; charset=utf-8",
+            include_str!("../web/index.html"),
+        ),
+        (
+            "/scripts.js",
+            "text/javascript; charset=utf-8",
+            include_str!("../web/scripts.js"),
+        ),
+        ("/styles.css", "text/css", include_str!("../web/styles.css")),
+        (
+            "/favicon.svg",
+            "image/svg+xml",
+            include_str!("../web/favicon.svg"),
+        ),
+    ] {
+        app = app.route(
+            path,
+            get(move || async move { ([(header::CONTENT_TYPE, mime)], text) }),
+        );
+    }
+    app.route("/api/login", post(login).layer(DefaultBodyLimit::max(4096)))
+        .route(
+            "/cert.crt",
+            get(|State(api): State<Api>| async move {
+                (
+                    [
+                        (header::CONTENT_TYPE, "application/x-x509-ca-cert"),
+                        (
+                            header::CONTENT_DISPOSITION,
+                            "attachment; filename=EMWebShare.crt",
+                        ),
+                    ],
+                    api.pem.to_string(),
+                )
+            }),
+        )
+        .with_state(api)
+}
+
+pub struct Running {
+    pub url: String,
+    pub handle: axum_server::Handle<SocketAddr>,
+    pub task: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+pub async fn start(
+    room: Shared,
+    dir: PathBuf,
+    port: u16,
+    https: bool,
+    password: String,
+) -> anyhow::Result<Running> {
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let ip = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+        .and_then(|s| {
+            s.connect((Ipv4Addr::new(192, 0, 2, 1), 9))?;
+            Ok(s.local_addr()?.ip())
+        })
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let (tls, pem) = crate::tls::prepare(&dir, ip).await?;
+    let service = routes(Api {
+        room,
+        password: password.into(),
+        token: uuid::Uuid::new_v4().to_string(),
+        https,
+        pem: pem.into(),
+        failures: Default::default(),
+    })
+    .into_make_service_with_connect_info::<SocketAddr>();
+    let handle = axum_server::Handle::new();
+    let control = handle.clone();
+    let task = tokio::spawn(async move {
+        if https {
+            axum_server::from_tcp_rustls(listener, tls)?
+                .handle(control)
+                .serve(service)
+                .await
+        } else {
+            axum_server::from_tcp(listener)?
+                .handle(control)
+                .serve(service)
+                .await
+        }
+    });
+    Ok(Running {
+        url: format!("{}://{ip}:{port}", if https { "https" } else { "http" }),
+        handle,
+        task,
+    })
+}

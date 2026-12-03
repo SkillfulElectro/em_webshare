@@ -1,0 +1,52 @@
+[package]
+name = "emwebshare"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "emwebshare"
+path = "src/main.rs"
+required-features = ["ui"]
+
+[features]
+default = ["ui"]
+ui = ["dep:eframe", "dep:rfd", "dep:directories", "dep:jni", "dep:android-activity", "dep:ndk-context", "dep:walkdir"]
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+semver = { version = "1", features = ["serde"] }
+anyhow = "1"
+async-stream = "0.3"
+axum = { version = "0.8", features = ["multipart"] }
+axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+eframe = { version = "=0.31.1", optional = true, default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "android-native-activity"] }
+parking_lot = "0.12"
+percent-encoding = "2"
+uuid = { version = "1", features = ["v4"] }
+rcgen = { version = "0.13", features = ["x509-parser"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+tempfile = "3"
+time = { version = "0.3", features = ["local-offset"] }
+tokio = { version = "1", features = ["fs", "io-util", "net", "rt-multi-thread", "sync", "time", "macros"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+walkdir = { version = "2", optional = true }
+directories = { version = "6", optional = true }
+rfd = { version = "0.15", optional = true, default-features = false, features = ["xdg-portal", "tokio"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", optional = true, features = ["native-activity"] }
+jni = { version = "0.21", optional = true }
+ndk-context = { version = "0.1", optional = true }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
