@@ -19,27 +19,58 @@ pub fn fingerprint(pem: &str) -> Result<String> {
         .join(":"))
 }
 
+type Authority = (String, String);
+
+fn read_ca(dir: &Path) -> Result<Option<Authority>> {
+    match fs::read(dir.join("authority.json")) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn write_ca(dir: &Path, replace: bool) -> Result<Authority> {
+    let key = KeyPair::generate()?;
+    let mut params = CertificateParams::default();
+    params.distinguished_name = DistinguishedName::new();
+    params
+        .distinguished_name
+        .push(DnType::CommonName, "EMWebShare local CA");
+    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+    let pair = (params.self_signed(&key)?.pem(), key.serialize_pem());
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(&serde_json::to_vec(&pair)?)?;
+    file.as_file().sync_all()?;
+    let path = dir.join("authority.json");
+    if replace {
+        file.persist(path)?;
+    } else if let Err(error) = file.persist_noclobber(path) {
+        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+            if let Some(existing) = read_ca(dir)? {
+                return Ok(existing);
+            }
+        }
+        return Err(error.into());
+    }
+    Ok(pair)
+}
+
+#[cfg(any(feature = "ui", test))]
+pub fn public_ca(dir: &Path) -> Result<Option<String>> {
+    Ok(read_ca(dir)?.map(|(certificate, _)| certificate))
+}
+
+#[cfg(any(feature = "ui", test))]
+pub fn generate_ca(dir: &Path, replace: bool) -> Result<String> {
+    Ok(write_ca(dir, replace)?.0)
+}
+
 pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<(RustlsConfig, String)> {
     fs::create_dir_all(dir)?;
-    let root_path = dir.join("authority.json");
-    let (pem, key): (String, String) = match fs::read(&root_path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let key = KeyPair::generate()?;
-            let mut params = CertificateParams::default();
-            params.distinguished_name = DistinguishedName::new();
-            params
-                .distinguished_name
-                .push(DnType::CommonName, "EMWebShare local CA");
-            params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-            params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
-            let pair = (params.self_signed(&key)?.pem(), key.serialize_pem());
-            let mut file = tempfile::NamedTempFile::new_in(dir)?;
-            file.write_all(&serde_json::to_vec(&pair)?)?;
-            file.persist_noclobber(root_path)?;
-            pair
-        }
-        Err(e) => return Err(e.into()),
+    let (pem, key) = match read_ca(dir)? {
+        Some(pair) => pair,
+        None => write_ca(dir, false)?,
     };
     let root_key = KeyPair::from_pem(&key)?;
     let issuer = CertificateParams::from_ca_cert_pem(&pem)?.self_signed(&root_key)?;
@@ -57,4 +88,17 @@ pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<(RustlsConfig, 
     )
     .await?;
     Ok((config, pem))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn rotation_replaces_trust_only_on_request() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let initial = generate_ca(dir.path(), false)?;
+    assert_eq!(generate_ca(dir.path(), false)?, initial);
+    let rotated = generate_ca(dir.path(), true)?;
+    assert_ne!(fingerprint(&initial)?, fingerprint(&rotated)?);
+    assert_eq!(public_ca(dir.path())?, Some(rotated.clone()));
+    assert_eq!(prepare(dir.path(), &[]).await?.1, rotated);
+    Ok(())
 }

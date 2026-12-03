@@ -5,6 +5,24 @@ use jni::{
 };
 use std::net::Ipv4Addr;
 
+static SAFE_INSETS: parking_lot::Mutex<[i32; 4]> = parking_lot::const_mutex([0; 4]);
+
+#[no_mangle]
+extern "system" fn Java_com_FC_EmWebShare_ShareActivity_safeInsetsChanged(
+    _: JNIEnv,
+    _: jni::objects::JClass,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+) {
+    *SAFE_INSETS.lock() = [left, top, right, bottom].map(|n| n.max(0));
+}
+
+pub fn safe_insets() -> [i32; 4] {
+    *SAFE_INSETS.lock()
+}
+
 fn with_activity<T>(f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T>) -> Result<T> {
     let ctx = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast())? };

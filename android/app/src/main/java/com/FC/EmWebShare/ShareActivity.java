@@ -5,6 +5,10 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Rect;
+import android.os.Build;
+import android.view.View;
+import android.view.WindowInsets;
 import android.net.Uri;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
@@ -29,7 +33,52 @@ public final class ShareActivity extends NativeActivity {
     static { System.loadLibrary("emwebshare"); }
     private static native void documentResult(int descriptor, String name);
     private static native void documentsFinished();
+    private static native void safeInsetsChanged(int left, int top, int right, int bottom);
     private static final int FILES = 41, FOLDER = 42, SAVE = 43;
+
+    @Override protected void onCreate(android.os.Bundle savedState) {
+        super.onCreate(savedState);
+        View decor = getWindow().getDecorView();
+        // Edge-to-edge windows can receive new insets without changing surface size.
+        decor.setOnApplyWindowInsetsListener((view, insets) -> {
+            updateSafeInsets(view, insets);
+            return view.onApplyWindowInsets(insets);
+        });
+        decor.requestApplyInsets();
+    }
+
+    @Override public void onGlobalLayout() {
+        super.onGlobalLayout();
+        View decor = getWindow().getDecorView();
+        WindowInsets insets = decor.getRootWindowInsets();
+        if (insets != null) updateSafeInsets(decor, insets);
+    }
+
+    private static void updateSafeInsets(View decor, WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
+                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            safeInsetsChanged(safe.left, safe.top, safe.right, safe.bottom);
+        } else {
+            // The visible frame is in screen coordinates; egui draws in window coordinates.
+            Rect visible = new Rect();
+            decor.getWindowVisibleDisplayFrame(visible);
+            int[] origin = new int[2];
+            decor.getLocationOnScreen(origin);
+            int left = Math.max(insets.getSystemWindowInsetLeft(), visible.left - origin[0]);
+            int top = Math.max(insets.getSystemWindowInsetTop(), visible.top - origin[1]);
+            int right = Math.max(insets.getSystemWindowInsetRight(), origin[0] + decor.getWidth() - visible.right);
+            int bottom = Math.max(insets.getSystemWindowInsetBottom(), origin[1] + decor.getHeight() - visible.bottom);
+            if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                left = Math.max(left, cutout.getSafeInsetLeft());
+                top = Math.max(top, cutout.getSafeInsetTop());
+                right = Math.max(right, cutout.getSafeInsetRight());
+                bottom = Math.max(bottom, cutout.getSafeInsetBottom());
+            }
+            safeInsetsChanged(left, top, right, bottom);
+        }
+    }
 
     public void copyShareText(String text) {
         runOnUiThread(() -> {

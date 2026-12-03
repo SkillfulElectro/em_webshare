@@ -13,7 +13,7 @@ enum Event {
     Connected(Peer, Vec<Entry>),
     Files(Vec<Entry>),
     History(History),
-    Sent,
+    Sent(String),
     Received,
 }
 
@@ -120,7 +120,10 @@ impl Connection {
                 self.messages
                     .drain(..self.messages.len().saturating_sub(500));
             }
-            Ok(Event::Sent) => {
+            Ok(Event::Sent(sent)) => {
+                if self.draft == sent {
+                    self.draft.clear();
+                }
                 self.notice = "Sent".into();
                 self.last_poll = None;
             }
@@ -160,7 +163,8 @@ impl Connection {
                 }
             });
             if self.address.trim().starts_with("http://") {
-                ui.checkbox(
+                crate::widgets::switch(
+                    ui,
                     &mut self.allow_plaintext,
                     "Allow unencrypted HTTP for this connection",
                 );
@@ -213,19 +217,21 @@ impl Connection {
                     });
                 }
             });
-            ui.label("Host chat");
-            ui.add(egui::TextEdit::singleline(&mut self.username).hint_text("Display name"));
-            ui.add(egui::TextEdit::singleline(&mut self.draft).hint_text("Message"));
-            if ui.button("Send message").clicked() && !self.draft.trim().is_empty() {
-                let (p, name, msg) = (peer.clone(), self.username.clone(), self.draft.clone());
-                self.run(rt, async move {
-                    p.post(&name, &msg).await?;
-                    Ok(Event::Sent)
-                });
-            }
         });
-        for msg in self.messages.iter().rev() {
-            ui.label(format!("{}  {}  {}", msg.time, msg.username, msg.message));
+        ui.separator();
+        ui.heading("Host chat");
+        crate::widgets::transcript(ui, &self.messages);
+        if crate::widgets::composer(
+            ui,
+            &mut self.username,
+            &mut self.draft,
+            self.pending.is_none(),
+        ) {
+            let (p, name, msg) = (peer.clone(), self.username.clone(), self.draft.clone());
+            self.run(rt, async move {
+                p.post(&name, &msg).await?;
+                Ok(Event::Sent(msg))
+            });
         }
         if self.pending.is_none()
             && self

@@ -1,7 +1,9 @@
 use crate::{
     documents::{self, Documents},
+    host_settings::HostSettings,
     server::{self, Running},
     share::{Draft, Room},
+    widgets::{self, card, switch, CYAN, GREEN},
 };
 use eframe::egui::{self, Color32, RichText};
 use std::{
@@ -10,22 +12,40 @@ use std::{
     time::Duration,
 };
 
-const MINT: Color32 = Color32::from_rgb(99, 227, 191);
-const CYAN: Color32 = Color32::from_rgb(87, 213, 248);
+struct PublicCertificate {
+    pem: String,
+    fingerprint: String,
+}
 
-fn card() -> egui::Frame {
-    egui::Frame::new()
-        .fill(Color32::from_rgb(18, 28, 38))
-        .inner_margin(14)
-        .corner_radius(12)
-        .stroke(egui::Stroke::new(1., Color32::from_rgb(44, 71, 86)))
+impl PublicCertificate {
+    fn new(pem: String) -> anyhow::Result<Self> {
+        Ok(Self {
+            fingerprint: crate::tls::fingerprint(&pem)?,
+            pem,
+        })
+    }
+}
+
+fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str, fingerprint: &str) {
+    ui.label("Compare this SHA-256 fingerprint on the other device:");
+    ui.add(egui::Label::new(RichText::new(fingerprint).monospace().color(CYAN)).wrap());
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Copy fingerprint").clicked() {
+            *notice = copy_text(ui, fingerprint);
+        }
+        if ui.button("Copy public CA certificate").clicked() {
+            *notice = copy_text(ui, pem);
+        }
+    });
 }
 
 pub struct Dashboard {
     logo: egui::TextureHandle,
     peer: crate::peer_ui::Connections,
     page: usize,
-    compact: bool,
+    settings: HostSettings,
+    certificate: anyhow::Result<Option<PublicCertificate>>,
+    confirm_rotation: bool,
     updates: crate::updates::Updates,
     docs: Arc<Documents>,
     notices: mpsc::Receiver<String>,
@@ -35,7 +55,6 @@ pub struct Dashboard {
     running: Option<Running>,
     port: String,
     password: String,
-    https: bool,
     message: String,
     username: String,
     tab: usize,
@@ -46,13 +65,7 @@ pub struct Dashboard {
 
 impl Dashboard {
     pub fn new(cc: &eframe::CreationContext<'_>, dir: PathBuf) -> anyhow::Result<Self> {
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = Color32::from_rgb(9, 15, 23);
-        visuals.hyperlink_color = CYAN;
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(31, 50, 63);
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(40, 79, 88);
-        visuals.selection.bg_fill = Color32::from_rgb(30, 95, 83);
-        cc.egui_ctx.set_visuals(visuals);
+        widgets::theme(&cc.egui_ctx);
         let icon = crate::icon();
         let image = egui::ColorImage::from_rgba_unmultiplied(
             [icon.width as usize, icon.height as usize],
@@ -63,6 +76,15 @@ impl Dashboard {
             .load_texture("emwebshare-logo", image, Default::default());
         let (tx, notices) = mpsc::channel();
         let room = Room::new(&dir.join("sessions"))?;
+        let (settings, notice) = match HostSettings::load(&dir) {
+            Ok(settings) => (settings, String::new()),
+            Err(e) => (
+                HostSettings::default(),
+                format!("Could not read host settings: {e}"),
+            ),
+        };
+        let certificate =
+            crate::tls::public_ca(&dir).and_then(|ca| ca.map(PublicCertificate::new).transpose());
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -75,7 +97,9 @@ impl Dashboard {
             logo,
             peer: Default::default(),
             page: 0,
-            compact: false,
+            settings,
+            certificate,
+            confirm_rotation: false,
             updates,
             docs: Arc::new(Documents { room, notices: tx }),
             notices,
@@ -83,13 +107,12 @@ impl Dashboard {
             runtime,
             starting: None,
             running: None,
-            port: "8000".into(),
+            port: settings.port.to_string(),
             password: String::new(),
-            https: true,
             message: String::new(),
             username: String::new(),
             tab: 0,
-            notice: String::new(),
+            notice,
             history: vec![],
             cursor: 0,
         })
@@ -98,12 +121,12 @@ impl Dashboard {
     fn connection(&mut self, ui: &mut egui::Ui) {
         if let Some(server) = &self.running {
             ui.label(
-                RichText::new(if self.https {
+                RichText::new(if self.settings.https {
                     "Sharing • HTTPS"
                 } else {
                     "Sharing • HTTP"
                 })
-                .color(MINT)
+                .color(GREEN)
                 .strong(),
             );
             for url in &server.urls {
@@ -117,15 +140,19 @@ impl Dashboard {
                 });
             }
             if server.urls.iter().all(|url| url.contains("://127.0.0.1:")) {
-                ui.weak("No LAN address found. Connect to Wi-Fi or Ethernet, then restart sharing.");
+                ui.weak(
+                    "No LAN address found. Connect to Wi-Fi or Ethernet, then restart sharing.",
+                );
             }
-            if self.https {
+            if self.settings.https {
                 ui.collapsing("Host certificate", |ui| {
-                    ui.label("CA fingerprint (SHA-256)");
-                    ui.monospace(&server.ca_fingerprint);
-                    if ui.button("Copy public CA certificate").clicked() {
-                        self.notice = copy_text(ui, &server.public_ca);
-                    }
+                    certificate_actions(
+                        ui,
+                        &mut self.notice,
+                        &server.public_ca,
+                        &server.ca_fingerprint,
+                    );
+                    ui.weak("Stop sharing to replace the certificate.");
                 });
             }
             if ui.button("Stop sharing").clicked() {
@@ -139,8 +166,14 @@ impl Dashboard {
         }
         ui.horizontal_wrapped(|ui| {
             ui.label("Port");
-            ui.add(egui::TextEdit::singleline(&mut self.port).desired_width(54.));
-            ui.checkbox(&mut self.https, "HTTPS");
+            if ui
+                .add(egui::TextEdit::singleline(&mut self.port).desired_width(58.))
+                .changed()
+            {
+                if let Ok(port) = self.port.parse() {
+                    self.settings.port = port;
+                }
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut self.password)
                     .password(true)
@@ -148,6 +181,15 @@ impl Dashboard {
                     .desired_width(145.),
             );
         });
+        switch(ui, &mut self.settings.https, "Use HTTPS");
+        if self.settings.https {
+            ui.collapsing("Host certificate", |ui| self.manage_certificate(ui));
+        } else {
+            ui.colored_label(
+                Color32::from_rgb(255, 198, 116),
+                "HTTP is unencrypted, including the room password.",
+            );
+        }
         if ui
             .add(
                 egui::Button::new(
@@ -155,7 +197,7 @@ impl Dashboard {
                         .color(Color32::BLACK)
                         .strong(),
                 )
-                .fill(MINT),
+                .fill(GREEN),
             )
             .clicked()
         {
@@ -165,16 +207,63 @@ impl Dashboard {
             };
             let (tx, rx) = mpsc::channel();
             self.starting = Some(rx);
+            self.confirm_rotation = false;
             let job = server::start(
                 self.docs.room.clone(),
                 self.dir.clone(),
                 port,
-                self.https,
+                self.settings.https,
                 self.password.clone(),
             );
             self.runtime.spawn(async move {
                 let _ = tx.send(job.await);
             });
+        }
+    }
+
+    fn manage_certificate(&mut self, ui: &mut egui::Ui) {
+        let exists = match &self.certificate {
+            Ok(Some(cert)) => {
+                certificate_actions(ui, &mut self.notice, &cert.pem, &cert.fingerprint);
+                true
+            }
+            Ok(None) => {
+                ui.weak(
+                    "A local CA is created the first time you share, or you can create it now.",
+                );
+                false
+            }
+            Err(e) => {
+                ui.label(format!("Cannot read host certificate: {e}"));
+                true
+            }
+        };
+        let generate = if self.confirm_rotation {
+            ui.label(
+                "Replace this host’s CA? Peers must trust the new certificate before reconnecting.",
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Keep current").clicked() {
+                    self.confirm_rotation = false;
+                }
+                ui.button("Replace certificate").clicked()
+            })
+            .inner
+        } else if exists {
+            self.confirm_rotation = ui.button("Regenerate CA…").clicked();
+            false
+        } else {
+            ui.button("Create certificate").clicked()
+        };
+        if generate {
+            self.confirm_rotation = false;
+            match crate::tls::generate_ca(&self.dir, exists).and_then(PublicCertificate::new) {
+                Ok(cert) => {
+                    self.certificate = Ok(Some(cert));
+                    self.notice = "Host certificate ready".into();
+                }
+                Err(e) => self.notice = format!("Could not create certificate: {e}"),
+            }
         }
     }
 
@@ -205,7 +294,7 @@ impl Dashboard {
         let pages = files.len().div_ceil(PAGE_SIZE);
         self.page = self.page.min(pages - 1);
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.compact, "Compact view");
+            switch(ui, &mut self.settings.compact, "Compact view");
             if pages > 1 {
                 if ui
                     .add_enabled(self.page > 0, egui::Button::new("Previous"))
@@ -223,7 +312,7 @@ impl Dashboard {
             }
         });
         for f in files.iter().skip(self.page * PAGE_SIZE).take(PAGE_SIZE) {
-            let frame = if self.compact {
+            let frame = if self.settings.compact {
                 egui::Frame::NONE
             } else {
                 card()
@@ -261,13 +350,9 @@ impl Dashboard {
         self.history.extend(new);
         let expired = self.history.len().saturating_sub(500);
         self.history.drain(..expired);
-        ui.add(egui::TextEdit::singleline(&mut self.username).hint_text("Display name"));
-        ui.add(
-            egui::TextEdit::multiline(&mut self.message)
-                .desired_rows(2)
-                .hint_text("Write a message…"),
-        );
-        if ui.button("Send message").clicked() {
+        ui.heading("Room chat");
+        widgets::transcript(ui, &self.history);
+        if widgets::composer(ui, &mut self.username, &mut self.message, true) {
             match self.docs.room.post(Draft {
                 username: self.username.clone(),
                 message: self.message.clone(),
@@ -276,32 +361,21 @@ impl Dashboard {
                 Err(e) => self.notice = e.to_string(),
             }
         }
-        for msg in self.history.iter().rev() {
-            ui.separator();
-            ui.label(
-                RichText::new(format!(
-                    "{}   {}",
-                    if msg.username.is_empty() {
-                        "Anon"
-                    } else {
-                        &msg.username
-                    },
-                    msg.time
-                ))
-                .color(MINT),
-            );
-            ui.label(&msg.message);
-        }
     }
 }
 
 impl eframe::App for Dashboard {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let before = self.settings;
         self.updates.poll();
         if let Some(result) = self.starting.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.starting = None;
             match result {
                 Ok(s) => {
+                    self.certificate = Ok(Some(PublicCertificate {
+                        pem: s.public_ca.to_string(),
+                        fingerprint: s.ca_fingerprint.clone(),
+                    }));
                     self.running = Some(s);
                     self.notice.clear();
                 }
@@ -320,7 +394,8 @@ impl eframe::App for Dashboard {
         for msg in self.notices.try_iter() {
             self.notice = msg;
         }
-        let narrow = ctx.screen_rect().width() < 560.;
+        let safe = safe_rect(ctx);
+        let narrow = safe.width() < 560.;
         let navigation = |ui: &mut egui::Ui, tab: &mut usize| {
             ui.columns(4, |columns| {
                 for (column, (index, label)) in columns.iter_mut().zip([
@@ -336,7 +411,7 @@ impl eframe::App for Dashboard {
                         Color32::WHITE
                     }))
                     .fill(if active {
-                        MINT
+                        GREEN
                     } else {
                         Color32::from_rgb(28, 43, 55)
                     });
@@ -352,97 +427,151 @@ impl eframe::App for Dashboard {
                 }
             });
         };
-        if narrow {
-            egui::TopBottomPanel::bottom("mobile-navigation").show(ctx, |ui| {
-                ui.add_space(5.);
-                navigation(ui, &mut self.tab);
-                ui.add_space(5.);
-            });
-        }
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if narrow {
-                ui.spacing_mut().interact_size.y = 44.;
-                ui.spacing_mut().button_padding = egui::vec2(10., 6.);
-            }
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(10., 9.);
-                ui.add_space(12.);
-                ui.horizontal(|ui| {
-                    ui.image((self.logo.id(), egui::vec2(48., 48.)));
-                    ui.vertical(|ui| {
-                        ui.heading(RichText::new("EMWebShare").size(if narrow {
-                            24.
-                        } else {
-                            30.
-                        }));
-                        ui.label(RichText::new("Local files & chat").small().color(CYAN));
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
+            .show(ctx, |outer| {
+                outer.scope_builder(egui::UiBuilder::new().max_rect(safe), |ui| {
+                    ui.set_clip_rect(safe);
+                    if narrow {
+                        egui::TopBottomPanel::bottom("mobile-navigation")
+                            .exact_height(60.)
+                            .show_inside(ui, |ui| {
+                                ui.add_space(5.);
+                                navigation(ui, &mut self.tab);
+                                ui.add_space(5.);
+                            });
+                    }
+                    egui::CentralPanel::default().show_inside(ui, |ui| {
+                        if narrow {
+                            ui.spacing_mut().interact_size.y = 44.;
+                            ui.spacing_mut().button_padding = egui::vec2(10., 6.);
+                        }
+                        egui::ScrollArea::vertical()
+                            .id_salt(("page", self.tab))
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(10., 9.);
+                                ui.add_space(12.);
+                                ui.horizontal(|ui| {
+                                    ui.image((self.logo.id(), egui::vec2(48., 48.)));
+                                    ui.vertical(|ui| {
+                                        ui.heading(RichText::new("EMWebShare").size(if narrow {
+                                            24.
+                                        } else {
+                                            30.
+                                        }));
+                                        ui.label(
+                                            RichText::new("Local files & chat").small().color(CYAN),
+                                        );
+                                    });
+                                });
+                                if !narrow {
+                                    navigation(ui, &mut self.tab);
+                                }
+                                if !narrow || self.tab == 0 {
+                                    card().show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.label(
+                                            RichText::new("CONNECTION")
+                                                .small()
+                                                .color(CYAN)
+                                                .strong(),
+                                        );
+                                        self.connection(ui);
+                                    });
+                                }
+                                if !self.notice.is_empty() {
+                                    ui.label(&self.notice);
+                                }
+                                ui.separator();
+                                if self.updates.available.is_some()
+                                    && self.tab != 2
+                                    && ui.button(&*self.updates.status).clicked()
+                                {
+                                    self.tab = 2;
+                                }
+                                if self.tab == 0 {
+                                    self.files(ui);
+                                } else if self.tab == 1 {
+                                    self.chat(ui);
+                                } else if self.tab == 3 {
+                                    self.peer.show(ui, &self.runtime, &self.docs.room);
+                                } else {
+                                    card().show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new("RELEASE CHANNEL").color(CYAN).strong(),
+                                        );
+                                        ui.monospace(format!(
+                                            "Installed  v{}",
+                                            crate::updates::VERSION
+                                        ));
+                                        let auto = switch(
+                                            ui,
+                                            &mut self.updates.prefs.automatic,
+                                            "Check on startup",
+                                        )
+                                        .changed();
+                                        let channel = switch(
+                                            ui,
+                                            &mut self.updates.prefs.previews,
+                                            "Include prereleases",
+                                        )
+                                        .changed();
+                                        if auto || channel {
+                                            if let Err(e) = self.updates.save() {
+                                                self.notice = e.to_string();
+                                            }
+                                        }
+                                        if channel
+                                            || ui
+                                                .add_enabled(
+                                                    !self.updates.checking()
+                                                        && option_env!("EMWS_REPOSITORY").is_some(),
+                                                    egui::Button::new("Check now"),
+                                                )
+                                                .clicked()
+                                        {
+                                            self.updates.check(&self.runtime);
+                                        }
+                                        ui.label(&self.updates.status);
+                                        if let Some(url) = self.updates.release_url() {
+                                            ui.hyperlink_to(
+                                                "View release and downloads",
+                                                url.clone(),
+                                            );
+                                            if ui.small_button("Copy release link").clicked() {
+                                                self.notice = copy_text(ui, &url);
+                                            }
+                                        }
+                                    });
+                                }
+                            });
                     });
                 });
-                if !narrow {
-                    navigation(ui, &mut self.tab);
-                }
-                if !narrow || self.tab == 0 {
-                    card().show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.label(RichText::new("CONNECTION").small().color(CYAN).strong());
-                        self.connection(ui);
-                    });
-                }
-                if !self.notice.is_empty() {
-                    ui.label(&self.notice);
-                }
-                ui.separator();
-                if self.updates.available.is_some()
-                    && self.tab != 2
-                    && ui.button(&*self.updates.status).clicked()
-                {
-                    self.tab = 2;
-                }
-                if self.tab == 0 {
-                    self.files(ui);
-                } else if self.tab == 1 {
-                    self.chat(ui);
-                } else if self.tab == 3 {
-                    self.peer.show(ui, &self.runtime, &self.docs.room);
-                } else {
-                    card().show(ui, |ui| {
-                        ui.label(RichText::new("RELEASE CHANNEL").color(CYAN).strong());
-                        ui.monospace(format!("Installed  v{}", crate::updates::VERSION));
-                        let auto = ui
-                            .checkbox(&mut self.updates.prefs.automatic, "Check on startup")
-                            .changed();
-                        let channel = ui
-                            .checkbox(&mut self.updates.prefs.previews, "Include prereleases")
-                            .changed();
-                        if auto || channel {
-                            if let Err(e) = self.updates.save() {
-                                self.notice = e.to_string();
-                            }
-                        }
-                        if channel
-                            || ui
-                                .add_enabled(
-                                    !self.updates.checking()
-                                        && option_env!("EMWS_REPOSITORY").is_some(),
-                                    egui::Button::new("Check now"),
-                                )
-                                .clicked()
-                        {
-                            self.updates.check(&self.runtime);
-                        }
-                        ui.label(&self.updates.status);
-                        if let Some(url) = self.updates.release_url() {
-                            ui.hyperlink_to("View release and downloads", url.clone());
-                            if ui.small_button("Copy release link").clicked() {
-                                self.notice = copy_text(ui, &url);
-                            }
-                        }
-                    });
-                }
             });
-        });
+        if before != self.settings {
+            if let Err(e) = self.settings.save(&self.dir) {
+                self.notice = format!("Could not save host settings: {e}");
+            }
+        }
         ctx.request_repaint_after(Duration::from_millis(400));
     }
+}
+
+fn safe_rect(ctx: &egui::Context) -> egui::Rect {
+    let screen = ctx.screen_rect();
+    #[cfg(target_os = "android")]
+    {
+        let [left, top, right, bottom] = crate::android_host::safe_insets();
+        let scale = ctx.pixels_per_point();
+        let rect = egui::Rect::from_min_max(
+            screen.min + egui::vec2(left as f32, top as f32) / scale,
+            screen.max - egui::vec2(right as f32, bottom as f32) / scale,
+        );
+        if rect.is_positive() {
+            return rect;
+        }
+    }
+    screen
 }
 
 fn copy_text(_ui: &egui::Ui, text: &str) -> String {

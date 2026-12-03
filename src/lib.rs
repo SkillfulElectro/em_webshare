@@ -2,6 +2,8 @@
 mod android_host;
 #[cfg(feature = "ui")]
 mod documents;
+#[cfg(any(feature = "ui", test))]
+mod host_settings;
 mod lan;
 #[cfg(any(feature = "ui", test))]
 mod peer;
@@ -14,6 +16,8 @@ mod tls;
 mod ui;
 #[cfg(any(feature = "ui", test))]
 mod updates;
+#[cfg(feature = "ui")]
+mod widgets;
 
 #[cfg(feature = "ui")]
 use std::path::PathBuf;

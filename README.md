@@ -8,6 +8,8 @@ Share files and chat over a local network using the Rust terminal host or the eg
 2. In the graphical app, choose a port (`0` picks a free one), optionally set a room password, and select **Start sharing**. Use **Add files** or **Add folder** to share content.
 3. Open the displayed address in a browser on the same network, or enter it in the other app’s **Connect** tab. For private HTTPS, compare the CA fingerprint with the host before trusting its certificate. If you change networks, restart sharing to refresh the addresses. Your firewall or VPN must allow LAN connections.
 
+The graphical app remembers the port, HTTPS switch and compact file view between launches. Room passwords are session-only. Under **Files → Host certificate**, copy the public CA certificate or its SHA-256 fingerprint. To replace the host’s CA, stop sharing, choose **Regenerate CA…**, and confirm. Peers that trusted the old CA need the new public certificate.
+
 ## Terminal host (no display required)
 
 Extract the `EMWebShare-CLI-<platform>-<architecture>-v<version>.zip` for Linux x64, Windows x64, either macOS architecture, or your Android ABI. On Android, extract the executable into a terminal app’s **private home directory** (e.g. Termux), rather than shared Downloads, and run `chmod +x emwebshare-cli`. Android CLI downloads are standalone executables for Android 7.0+ rather than launcher APKs.

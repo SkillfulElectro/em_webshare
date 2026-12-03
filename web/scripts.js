@@ -476,7 +476,7 @@ function initChat() {
     chatInput.onkeydown = function (e) {
         // Desktop: Enter sends, Shift+Enter inserts a newline.
         // Touch devices: Enter inserts a newline naturally, Send button sends.
-        if (e.key === 'Enter' && !e.shiftKey && !isTouch) {
+        if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !isTouch) {
             e.preventDefault();
             sendChatMessage();
         }
@@ -486,6 +486,7 @@ function initChat() {
     var chatOpen = true;
     toggle.onclick = function () {
         chatOpen = !chatOpen;
+        toggle.setAttribute('aria-expanded', String(chatOpen));
         body.style.display = chatOpen ? 'flex' : 'none';
         chevron.className  = chatOpen ? 'open' : '';
         setTimeout(adjustLayout, 50);
@@ -529,16 +530,9 @@ function pollChat() {
 function sendChatMessage() {
     var input = document.getElementById('chat-input');
     var msg   = input.value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    if (!msg.trim()) return;
-    input.value = '';
-    autoResizeChatInput(input);
-    input.blur();
-    // blur() alone can leave the blinking caret visually stuck in some mobile
-    // browsers even though focus has actually moved on and the keyboard has
-    // closed. Briefly forcing the field read-only makes the browser fully
-    // drop its text-entry/caret state instead of just logically blurring it.
-    input.setAttribute('readonly', 'readonly');
-    setTimeout(function () { input.removeAttribute('readonly'); }, 50);
+    var send = document.getElementById('chat-send-btn');
+    if (send.disabled || !msg.trim()) return;
+    send.disabled = true;
 
     var user = chatUsername.trim().substring(0, 50);
 
@@ -547,9 +541,12 @@ function sendChatMessage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: payload
-    }).then(function (r) { if (!r.ok) throw new Error('Send failed'); }).catch(function () {
+    }).then(function (r) {
+        if (!r.ok) throw new Error('Send failed');
+        if (input.value === msg) { input.value = ''; autoResizeChatInput(input); }
+    }).catch(function () {
         showNotification('Failed to send message', true);
-    });
+    }).finally(function () { send.disabled = false; });
 }
 
 function appendChatMessage(m) {
@@ -585,9 +582,10 @@ function appendChatMessage(m) {
         doCopy();
     });
 
+    var follow = box.scrollHeight - box.clientHeight - box.scrollTop < 32;
     box.appendChild(div);
     while (box.children.length > 300) box.removeChild(box.firstChild);
-    box.scrollTop = box.scrollHeight;
+    if (follow) box.scrollTop = box.scrollHeight;
 }
 
 function fallbackCopy(text) {

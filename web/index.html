@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
     <title>EMWebShare | File Transfer</title>
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" type="image/png" href="/icon.png">
@@ -88,12 +88,12 @@
 
     <!-- FIXED CHAT PANEL -->
     <div id="chat-panel">
-        <div id="chat-toggle">
-            <div id="chat-toggle-inner">
-                <span id="chat-toggle-title">💬 &nbsp;CHAT</span>
+        <button type="button" id="chat-toggle" aria-expanded="true" aria-controls="chat-body">
+            <span id="chat-toggle-inner">
+                <span id="chat-toggle-title">Room chat</span>
                 <span id="chat-chevron" class="open">&#9660;</span>
-            </div>
-        </div>
+            </span>
+        </button>
         <div id="chat-body">
             <div id="chat-inner">
                 <!-- Username row -->
@@ -110,7 +110,7 @@
                     <textarea id="chat-input" rows="1"
                               placeholder="Type a message&hellip; (Shift+Enter for new line)"
                               autocomplete="off" spellcheck="true"></textarea>
-                    <button id="chat-send-btn" title="Send">&#10148;</button>
+                     <button id="chat-send-btn" title="Send" aria-label="Send message">&#10148;</button>
                 </div>
             </div>
         </div>
