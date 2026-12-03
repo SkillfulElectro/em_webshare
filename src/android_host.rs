@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use jni::{
-    objects::{JObject, JString, JValue},
+    objects::{GlobalRef, JObject, JString, JValue},
     sys::JavaVM as RawJavaVM,
     JNIEnv, JavaVM,
 };
@@ -9,6 +9,8 @@ use std::{net::Ipv4Addr, sync::OnceLock};
 
 static SAFE_INSETS: Mutex<[i32; 4]> = parking_lot::const_mutex([0; 4]);
 static VM: OnceLock<JavaVM> = OnceLock::new();
+/// A global reference to the live Activity, handed over by Java on start.
+static ACTIVITY: Mutex<Option<GlobalRef>> = parking_lot::const_mutex(None);
 
 #[no_mangle]
 extern "system" fn Java_com_FC_EmWebShare_ShareActivity_safeInsetsChanged(
@@ -24,6 +26,25 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_safeInsetsChanged(
 
 pub fn safe_insets() -> [i32; 4] {
     *SAFE_INSETS.lock()
+}
+
+#[no_mangle]
+extern "system" fn Java_com_FC_EmWebShare_ShareActivity_setActivity(
+    mut env: JNIEnv,
+    _: jni::objects::JClass,
+    activity: JObject,
+) {
+    // Called on the main thread, where app classes and global references are
+    // both available. A null Activity means the app is going away.
+    let updated = if activity.is_null() {
+        None
+    } else {
+        match env.new_global_ref(&activity) {
+            Ok(global) => Some(global),
+            Err(_) => None,
+        }
+    };
+    *ACTIVITY.lock() = updated;
 }
 
 fn vm() -> Result<&'static JavaVM> {
@@ -46,21 +67,16 @@ fn with_activity<T>(f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T>) 
     let mut env = vm()?
         .attach_current_thread()
         .context("Could not attach to Android's Java runtime")?;
-    // `ndk_context` hands out the Application, which has none of the Activity
-    // methods; the Java side publishes its live Activity through a static.
-    let class = env
-        .find_class("com/FC/EmWebShare/ShareActivity")
-        .context("ShareActivity class is missing")?;
-    let activity = env
-        .call_static_method(
-            &class,
-            "current",
-            "()Lcom/FC/EmWebShare/ShareActivity;",
-            &[],
-        )?
-        .l()
-        .context("Android did not provide the live Activity")?;
-    let activity = unsafe { JObject::from_raw(activity.as_raw().cast()) };
+    // The Java side hands over its live Activity, because `ndk_context`
+    // provides the Application and worker threads cannot load app classes.
+    // The global reference is cloned out so the lock is not held during the call.
+    let global = ACTIVITY
+        .lock()
+        .as_ref()
+        .cloned()
+        .context("The Android screen is not active")?;
+    // SAFETY: a global reference stays valid for the process lifetime.
+    let activity = unsafe { JObject::from_raw(global.as_raw().cast()) };
     // Address enumeration creates many local references (networks, capabilities,
     // link properties), so the frame is sized for them rather than the default 8.
     env.with_local_frame(64, |env| {
@@ -123,6 +139,10 @@ pub fn copy_text(text: &str) -> Result<()> {
 }
 
 pub fn session_change(host: bool, delta: i32) -> Result<()> {
+    // Sessions outliving the screen (at app exit) need no foreground bookkeeping.
+    if ACTIVITY.lock().is_none() {
+        return Ok(());
+    }
     with_activity(|env, activity| {
         env.call_method(
             activity,

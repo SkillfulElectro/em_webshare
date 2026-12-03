@@ -32,9 +32,9 @@ import java.util.HashSet;
 public final class ShareActivity extends NativeActivity {
     static { System.loadLibrary("emwebshare"); }
     // The native side receives the Application as its JNI context, not this
-    // Activity, so the live Activity is published here for native calls.
-    private static ShareActivity current;
-    public static ShareActivity current() { return current; }
+    // Activity, and cannot load app classes from its worker threads, so the
+    // live Activity is handed over directly.
+    private static native void setActivity(ShareActivity activity);
     private static native void documentResult(int descriptor, String name);
     private static native void documentsFinished();
     private static native void safeInsetsChanged(int left, int top, int right, int bottom);
@@ -66,7 +66,7 @@ public final class ShareActivity extends NativeActivity {
 
     @Override protected void onStart() {
         super.onStart();
-        current = this;
+        setActivity(this);
         visible = true;
         syncSharingService();
     }
@@ -77,10 +77,11 @@ public final class ShareActivity extends NativeActivity {
     }
 
     @Override protected void onDestroy() {
-        if (current == this) current = null;
         visible = false;
         SharingService.update(this, false, 0, false);
         super.onDestroy();
+        // Native sessions may still close during teardown; release afterwards.
+        setActivity(null);
     }
 
     @Override protected void onCreate(android.os.Bundle savedState) {
