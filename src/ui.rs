@@ -3,9 +3,9 @@ use crate::{
     host_settings::HostSettings,
     server::{self, Running},
     share::{Draft, Room},
-    widgets::{self, card, switch, CYAN, GREEN},
+    widgets::{self, card, switch, FOCUS, PRIMARY},
 };
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, RichText};
 use std::{
     path::PathBuf,
     sync::{mpsc, Arc},
@@ -28,7 +28,7 @@ impl PublicCertificate {
 
 fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str, fingerprint: &str) {
     ui.label("Compare this SHA-256 fingerprint on the other device:");
-    ui.add(egui::Label::new(RichText::new(fingerprint).monospace().color(CYAN)).wrap());
+    ui.add(egui::Label::new(RichText::new(fingerprint).monospace().color(FOCUS)).wrap());
     ui.horizontal_wrapped(|ui| {
         if ui.button("Copy fingerprint").clicked() {
             *notice = copy_text(ui, fingerprint);
@@ -126,7 +126,7 @@ impl Dashboard {
                 } else {
                     "Sharing • HTTP"
                 })
-                .color(GREEN)
+                .color(PRIMARY)
                 .strong(),
             );
             for url in &server.urls {
@@ -155,7 +155,10 @@ impl Dashboard {
                     ui.weak("Stop sharing to replace the certificate.");
                 });
             }
-            if ui.button("Stop sharing").clicked() {
+            if ui
+                .button(RichText::new("Stop sharing").color(widgets::DANGER))
+                .clicked()
+            {
                 server.handle.shutdown();
             }
             return;
@@ -165,42 +168,37 @@ impl Dashboard {
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            ui.label("Port");
-            if ui
-                .add(egui::TextEdit::singleline(&mut self.port).desired_width(58.))
-                .changed()
-            {
-                if let Ok(port) = self.port.parse() {
-                    self.settings.port = port;
+            ui.vertical(|ui| {
+                ui.colored_label(widgets::MUTED, "Port");
+                if ui
+                    .add(egui::TextEdit::singleline(&mut self.port).desired_width(64.))
+                    .changed()
+                {
+                    if let Ok(port) = self.port.parse() {
+                        self.settings.port = port;
+                    }
                 }
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.password)
-                    .password(true)
-                    .hint_text("Optional password")
-                    .desired_width(145.),
-            );
+            });
+            ui.vertical(|ui| {
+                ui.colored_label(widgets::MUTED, "Room password");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.password)
+                        .password(true)
+                        .hint_text("Optional")
+                        .desired_width(144.),
+                );
+            });
         });
         switch(ui, &mut self.settings.https, "Use HTTPS");
         if self.settings.https {
             ui.collapsing("Host certificate", |ui| self.manage_certificate(ui));
         } else {
             ui.colored_label(
-                Color32::from_rgb(255, 198, 116),
+                widgets::WARNING,
                 "HTTP is unencrypted, including the room password.",
             );
         }
-        if ui
-            .add(
-                egui::Button::new(
-                    RichText::new("Start sharing")
-                        .color(Color32::BLACK)
-                        .strong(),
-                )
-                .fill(GREEN),
-            )
-            .clicked()
-        {
+        if widgets::primary(ui, "Start sharing", true).clicked() {
             let Ok(port) = self.port.parse() else {
                 self.notice = "Enter a port from 0 to 65535".into();
                 return;
@@ -246,7 +244,8 @@ impl Dashboard {
                 if ui.button("Keep current").clicked() {
                     self.confirm_rotation = false;
                 }
-                ui.button("Replace certificate").clicked()
+                ui.button(RichText::new("Replace certificate").color(widgets::DANGER))
+                    .clicked()
             })
             .inner
         } else if exists {
@@ -269,12 +268,10 @@ impl Dashboard {
 
     fn files(&mut self, ui: &mut egui::Ui) {
         let files = self.docs.room.snapshot();
+        widgets::section(ui, "Library", "Shared files");
+        ui.colored_label(widgets::MUTED, format!("{} shared", files.len()));
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("SHARED LIBRARY").small().color(CYAN).strong());
-            ui.weak(format!("{} files", files.len()));
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Add files…").clicked() {
+            if widgets::primary(ui, "Add files…", true).clicked() {
                 documents::pick(self.docs.clone(), documents::Selection::Files);
             }
             if ui
@@ -315,7 +312,10 @@ impl Dashboard {
             let frame = if self.settings.compact {
                 egui::Frame::NONE
             } else {
-                card()
+                egui::Frame::new()
+                    .fill(widgets::RAISED)
+                    .inner_margin(10)
+                    .corner_radius(12)
             };
             frame.show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -329,14 +329,17 @@ impl Dashboard {
                     } else {
                         format!("{} B", f.size)
                     };
-                    ui.weak(size);
+                    ui.colored_label(widgets::MUTED, size);
                     if ui.button("Save as…").clicked() {
                         documents::pick(
                             self.docs.clone(),
                             documents::Selection::Save(f.name.clone()),
                         );
                     }
-                    if ui.button("Remove").clicked() {
+                    if ui
+                        .button(RichText::new("Remove").color(widgets::DANGER))
+                        .clicked()
+                    {
                         self.docs.room.remove(&f.name);
                     }
                 });
@@ -350,7 +353,7 @@ impl Dashboard {
         self.history.extend(new);
         let expired = self.history.len().saturating_sub(500);
         self.history.drain(..expired);
-        ui.heading("Room chat");
+        widgets::section(ui, "Conversation", "Room chat");
         widgets::transcript(ui, &self.history);
         if widgets::composer(ui, &mut self.username, &mut self.message, true) {
             match self.docs.room.post(Draft {
@@ -406,18 +409,15 @@ impl eframe::App for Dashboard {
                 ]) {
                     let active = *tab == index;
                     let button = egui::Button::new(RichText::new(label).color(if active {
-                        Color32::BLACK
+                        PRIMARY
                     } else {
-                        Color32::WHITE
+                        widgets::INK
                     }))
-                    .fill(if active {
-                        GREEN
-                    } else {
-                        Color32::from_rgb(28, 43, 55)
-                    });
+                    .selected(active)
+                    .corner_radius(24);
                     if column
                         .add_sized(
-                            [column.available_width(), if narrow { 46. } else { 34. }],
+                            [column.available_width(), if narrow { 48. } else { 38. }],
                             button,
                         )
                         .clicked()
@@ -443,7 +443,7 @@ impl eframe::App for Dashboard {
                     }
                     egui::CentralPanel::default().show_inside(ui, |ui| {
                         if narrow {
-                            ui.spacing_mut().interact_size.y = 44.;
+                            ui.spacing_mut().interact_size.y = 48.;
                             ui.spacing_mut().button_padding = egui::vec2(10., 6.);
                         }
                         egui::ScrollArea::vertical()
@@ -454,28 +454,25 @@ impl eframe::App for Dashboard {
                                 ui.horizontal(|ui| {
                                     ui.image((self.logo.id(), egui::vec2(48., 48.)));
                                     ui.vertical(|ui| {
-                                        ui.heading(RichText::new("EMWebShare").size(if narrow {
-                                            24.
-                                        } else {
-                                            30.
-                                        }));
                                         ui.label(
-                                            RichText::new("Local files & chat").small().color(CYAN),
+                                            RichText::new("Local workspace").small().color(FOCUS),
+                                        );
+                                        ui.heading(
+                                            RichText::new("EMWebShare").strong().size(if narrow {
+                                                24.
+                                            } else {
+                                                30.
+                                            }),
                                         );
                                     });
                                 });
                                 if !narrow {
                                     navigation(ui, &mut self.tab);
                                 }
-                                if !narrow || self.tab == 0 {
+                                if self.tab == 0 {
                                     card().show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
-                                        ui.label(
-                                            RichText::new("CONNECTION")
-                                                .small()
-                                                .color(CYAN)
-                                                .strong(),
-                                        );
+                                        widgets::section(ui, "This device", "Host a room");
                                         self.connection(ui);
                                     });
                                 }
@@ -490,16 +487,23 @@ impl eframe::App for Dashboard {
                                     self.tab = 2;
                                 }
                                 if self.tab == 0 {
-                                    self.files(ui);
+                                    card().show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        self.files(ui);
+                                    });
                                 } else if self.tab == 1 {
-                                    self.chat(ui);
+                                    card().show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        self.chat(ui);
+                                    });
                                 } else if self.tab == 3 {
-                                    self.peer.show(ui, &self.runtime, &self.docs.room);
+                                    card().show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        self.peer.show(ui, &self.runtime, &self.docs.room);
+                                    });
                                 } else {
                                     card().show(ui, |ui| {
-                                        ui.label(
-                                            RichText::new("RELEASE CHANNEL").color(CYAN).strong(),
-                                        );
+                                        widgets::section(ui, "Preferences", "Release channel");
                                         ui.monospace(format!(
                                             "Installed  v{}",
                                             crate::updates::VERSION
@@ -538,7 +542,7 @@ impl eframe::App for Dashboard {
                                                 "View release and downloads",
                                                 url.clone(),
                                             );
-                                            if ui.small_button("Copy release link").clicked() {
+                                            if ui.button("Copy release link").clicked() {
                                                 self.notice = copy_text(ui, &url);
                                             }
                                         }

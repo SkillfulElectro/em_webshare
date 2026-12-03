@@ -50,10 +50,6 @@ function showNotification(msg, isError) {
 // ---------- Password ----------
 
 var pwModalActive = false, pwCallback = null;
-var eyeSvg = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none">' +
-    '<circle cx="12" cy="12" r="5" stroke="#00ff41" stroke-width="2"/>' +
-    '<circle cx="12" cy="12" r="2" fill="#00ff41"/>' +
-    '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" stroke="#00ff41" stroke-width="2"/></svg>';
 
 function showPasswordModal(cb) {
     if (pwModalActive) return;
@@ -65,10 +61,14 @@ function showPasswordModal(cb) {
     var err   = document.getElementById('password-error');
     input.value = ''; input.setAttribute('type','password');
     err.style.display = 'none';
-    tog.innerHTML = eyeSvg; modal.style.display = 'flex';
+    tog.textContent = 'Show';
+    modal.oncancel = function (event) { event.preventDefault(); };
+    modal.showModal();
     input.focus();
     tog.onclick = function () {
-        input.setAttribute('type', input.getAttribute('type') === 'password' ? 'text' : 'password');
+        var revealed = input.type === 'password';
+        input.type = revealed ? 'text' : 'password';
+        tog.textContent = revealed ? 'Hide' : 'Show';
     };
     input.onkeydown = function (e) { if (e.key === 'Enter') sub.click(); };
     sub.onclick = function () {
@@ -86,6 +86,7 @@ function showPasswordModal(cb) {
         fetch('/api/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(pw) })
             .then(function (r) {
                 if (r.status === 401) {
+                    err.textContent = 'Incorrect password';
                     err.style.display = 'block';
                     input.select();
                     startPasswordCooldown(sub, 3);
@@ -93,14 +94,14 @@ function showPasswordModal(cb) {
                 }
                 if (!r.ok) throw new Error('Login failed');
                 sub.disabled = false;
-                sub.textContent = 'OK';
-                modal.style.display = 'none'; pwModalActive = false;
+                sub.textContent = 'Join room';
+                modal.close(); pwModalActive = false;
                 connectSSE();
                 if (pwCallback) pwCallback(pw);
             })
             .catch(function () {
                 sub.disabled = false;
-                sub.textContent = 'OK';
+                sub.textContent = 'Join room';
                 err.textContent = 'Connection error \u2014 try again';
                 err.style.display = 'block';
             });
@@ -116,7 +117,7 @@ function startPasswordCooldown(btn, seconds) {
         if (remaining <= 0) {
             clearInterval(timer);
             btn.disabled = false;
-            btn.textContent = 'OK';
+            btn.textContent = 'Join room';
         } else {
             btn.textContent = 'Wait ' + remaining + 's\u2026';
         }
@@ -150,7 +151,7 @@ function renderFileList(result) {
             '<span class="file-name" title="' + name + '">' + name + '</span>' +
             '<span class="file-size">' + formatSize(file.size) + '</span></div>' +
             '<a class="download-btn" aria-label="Download ' + name + '" download="' + name +
-            '" href="/api/download?file=' + encodeURIComponent(file.name) + '">&#11015;</a></div>';
+            '" href="/api/download?file=' + encodeURIComponent(file.name) + '">Download</a></div>';
     }).join('') || '<p class="empty-msg">No files shared yet.</p>';
 }
 
@@ -410,15 +411,6 @@ function startPolling() {
     setInterval(function () { if (!streamConnected()) loadFileList(true); }, 3000);
 }
 
-// ---------- Layout ----------
-
-function adjustLayout() {
-    var panel     = document.getElementById('chat-panel');
-    var container = document.querySelector('.container');
-    if (panel && container)
-        container.style.paddingBottom = (panel.offsetHeight + 20) + 'px';
-}
-
 // =====================================================================
 //  CHAT  —  real-time via the chat_message SSE event (see connectSSE above);
 //           the poll below is only a slow fallback in case an SSE message
@@ -438,7 +430,6 @@ function autoResizeChatInput(el) {
     var next = Math.min(el.scrollHeight, maxH);
     el.style.height = next + 'px';
     el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
-    adjustLayout();
 }
 
 function initChat() {
@@ -448,7 +439,6 @@ function initChat() {
     var sendBtn       = document.getElementById('chat-send-btn');
     var toggle        = document.getElementById('chat-toggle');
     var body          = document.getElementById('chat-body');
-    var chevron       = document.getElementById('chat-chevron');
 
     usernameInput.value = chatUsername;
 
@@ -487,9 +477,7 @@ function initChat() {
     toggle.onclick = function () {
         chatOpen = !chatOpen;
         toggle.setAttribute('aria-expanded', String(chatOpen));
-        body.style.display = chatOpen ? 'flex' : 'none';
-        chevron.className  = chatOpen ? 'open' : '';
-        setTimeout(adjustLayout, 50);
+        body.hidden = !chatOpen;
     };
 
     // Start polling — fallback alongside real-time SSE
@@ -607,8 +595,6 @@ document.addEventListener('DOMContentLoaded', function () {
     connectSSE();
     startPolling();
     initChat();
-    adjustLayout();
-    window.addEventListener('resize', adjustLayout);
 
 
     document.getElementById('refresh-btn').onclick = function () { loadFileList(false); };

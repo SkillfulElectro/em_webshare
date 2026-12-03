@@ -72,7 +72,7 @@ impl Connections {
         });
         if self.sessions.len() > 1
             && self.sessions[self.active].pending.is_none()
-            && ui.small_button("Close this connection").clicked()
+            && ui.button("Close this connection").clicked()
         {
             self.sessions.remove(self.active);
             self.active = self.active.min(self.sessions.len() - 1);
@@ -133,8 +133,18 @@ impl Connection {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
-        ui.heading("Connect to a host");
-        ui.label(&self.notice);
+        crate::widgets::section(
+            ui,
+            "Peers",
+            if self.peer.is_some() {
+                "Connected host"
+            } else {
+                "Join a room"
+            },
+        );
+        if !self.notice.is_empty() {
+            ui.label(&self.notice);
+        }
         if self.pending.is_some() {
             ui.spinner();
         }
@@ -171,10 +181,7 @@ impl Connection {
             } else {
                 self.allow_plaintext = false;
             }
-            if ui
-                .add_enabled(self.pending.is_none(), egui::Button::new("Connect"))
-                .clicked()
-            {
+            if crate::widgets::primary(ui, "Connect", self.pending.is_none()).clicked() {
                 let (address, password, ca) =
                     (self.address.clone(), self.password.clone(), self.ca.clone());
                 let allow_plaintext = self.allow_plaintext;

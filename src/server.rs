@@ -223,6 +223,7 @@ fn routes(api: Api) -> Router {
             include_str!("../web/scripts.js"),
         ),
         ("/styles.css", "text/css", include_str!("../web/styles.css")),
+        ("/theme.css", "text/css", include_str!("../web/theme.css")),
     ] {
         app = app.route(
             path,

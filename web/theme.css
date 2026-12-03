@@ -1,0 +1,17 @@
+/* Shared with egui by build.rs. Keep each role as one opaque sRGB color. */
+:root {
+    --canvas: #101619;
+    --surface: #192226;
+    --raised: #263337;
+    --hover: #35474a;
+    --line: #36464a;
+    --outline: #799192;
+    --ink: #edf5ef;
+    --muted: #b2c5bf;
+    --primary: #91ebae;
+    --on-primary: #102718;
+    --selected: #254537;
+    --focus: #94dbea;
+    --warning: #f1c983;
+    --danger: #ffaca5;
+}

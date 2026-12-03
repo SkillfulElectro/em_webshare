@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
     <title>EMWebShare | File Transfer</title>
+    <link rel="stylesheet" href="theme.css">
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" type="image/png" href="/icon.png">
     <link rel="apple-touch-icon" href="/icon.png">
@@ -11,35 +12,36 @@
 <body>
 
     <!-- Password Modal -->
-    <div id="password-modal" class="modal">
+    <dialog id="password-modal" class="modal" aria-labelledby="password-title">
         <div class="modal-content">
-            <h2>Enter Password</h2>
-            <div style="display:flex;align-items:center;">
-                <input type="password" id="password-input" class="modal-input" placeholder="Password"/>
-                <button id="password-toggle" class="eye-btn"></button>
+            <p class="eyebrow">Private room</p>
+            <h2 id="password-title">Join the room</h2>
+            <label for="password-input">Room password</label>
+            <div class="action-row">
+                <input type="password" id="password-input" class="modal-input" autocomplete="current-password" autofocus/>
+                <button type="button" id="password-toggle" aria-controls="password-input">Show</button>
             </div>
-            <p id="password-error" class="password-error">Incorrect password</p>
+            <p id="password-error" class="password-error" role="alert">Incorrect password</p>
             <div class="modal-buttons">
-                <button id="password-submit" class="btn-primary">OK</button>
+                <button id="password-submit" class="btn-primary">Join room</button>
             </div>
         </div>
-    </div>
-
-    <div class="background-glow"></div>
+    </dialog>
 
     <div class="container">
         <header>
-            <h1 class="brand"><img src="/icon.png" width="48" height="48" alt=""> EMWebShare</h1>
-            <p class="subtitle">file transfer &middot; receive &middot; chat</p>
-            <a href="/cert.crt" id="cert-download-link" class="cert-link">Download HTTPS Certificate</a>
+            <div class="brand"><img src="/icon.png" width="48" height="48" alt=""><div><p class="eyebrow">Local workspace</p><h1>EMWebShare</h1></div></div>
+            <nav aria-label="Room shortcuts"><a href="#chat-panel">Room chat</a><a href="/cert.crt" id="cert-download-link">Host certificate</a></nav>
         </header>
 
-        <main class="combined-layout">
+        <main>
+            <div class="combined-layout">
 
             <!-- DOWNLOAD PANEL -->
             <section id="receive" class="panel">
                 <div class="card download-section">
-                    <h2><span>&#11015;</span> AVAILABLE FOR DOWNLOAD</h2>
+                    <p class="eyebrow">Library</p>
+                    <h2>Shared files</h2>
                     <div id="download-list" class="list-container">
                         <p class="empty-msg">No files shared yet.</p>
                     </div>
@@ -50,20 +52,21 @@
                     </nav>
                     <!-- Download progress + incoming server uploads appear here -->
                     <div id="download-progress-container"></div>
-                    <button id="refresh-btn" class="btn-primary">REFRESH LIST</button>
+                    <button id="refresh-btn">Refresh list</button>
                 </div>
             </section>
 
             <!-- UPLOAD PANEL -->
             <section id="send" class="panel">
                 <div class="card upload-section">
-                    <h2><span>&#11014;</span> UPLOAD TO DEVICE</h2>
+                    <p class="eyebrow">Transfer</p>
+                    <h2>Send to room</h2>
                     <div id="drop-area">
-                        <p>Drag &amp; Drop files here or</p>
+                        <p>Drop files here or choose them from your device.</p>
                         <input type="file" id="file-input" multiple hidden>
                         <input type="file" id="folder-input" webkitdirectory multiple hidden>
-                        <button id="browse-btn" class="btn-primary">BROWSE FILES</button>
-                        <button id="folder-btn" class="btn-secondary" hidden>SELECT FOLDER</button>
+                        <div class="action-row"><button id="browse-btn" class="btn-primary">Add files…</button>
+                        <button id="folder-btn" hidden>Add folder…</button></div>
                     </div>
                     <div id="upload-progress-container"></div>
                     <section id="upload-waiting" aria-label="Waiting uploads" hidden>
@@ -81,40 +84,39 @@
                 </div>
             </section>
 
-        </main>
-    </div>
+            </div>
 
-    <div id="notification-container"></div>
-
-    <!-- FIXED CHAT PANEL -->
-    <div id="chat-panel">
+    <section id="chat-panel" class="card" aria-label="Room chat">
         <button type="button" id="chat-toggle" aria-expanded="true" aria-controls="chat-body">
             <span id="chat-toggle-inner">
-                <span id="chat-toggle-title">Room chat</span>
-                <span id="chat-chevron" class="open">&#9660;</span>
+                <span><span class="eyebrow">Conversation</span><span id="chat-toggle-title">Room chat</span></span>
+                <span id="chat-chevron" aria-hidden="true">⌄</span>
             </span>
         </button>
         <div id="chat-body">
             <div id="chat-inner">
                 <!-- Username row -->
                 <div id="chat-user-row">
-                    <input id="chat-username-input" type="text"
-                           placeholder="Username (optional)"
+                    <input id="chat-username-input" type="text" aria-label="Your display name"
+                           placeholder="Your display name (optional)"
                            maxlength="50" autocomplete="off" spellcheck="false"/>
-                    <button id="chat-set-btn">SET</button>
+                    <button id="chat-set-btn">Set name</button>
                 </div>
                 <!-- Messages -->
-                <div id="chat-messages"></div>
+                <div id="chat-messages" role="log" aria-label="Messages" tabindex="0"></div>
                 <!-- Input -->
                 <div id="chat-input-row">
-                    <textarea id="chat-input" rows="1"
+                    <textarea id="chat-input" rows="1" aria-label="Message"
                               placeholder="Type a message&hellip; (Shift+Enter for new line)"
                               autocomplete="off" spellcheck="true"></textarea>
-                     <button id="chat-send-btn" title="Send" aria-label="Send message">&#10148;</button>
+                    <button id="chat-send-btn" class="btn-primary" aria-label="Send message">Send</button>
                 </div>
             </div>
         </div>
+    </section>
+        </main>
     </div>
+    <div id="notification-container" role="status"></div>
 
     <script src="scripts.js"></script>
 </body>
