@@ -30,89 +30,97 @@ env:
 
 jobs:
   prepare:
+    name: Prepare version
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.metadata.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - id: metadata
         env:
           RELEASE_VERSION: ${{ inputs.version || '1.0.0' }}
           PREVIEW: ${{ inputs.prerelease || false }}
         run: python3 .github/scripts/release.py prepare
 
-  desktop:
+  build:
+    name: Matrix build • ${{ matrix.label }}
     needs: prepare
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, target: x86_64-unknown-linux-gnu}
-          - {os: windows-latest, target: x86_64-pc-windows-msvc}
-          - {os: macos-15, target: aarch64-apple-darwin}
-          - {os: macos-15, target: x86_64-apple-darwin}
+          - {label: Linux x64, os: ubuntu-24.04, target: x86_64-unknown-linux-gnu}
+          - {label: Windows x64, os: ubuntu-24.04, target: x86_64-pc-windows-gnu}
+          - {label: macOS Apple Silicon (ARM64), os: macos-15, target: aarch64-apple-darwin}
+          - {label: macOS Intel (x64), os: macos-15, target: x86_64-apple-darwin}
+          - {label: Android ARM64 (arm64-v8a), os: ubuntu-24.04, target: aarch64-linux-android, abi: arm64-v8a}
+          - {label: Android ARMv7 (armeabi-v7a), os: ubuntu-24.04, target: armv7-linux-androideabi, abi: armeabi-v7a}
+          - {label: Android x86 (32-bit), os: ubuntu-24.04, target: i686-linux-android, abi: x86}
+          - {label: Android x86_64 (64-bit), os: ubuntu-24.04, target: x86_64-linux-android, abi: x86_64}
+          - label: Android Universal (all four ABIs)
+            os: ubuntu-24.04
+            target: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+            abi: universal
     runs-on: ${{ matrix.os }}
     env:
       EMWS_VERSION: ${{ needs.prepare.outputs.version }}
       TARGET: ${{ matrix.target }}
+      ABI: ${{ matrix.abi }}
+      EMWS_ANDROID_CODE: ${{ github.run_number }}
     steps:
-      - uses: actions/checkout@v4
-      - if: runner.os == 'Linux'
+      - uses: actions/checkout@v6
+      - if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libgl1-mesa-dev libx11-dev
+      - name: Install Windows cross-toolchain
+        if: matrix.target == 'x86_64-pc-windows-gnu'
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - if: runner.os == 'Linux'
+      - if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: cargo test --locked --lib
-      - run: cargo build --locked --release --bin emwebshare --target ${{ matrix.target }}
+      - if: matrix.abi == ''
+        run: cargo build --locked --release --bin emwebshare --target "$TARGET"
       - name: Package executable
+        if: matrix.abi == ''
         shell: bash
         run: |
           mkdir dist
-          if [[ "$RUNNER_OS" == Windows ]]; then
+          if [[ "$TARGET" == x86_64-pc-windows-gnu ]]; then
             python -m zipfile -c "dist/emwebshare-$EMWS_VERSION-$TARGET.zip" "target/$TARGET/release/emwebshare.exe"
           else
             tar -C "target/$TARGET/release" -czf "dist/emwebshare-$EMWS_VERSION-$TARGET.tar.gz" emwebshare
           fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.target }}
-          path: dist/*
-          if-no-files-found: error
-
-  android:
-    needs: prepare
-    runs-on: ubuntu-latest
-    env:
-      EMWS_VERSION: ${{ needs.prepare.outputs.version }}
-      EMWS_ANDROID_CODE: ${{ github.run_number }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
+        if: matrix.abi != ''
         with: {distribution: temurin, java-version: '17'}
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
+        if: matrix.abi != ''
         with: {gradle-version: '8.9'}
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        if: matrix.abi != ''
         with:
           packages: platform-tools
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
-      - name: Build native libraries
+      - name: Build Android native library
+        if: matrix.abi != ''
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           cargo install cargo-ndk --locked --version 4.1.2
-          cargo ndk --platform 24 -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 -o android/app/src/main/jniLibs build --locked --release --lib
-      - if: ${{ !inputs.publish }}
+          targets=(-t "$ABI")
+          if [[ "$ABI" == universal ]]; then
+            targets=(-t arm64-v8a -t armeabi-v7a -t x86 -t x86_64)
+          fi
+          cargo ndk --platform 24 "${targets[@]}" -o android/app/src/main/jniLibs build --locked --release --lib
+      - if: matrix.abi != '' && !inputs.publish
         run: |
-          gradle -p android :app:assembleDebug
+          gradle -p android -PemwsAbi="$ABI" :app:assembleDebug
           mkdir dist
-          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-            cp "android/app/build/outputs/apk/debug/app-$abi-debug.apk" "dist/emwebshare-$EMWS_VERSION-android-$abi-debug.apk"
-          done
+          source="android/app/build/outputs/apk/debug/app-$ABI-debug.apk"
+          if [[ "$ABI" == universal ]]; then source=android/app/build/outputs/apk/debug/app-debug.apk; fi
+          cp "$source" "dist/emwebshare-$EMWS_VERSION-android-$ABI-debug.apk"
       - name: Sign release APK
-        if: inputs.publish
+        if: matrix.abi != '' && inputs.publish
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
@@ -121,44 +129,28 @@ jobs:
         run: |
           set -eu
           : "${KEYSTORE:?Configure Android signing secrets before publishing}"
-          gradle -p android :app:assembleRelease
+          gradle -p android -PemwsAbi="$ABI" :app:assembleRelease
           umask 077
           trap 'rm -f "$RUNNER_TEMP/signing.jks"' EXIT
           base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/signing.jks"
           tools="$ANDROID_HOME/build-tools/35.0.0"
           mkdir dist
-          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-            apk="dist/emwebshare-$EMWS_VERSION-android-$abi.apk"
-            "$tools/zipalign" -P 16 -f 4 "android/app/build/outputs/apk/release/app-$abi-release-unsigned.apk" "$RUNNER_TEMP/aligned.apk"
-            "$tools/apksigner" sign --ks "$RUNNER_TEMP/signing.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$RUNNER_TEMP/aligned.apk"
-            "$tools/apksigner" verify "$apk"
-          done
-      - uses: actions/upload-artifact@v4
+          apk="dist/emwebshare-$EMWS_VERSION-android-$ABI.apk"
+          source="android/app/build/outputs/apk/release/app-$ABI-release-unsigned.apk"
+          if [[ "$ABI" == universal ]]; then source=android/app/build/outputs/apk/release/app-release-unsigned.apk; fi
+          "$tools/zipalign" -P 16 -f 4 "$source" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/signing.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify "$apk"
+      - uses: actions/upload-artifact@v6
         with:
-          name: android-arm64-v8a
-          path: dist/*-arm64-v8a*.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-armeabi-v7a
-          path: dist/*-armeabi-v7a*.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-x86
-          path: |
-            dist/*-x86.apk
-            dist/*-x86-debug.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-x86_64
-          path: dist/*-x86_64*.apk
+          name: ${{ matrix.abi && format('android-{0}', matrix.abi) || matrix.target }}
+          path: dist/*
           if-no-files-found: error
 
   publish:
+    name: Publish GitHub release
     if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: [prepare, desktop, android]
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     concurrency: emwebshare-release
     permissions:
@@ -169,10 +161,10 @@ jobs:
       BRANCH: ${{ github.event.repository.default_branch }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.repository.default_branch }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with: {path: dist, merge-multiple: true}
       - name: Publish tagged binaries
         shell: bash
