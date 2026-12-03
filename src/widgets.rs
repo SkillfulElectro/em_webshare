@@ -14,7 +14,7 @@ pub fn theme(ctx: &egui::Context) {
     visuals.warn_fg_color = WARNING;
     visuals.error_fg_color = DANGER;
     visuals.selection.bg_fill = SELECTED;
-    visuals.selection.stroke = egui::Stroke::new(2., FOCUS);
+    visuals.selection.stroke = egui::Stroke::new(2.0_f32, FOCUS);
     // Text fields were fully round, which clipped tall scripts and made short
     // inputs look like pills. A gentler radius keeps the text comfortable.
     for (widget, fill, border, radius) in [
@@ -26,8 +26,8 @@ pub fn theme(ctx: &egui::Context) {
     ] {
         widget.bg_fill = fill;
         widget.weak_bg_fill = fill;
-        widget.fg_stroke = egui::Stroke::new(1.5, INK);
-        widget.bg_stroke = egui::Stroke::new(1., border);
+        widget.fg_stroke = egui::Stroke::new(1.5_f32, INK);
+        widget.bg_stroke = egui::Stroke::new(1.0_f32, border);
         widget.corner_radius = egui::CornerRadius::same(radius);
     }
     ctx.set_visuals(visuals);
@@ -59,7 +59,7 @@ pub fn card() -> egui::Frame {
         .fill(SURFACE)
         .inner_margin(16)
         .corner_radius(16)
-        .stroke(egui::Stroke::new(1., LINE))
+        .stroke(egui::Stroke::new(1.0_f32, LINE))
 }
 
 pub fn primary(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
@@ -127,7 +127,7 @@ fn icon_button_on(
         ui.painter().rect_stroke(
             rect,
             8.,
-            egui::Stroke::new(1., FOCUS),
+            egui::Stroke::new(1.0_f32, FOCUS),
             egui::StrokeKind::Inside,
         );
     }
@@ -141,7 +141,7 @@ fn icon_button_on(
 
 /// Draws one of the symbols in `Icon` inside `rect` using plain line segments.
 fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Color32) {
-    let stroke = egui::Stroke::new(2., color);
+    let stroke = egui::Stroke::new(2.0_f32, color);
     let c = rect.center();
     let p = |x: f32, y: f32| c + egui::vec2(x, y);
     // A polyline around a centre, from one angle to another.
@@ -218,7 +218,7 @@ pub fn spinner(ui: &mut egui::Ui, size: f32) {
         .collect();
     ui.painter().add(egui::Shape::line(
         points,
-        egui::Stroke::new(3., ui.visuals().strong_text_color()),
+        egui::Stroke::new(3.0_f32, ui.visuals().strong_text_color()),
     ));
 }
 
@@ -287,7 +287,7 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
         ui.painter().rect_stroke(
             track.expand(2.),
             13.,
-            egui::Stroke::new(2., FOCUS),
+            egui::Stroke::new(2.0_f32, FOCUS),
             egui::StrokeKind::Outside,
         );
     }

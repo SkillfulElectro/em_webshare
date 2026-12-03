@@ -223,10 +223,11 @@ impl Dashboard {
                         ui.add_enabled(available, egui::Button::new(text).corner_radius(10))
                     })
                     .inner;
+                let clicked = response.clicked();
                 if !available {
                     response.on_disabled_hover_text("HTTP/3 requires HTTPS");
                 }
-                if response.clicked() {
+                if clicked {
                     self.settings.protocol = protocol;
                 }
             }
@@ -633,7 +634,7 @@ impl eframe::App for Dashboard {
             || self.updates.checking()
             || self.tab == 1 && self.docs.room.chat_version() != self.cursor;
         let deadline = if animating {
-            FRAME
+            Some(FRAME)
         } else if self.tab == 1 {
             Some(CHAT_POLL)
         } else {

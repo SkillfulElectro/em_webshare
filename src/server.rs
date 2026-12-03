@@ -505,10 +505,12 @@ impl Running {
 /// Android needs its Java runtime, so a failure there is reported before anything binds.
 fn lan_addresses() -> anyhow::Result<Vec<IpAddr>> {
     #[cfg(target_os = "android")]
-    let found = crate::android_host::lan_addresses()?;
+    return Ok(crate::android_host::lan_addresses()?
+        .into_iter()
+        .map(IpAddr::V4)
+        .collect());
     #[cfg(not(target_os = "android"))]
-    let found = crate::lan::addresses();
-    Ok(found.into_iter().map(IpAddr::V4).collect())
+    Ok(crate::lan::addresses())
 }
 
 /// Tells HTTP/2 and HTTP/1.1 clients that the same port also speaks HTTP/3.
@@ -526,7 +528,7 @@ fn with_alt_svc(mut response: Response, quic_port: Option<u16>) -> Response {
 /// Wraps every response so the advertised HTTP/3 port is the one actually bound.
 fn advertise_quic(
     quic_port: Option<u16>,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> impl std::future::Future<Output = Response> + Send {
     async move { with_alt_svc(next.run(request).await, quic_port) }

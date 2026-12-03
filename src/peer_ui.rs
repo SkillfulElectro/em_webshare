@@ -95,7 +95,7 @@ impl Connections {
         }
         let session = self.sessions.get(self.active)?;
         if session.pending.is_some() {
-            return Some(FRAME);
+            return Some(Self::FRAME);
         }
         session.peer.as_ref()?;
         let elapsed = session.last_poll.map_or(Duration::ZERO, |t| t.elapsed());
