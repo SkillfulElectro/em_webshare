@@ -63,7 +63,7 @@ fn vm() -> Result<&'static JavaVM> {
 
 /// Runs `f` with an environment for the current thread and the live Activity.
 /// A Java exception is reported as a readable error instead of being swallowed.
-fn with_activity<T>(f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T>) -> Result<T> {
+pub fn with_activity<T>(f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T>) -> Result<T> {
     let mut env = vm()?
         .attach_current_thread()
         .context("Could not attach to Android's Java runtime")?;

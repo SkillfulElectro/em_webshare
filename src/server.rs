@@ -514,13 +514,17 @@ fn lan_addresses() -> anyhow::Result<Vec<IpAddr>> {
 }
 
 /// Tells HTTP/2 and HTTP/1.1 clients that the same port also speaks HTTP/3.
-/// Browsers only honour `Alt-Svc` over HTTPS, so plain rooms skip it.
+/// Browsers remember an `Alt-Svc` for its `ma` lifetime, so a plain room (and
+/// an HTTPS room without QUIC) sends `clear`; otherwise a browser that saw an
+/// older HTTPS room keeps trying TLS on a port that now serves plain HTTP,
+/// which shows up as an HTTP address "redirecting" to HTTPS.
 fn with_alt_svc(mut response: Response, quic_port: Option<u16>) -> Response {
-    if let Some(port) = quic_port {
-        let value = format!("h3=\":{port}\"; ma=86400");
-        if let Ok(value) = value.parse() {
-            response.headers_mut().insert(header::ALT_SVC, value);
-        }
+    let value = match quic_port {
+        Some(port) => format!("h3=\":{port}\"; ma=3600"),
+        None => "clear".to_owned(),
+    };
+    if let Ok(value) = value.parse() {
+        response.headers_mut().insert(header::ALT_SVC, value);
     }
     response
 }

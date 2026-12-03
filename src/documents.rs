@@ -91,9 +91,9 @@ pub use android::pick;
 mod android {
     use super::*;
     use jni::{
-        objects::{JClass, JObject, JString, JValue},
+        objects::{JClass, JString, JValue},
         sys::jint,
-        JNIEnv, JavaVM,
+        JNIEnv,
     };
     use parking_lot::Mutex;
     use std::{os::fd::FromRawFd, sync::Arc};
@@ -105,11 +105,9 @@ mod android {
         if pending.is_some() {
             return;
         }
-        let ctx = ndk_context::android_context();
-        let result = (|| -> anyhow::Result<()> {
-            let vm = unsafe { JavaVM::from_raw(ctx.vm().cast())? };
-            let mut env = vm.attach_current_thread()?;
-            let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        // `ndk_context` provides the Application, which has no picker, so the
+        // live Activity published by the Java side is used instead.
+        let result = crate::android_host::with_activity(|env, activity| {
             let (kind, name) = match &selection {
                 Selection::Files => (0, ""),
                 Selection::Folder => (1, ""),
@@ -123,7 +121,7 @@ mod android {
                 &[JValue::Int(kind), JValue::Object(&name)],
             )?;
             Ok(())
-        })();
+        });
         if result.is_ok() {
             *pending = Some((doc, selection));
         } else {

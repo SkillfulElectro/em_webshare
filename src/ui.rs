@@ -254,6 +254,12 @@ impl Dashboard {
                 self.notice = "Enter a port from 0 to 65535".into();
                 return;
             };
+            // A new share starts a fresh session: no files or chat from a
+            // previous share are shown to the new peers.
+            self.docs.room.reset();
+            self.history.clear();
+            self.cursor = 0;
+            self.page = 0;
             let (tx, rx) = mpsc::channel();
             self.starting = Some(rx);
             self.confirm_rotation = false;

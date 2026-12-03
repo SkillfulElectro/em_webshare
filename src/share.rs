@@ -206,6 +206,21 @@ impl Room {
         }))
     }
 
+    /// Empties the shared files and chat. Starting a new share begins a fresh
+    /// session, so the previous session's files and messages do not carry over.
+    pub fn reset(&self) {
+        let mut files = self.files.write();
+        files.entries.clear();
+        files.snapshot.take();
+        drop(files);
+        let mut chat = self.chat.write();
+        chat.0 = 0;
+        chat.1.clear();
+        drop(chat);
+        let _ = self.events.send(("file_added", "{}".into()));
+        let _ = self.events.send(("chat", "{}".into()));
+    }
+
     pub fn staging(&self) -> std::io::Result<NamedTempFile> {
         NamedTempFile::new_in(self.dir.path())
     }
