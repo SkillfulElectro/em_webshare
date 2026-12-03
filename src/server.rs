@@ -6,7 +6,7 @@ use anyhow::Context;
 use axum::{
     body::{Body, Bytes},
     extract::{DefaultBodyLimit, Multipart, Query, Request, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -518,7 +518,7 @@ fn lan_addresses() -> anyhow::Result<Vec<IpAddr>> {
 /// an HTTPS room without QUIC) sends `clear`; otherwise a browser that saw an
 /// older HTTPS room keeps trying TLS on a port that now serves plain HTTP,
 /// which shows up as an HTTP address "redirecting" to HTTPS.
-fn with_alt_svc(mut response: Response, quic_port: Option<u16>) -> Response {
+fn with_alt_svc(mut response: Response, quic_port: Option<u16>, https: bool) -> Response {
     let value = match quic_port {
         Some(port) => format!("h3=\":{port}\"; ma=3600"),
         None => "clear".to_owned(),
@@ -526,16 +526,26 @@ fn with_alt_svc(mut response: Response, quic_port: Option<u16>) -> Response {
     if let Ok(value) = value.parse() {
         response.headers_mut().insert(header::ALT_SVC, value);
     }
+    // A browser remembers HSTS per host name, not per port, so an HTTPS room
+    // on this address would make every later plain-HTTP room upgrade itself to
+    // HTTPS and fail. Expiring any stored policy each time keeps HTTP usable.
+    if https {
+        response.headers_mut().insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=0"),
+        );
+    }
     response
 }
 
 /// Wraps every response so the advertised HTTP/3 port is the one actually bound.
 fn advertise_quic(
     quic_port: Option<u16>,
+    https: bool,
     request: Request,
     next: Next,
 ) -> impl std::future::Future<Output = Response> + Send {
-    async move { with_alt_svc(next.run(request).await, quic_port) }
+    async move { with_alt_svc(next.run(request).await, quic_port, https) }
 }
 
 #[cfg(test)]
@@ -835,7 +845,7 @@ pub async fn start(
         failures: Default::default(),
     })
     .layer(axum::middleware::from_fn(move |request, next| {
-        advertise_quic(quic_port, request, next)
+        advertise_quic(quic_port, https, request, next)
     }));
     let service = router
         .clone()
