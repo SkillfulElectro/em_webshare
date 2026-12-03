@@ -68,37 +68,25 @@ pub fn pick(doc: std::sync::Arc<Documents>, selection: Selection) {
     });
 }
 
-/// Saves a file that is already in the room to a place the user chooses, then
-/// removes it from the shared list again. Used for an exported certificate,
-/// which must not stay offered to peers as a download.
-#[cfg(not(target_os = "android"))]
-pub fn save_certificate(name: &str, room: Shared) {
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let doc = std::sync::Arc::new(Documents { room, notices: tx });
-    let name = name.to_owned();
+/// Saves a public certificate where the user chooses, so it can be installed
+/// as a trusted CA on a device. Desktop uses the ordinary save dialog and
+/// Android the system create-document picker with the name filled in, so no
+/// copy is left behind in the room or in Shared files.
+pub fn save_certificate(name: String, pem: String) {
+    #[cfg(not(target_os = "android"))]
     std::thread::spawn(move || {
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name(&name)
             .add_filter("Certificate", &["crt", "pem"])
             .save_file()
         {
-            doc.report(
-                File::create(path)
-                    .map_err(Into::into)
-                    .and_then(|file| doc.copy_to(name, file)),
-            );
+            if let Err(e) = std::fs::write(path, pem) {
+                eprintln!("Could not save certificate: {e}");
+            }
         }
-        let _ = doc.room.remove(name);
     });
-}
-
-#[cfg(target_os = "android")]
-pub fn save_certificate(name: &str, room: Shared) {
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let doc = std::sync::Arc::new(Documents { room, notices: tx });
-    // On Android the picker returns at once and the file is copied when the
-    // document arrives, so the removal follows the copy there.
-    android::pick_certificate(doc, name.to_owned());
+    #[cfg(target_os = "android")]
+    android::save_text(name, pem);
 }
 
 #[cfg(not(target_os = "android"))]
@@ -131,35 +119,51 @@ mod android {
     use parking_lot::Mutex;
     use std::{os::fd::FromRawFd, sync::Arc};
 
-    static PENDING: Mutex<Option<(Arc<Documents>, Selection)>> = Mutex::new(None);
-    /// A room file to drop from the shared list after its save completes.
-    static REMOVE_AFTER_SAVE: Mutex<Option<(Arc<Documents>, String, Shared)>> = Mutex::new(None);
+    /// What the open picker should do once a document comes back.
+    #[derive(Clone)]
+    enum Pending {
+        /// Copy a file that lives in the room into the chosen document.
+        Copy(Arc<Documents>, Selection),
+        /// Write literal text, such as an exported certificate, into it.
+        Text(String),
+    }
 
-    /// Starts the system save dialog for a file in the room and removes it
-    /// from the shared list once it has been copied out.
-    pub fn pick_certificate(doc: Arc<Documents>, name: String) {
-        let room = doc.room.clone();
-        let doc_for_remove = doc.clone();
-        REMOVE_AFTER_SAVE
-            .lock()
-            .replace((doc_for_remove, name.clone(), room));
-        pick(doc, Selection::Save(name));
+    static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+
+    /// Opens the system save dialog for literal text and writes it once the
+    /// user has chosen a destination.
+    pub fn save_text(name: String, text: String) {
+        start_picker(name, Pending::Text(text), "save dialog");
     }
 
     pub fn pick(doc: Arc<Documents>, selection: Selection) {
+        let name = match &selection {
+            Selection::Files => String::new(),
+            Selection::Folder => String::new(),
+            Selection::Save(name) => name.clone(),
+        };
+        start_picker(name, Pending::Copy(doc, selection), "file picker");
+    }
+
+    /// Shows the system picker and records what to do with the result. A
+    /// second request while one is open is ignored.
+    fn start_picker(name: String, pending_action: Pending, what: &str) {
         let mut pending = PENDING.lock();
         if pending.is_some() {
             return;
         }
+        let kind = match &pending_action {
+            Pending::Copy(_, selection) => match selection {
+                Selection::Files => 0,
+                Selection::Folder => 1,
+                Selection::Save(_) => 2,
+            },
+            Pending::Text(_) => 2,
+        };
         // `ndk_context` provides the Application, which has no picker, so the
         // live Activity published by the Java side is used instead.
         let result = crate::android_host::with_activity(|env, activity| {
-            let (kind, name) = match &selection {
-                Selection::Files => (0, ""),
-                Selection::Folder => (1, ""),
-                Selection::Save(name) => (2, name.as_str()),
-            };
-            let name = env.new_string(name)?;
+            let name = env.new_string(name.as_str())?;
             env.call_method(
                 activity,
                 "pickDocument",
@@ -168,10 +172,14 @@ mod android {
             )?;
             Ok(())
         });
-        if result.is_ok() {
-            *pending = Some((doc, selection));
-        } else {
-            doc.report(result);
+        match result {
+            Ok(()) => *pending = Some(pending_action),
+            Err(error) => {
+                eprintln!("Could not open the Android {what}: {error}");
+                if let Pending::Copy(doc, _) = &pending_action {
+                    doc.report(Err(error));
+                }
+            }
         }
     }
 
@@ -183,26 +191,31 @@ mod android {
         name: JString,
     ) {
         let file = (fd >= 0).then(|| unsafe { File::from_raw_fd(fd) });
-        let Some((doc, selection)) = PENDING.lock().clone() else {
+        let Some(pending) = PENDING.lock().clone() else {
             return;
         };
-        let Some(file) = file else {
+        let Some(mut file) = file else {
             if fd == -2 {
-                doc.report(Err(anyhow::anyhow!("Could not open document")));
+                if let Pending::Copy(doc, _) = &pending {
+                    doc.report(Err(anyhow::anyhow!("Could not open document")));
+                }
             }
             return;
         };
-        let name: String = env
+        let chosen: String = env
             .get_string(&name)
             .map(Into::into)
             .unwrap_or_else(|_| "file".into());
-        doc.report(match selection {
-            Selection::Save(n) => doc.copy_to(&n, file),
-            _ => doc.import(name, file),
-        });
-        // A certificate saved out of the room is not left for peers to fetch.
-        if let Some((_, name, room)) = REMOVE_AFTER_SAVE.lock().take() {
-            let _ = room.remove(&name);
+        match pending {
+            Pending::Text(text) => {
+                if let Err(error) = std::io::Write::write_all(&mut file, text.as_bytes()) {
+                    eprintln!("Could not write the saved document: {error}");
+                }
+            }
+            Pending::Copy(doc, selection) => doc.report(match selection {
+                Selection::Save(n) => doc.copy_to(&n, file),
+                _ => doc.import(chosen, file),
+            }),
         }
     }
 

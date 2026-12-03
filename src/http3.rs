@@ -8,6 +8,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use h3::server::RequestStream;
+use rustls::pki_types::{pem::PemObject, CertificateDer};
 use std::{
     convert::Infallible,
     io,
@@ -85,43 +86,51 @@ impl Endpoint {
 
 /// A client-side HTTP/3 connection to a room. One QUIC connection carries
 /// every request of a session, so the sender is shared and cloned per request.
+/// The last clone closes the connection and stops its driver task.
 #[derive(Clone)]
 pub struct Client {
     sender: Arc<tokio::sync::Mutex<Option<h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>>>>,
-    // Dropping these closes the QUIC connection and stops its driver task.
-    _connection: Arc<quinn::Connection>,
-    _endpoint: Arc<quinn::Endpoint>,
-    _driver: Arc<tokio::task::JoinHandle<()>>,
+    shared: Arc<Connection>,
+}
+
+struct Connection {
+    quic: quinn::Connection,
+    endpoint: quinn::Endpoint,
+    driver: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.quic.close(0u32.into(), b"client finished");
+        self.endpoint.close(0u32.into(), b"client finished");
+        self.driver.abort();
+    }
 }
 
 impl Client {
-    /// Connects to the advertised HTTP/3 port. The certificate is checked with
-    /// the same roots the TCP connection used: the host's CA when one was
-    /// pinned, otherwise the system store.
-    pub async fn connect(origin: &reqwest::Url, ca: &str, advert: &str) -> Result<Option<Self>> {
-        let port = advert
-            .split(';')
-            .next()
-            .and_then(|part| part.trim().strip_prefix("h3="))
-            .map(|value| value.trim_matches('"'))
-            .and_then(|authority| authority.rsplit(':').next())
-            .and_then(|port| port.parse::<u16>().ok());
-        let Some(port) = port else {
-            return Ok(None);
-        };
-        // Alt-Svc only names the port, so the host is the room's own address.
+    /// Connects to the HTTP/3 port named by the host. The certificate is
+    /// checked with the same roots the TCP connection used: the host's CA when
+    /// one was pinned, otherwise the system store.
+    pub async fn connect(origin: &reqwest::Url, ca: &str, port: u16) -> Result<Self> {
+        // The UDP port is named separately, so the host is the room's address.
+        // It may be a name rather than a literal, so it is resolved the same way
+        // the TCP client resolves it.
         let host = origin
             .host()
             .context("The room address has no host")?
             .to_string();
-        let address: SocketAddr = format!("{host}:{port}")
-            .parse()
-            .with_context(|| format!("Could not read the room address {host}"))?;
+        let address = tokio::net::lookup_host((host.as_str(), port))
+            .await
+            .with_context(|| format!("Could not resolve the room address {host}"))?
+            .next()
+            .with_context(|| format!("The room address {host} did not resolve"))?;
         let mut roots = rustls::RootCertStore::empty();
         if ca.trim().is_empty() {
-            roots.extend(rustls_native_certs::load_native_certs().certs);
+            // `extend` takes trust anchors, so the DER certificates go through
+            // the parser instead of straight into the store.
+            let _ = roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
         } else {
-            for cert in rustls::pki_types::pem::PemObject::pem_slice_iter(ca.as_bytes()) {
+            for cert in CertificateDer::pem_slice_iter(ca.as_bytes()) {
                 roots.add(cert?)?;
             }
         }
@@ -158,15 +167,17 @@ impl Client {
             .map_err(|e| anyhow::anyhow!("HTTP/3 connection failed: {e}"))?;
         let (mut driver, sender) =
             h3::client::new(h3_quinn::Connection::new(connection.clone())).await?;
-        let handle = tokio::spawn(async move {
+        let driver = tokio::spawn(async move {
             let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
         });
-        Ok(Some(Self {
+        Ok(Self {
             sender: Arc::new(tokio::sync::Mutex::new(Some(sender))),
-            _connection: Arc::new(connection),
-            _endpoint: Arc::new(endpoint),
-            _driver: Arc::new(handle),
-        }))
+            shared: Arc::new(Connection {
+                quic: connection,
+                endpoint,
+                driver,
+            }),
+        })
     }
 
     /// Opens one request stream. The caller reads the response and its body
@@ -175,6 +186,9 @@ impl Client {
         &self,
         request: axum::http::Request<()>,
     ) -> Result<h3::client::RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>> {
+        if let Some(reason) = self.shared.quic.close_reason() {
+            anyhow::bail!("The HTTP/3 connection closed: {reason}");
+        }
         let mut sender = self
             .sender
             .lock()

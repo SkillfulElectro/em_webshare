@@ -264,6 +264,7 @@ impl Connection {
             return;
         };
         ui.monospace(&self.address);
+        ui.weak(format!("Transfers use {}", peer.transport()));
         if ui
             .add_enabled(self.pending.is_none(), egui::Button::new("Disconnect"))
             .clicked()

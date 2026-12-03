@@ -528,8 +528,12 @@ impl Running {
             (Protocol::Auto, true) => "Auto · HTTP/3, HTTP/2, HTTP/1.1",
             (Protocol::Auto, false) => "Auto · HTTP/2, HTTP/1.1",
             (Protocol::Http3, _) => "HTTP/3, HTTP/2, HTTP/1.1",
-            (Protocol::Http2, _) => "HTTP/2",
-            (Protocol::Http1, _) => "HTTP/1.1",
+            // A peer is not a browser: it always uses HTTP/3, which is why the
+            // QUIC listener is bound even when browsers are pinned to HTTP/2.
+            (Protocol::Http2, true) => "HTTP/2 · HTTP/3 for the app",
+            (Protocol::Http2, false) => "HTTP/2",
+            (Protocol::Http1, true) => "HTTP/1.1 · HTTP/3 for the app",
+            (Protocol::Http1, false) => "HTTP/1.1",
         }
     }
 
@@ -554,18 +558,31 @@ fn lan_addresses() -> anyhow::Result<Vec<IpAddr>> {
     Ok(crate::lan::addresses())
 }
 
-/// Tells HTTP/2 and HTTP/1.1 clients that the same port also speaks HTTP/3.
-/// Browsers remember an `Alt-Svc` for its `ma` lifetime, so a plain room (and
-/// an HTTPS room without QUIC) sends `clear`; otherwise a browser that saw an
-/// older HTTPS room keeps trying TLS on a port that now serves plain HTTP,
-/// which shows up as an HTTP address "redirecting" to HTTPS.
-fn with_alt_svc(mut response: Response, quic_port: Option<u16>, https: bool) -> Response {
+/// Tells clients what the same port speaks besides the TCP response they just
+/// got. Browsers only learn about HTTP/3 through `Alt-Svc`, and remembering one
+/// for its `ma` lifetime is why a plain room (and an HTTPS room whose selected
+/// version is not HTTP/3) sends `clear`: otherwise a browser that saw an older
+/// HTTPS room keeps trying TLS on a port that now serves plain HTTP, which
+/// shows up as an HTTP address "redirecting" to HTTPS. Native peers instead
+/// read `x-emws-quic`, so app-to-app transfers always use HTTP/3 even when
+/// browsers are pinned to another version.
+fn with_alt_svc(
+    mut response: Response,
+    quic_port: Option<u16>,
+    https: bool,
+    browser_h3: bool,
+) -> Response {
     let value = match quic_port {
-        Some(port) => format!("h3=\":{port}\"; ma=3600"),
-        None => "clear".to_owned(),
+        Some(port) if browser_h3 => format!("h3=\":{port}\"; ma=3600"),
+        _ => "clear".to_owned(),
     };
     if let Ok(value) = value.parse() {
         response.headers_mut().insert(header::ALT_SVC, value);
+    }
+    if let Some(port) = quic_port {
+        if let Ok(value) = HeaderValue::from_str(&port.to_string()) {
+            response.headers_mut().insert("x-emws-quic", value);
+        }
     }
     // A browser remembers HSTS per host name, not per port, so an HTTPS room
     // on this address would make every later plain-HTTP room upgrade itself to
@@ -583,10 +600,11 @@ fn with_alt_svc(mut response: Response, quic_port: Option<u16>, https: bool) -> 
 fn advertise_quic(
     quic_port: Option<u16>,
     https: bool,
+    browser_h3: bool,
     request: Request,
     next: Next,
 ) -> impl std::future::Future<Output = Response> + Send {
-    async move { with_alt_svc(next.run(request).await, quic_port, https) }
+    async move { with_alt_svc(next.run(request).await, quic_port, https, browser_h3) }
 }
 
 #[cfg(test)]
@@ -595,19 +613,27 @@ fn plain_rooms_clear_alt_svc_and_never_advertise_hsts() {
     // A browser remembers Alt-Svc per host, so a plain room must always clear
     // it; otherwise a remembered h3 advert sends the browser to a TLS port the
     // room does not serve. HSTS is only expired by HTTPS responses.
-    let plain = with_alt_svc(Response::new(Body::empty()), None, false);
+    let plain = with_alt_svc(Response::new(Body::empty()), None, false, false);
     assert_eq!(plain.headers()[header::ALT_SVC], "clear");
     assert!(plain
         .headers()
         .get(header::STRICT_TRANSPORT_SECURITY)
         .is_none());
+    assert!(plain.headers().get("x-emws-quic").is_none());
 
-    let quic = with_alt_svc(Response::new(Body::empty()), Some(8443), true);
+    let quic = with_alt_svc(Response::new(Body::empty()), Some(8443), true, true);
     assert_eq!(quic.headers()[header::ALT_SVC], "h3=\":8443\"; ma=3600");
+    assert_eq!(quic.headers()["x-emws-quic"], "8443");
     assert_eq!(
         quic.headers()[header::STRICT_TRANSPORT_SECURITY],
         "max-age=0"
     );
+
+    // Browsers pinned to HTTP/2 are told nothing about h3, but a peer still
+    // finds the QUIC port, so app-to-app transfers stay on HTTP/3.
+    let pinned = with_alt_svc(Response::new(Body::empty()), Some(8443), true, false);
+    assert_eq!(pinned.headers()[header::ALT_SVC], "clear");
+    assert_eq!(pinned.headers()["x-emws-quic"], "8443");
 }
 
 #[cfg(test)]
@@ -934,6 +960,9 @@ pub async fn start(
         .unwrap_or_default()
         .into();
     let quic_port = quic.as_ref().and_then(|endpoint| endpoint.local_port());
+    // Browsers are only pointed at HTTP/3 when the selected version includes
+    // it; a peer finds the port through `x-emws-quic` in every HTTPS room.
+    let browser_h3 = protocol.quic();
     let router = routes(Api {
         room,
         password: password.into(),
@@ -943,7 +972,7 @@ pub async fn start(
         failures: Default::default(),
     })
     .layer(axum::middleware::from_fn(move |request, next| {
-        advertise_quic(quic_port, https, request, next)
+        advertise_quic(quic_port, https, browser_h3, request, next)
     }));
     let service = router
         .clone()
@@ -1068,11 +1097,16 @@ fn bind(
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
-    let quic = if https && protocol.quic() {
+    // Every HTTPS room binds QUIC, even when browsers are pinned to HTTP/2 or
+    // HTTP/1.1: an EMWebShare peer is not a browser, it speaks HTTP/3 directly,
+    // so app-to-app transfers always take the QUIC path. Only an explicit
+    // HTTP/3 room treats a UDP bind failure as fatal; the others keep serving
+    // their HTTP version over TCP.
+    let quic = if https {
         match crate::http3::Endpoint::bind(port) {
             Ok(endpoint) => Some(endpoint),
-            Err(_) if protocol == Protocol::Auto => None,
-            Err(error) => return Err(error.into()),
+            Err(error) if protocol == Protocol::Http3 => return Err(error.into()),
+            Err(_) => None,
         }
     } else {
         None

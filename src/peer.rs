@@ -101,17 +101,18 @@ impl Peer {
             .headers()
             .get("x-emws-upload")
             .is_some_and(|v| v == "raw-v1");
-        // HTTP/3 must be discovered over TCP before it is used, exactly as a
-        // browser does: the TCP response advertises the UDP port.
-        let quic = match response
+        // HTTP/3 needs the QUIC port, which the host names in a header. A peer
+        // is not a browser, so it uses HTTP/3 whenever the room is HTTPS, even
+        // when browsers are pinned to HTTP/2 or HTTP/1.1.
+        let quic_port = response
             .headers()
-            .get(header::ALT_SVC)
+            .get("x-emws-quic")
             .and_then(|v| v.to_str().ok())
-        {
-            Some(advert) if secure => crate::http3::Client::connect(&origin, ca, advert)
-                .await
-                .ok()
-                .flatten(),
+            .and_then(|port| port.parse::<u16>().ok());
+        let quic = match quic_port {
+            // A failed QUIC handshake leaves the TCP session perfectly usable,
+            // so app-to-app traffic falls back instead of failing to connect.
+            Some(port) if secure => crate::http3::Client::connect(&origin, ca, port).await.ok(),
             _ => None,
         };
         Ok(Self {
@@ -297,7 +298,7 @@ impl Peer {
             transfer_buffer(size),
             tokio::fs::File::from_std(file.reopen()?),
         );
-        while let Some(mut chunk) = stream.recv_data().await? {
+        while let Some(chunk) = stream.recv_data().await? {
             dest.write_all(chunk.chunk()).await?;
         }
         dest.flush().await?;

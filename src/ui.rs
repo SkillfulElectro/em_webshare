@@ -54,32 +54,19 @@ fn export_name(short: &str) -> String {
 }
 
 /// Saves a public certificate to a place the user chooses, so it can be
-/// installed as a trusted CA on a device. The certificate is placed in the
-/// room briefly and the ordinary save dialog, or on Android the system
-/// document picker, asks where to put it.
-fn export_certificate(ui: &mut egui::Ui, room: &crate::share::Shared, pem: &str) -> String {
-    let _ = ui;
+/// installed as a trusted CA on another device. Desktop opens the ordinary save
+/// dialog and Android the system create-document picker, so there is nothing to
+/// move out of the app's files afterwards.
+fn export_certificate(pem: &str) -> String {
     let fingerprint = match crate::tls::fingerprint(pem) {
         Ok(fingerprint) => fingerprint,
         Err(e) => return format!("Cannot export certificate: {e}"),
     };
+    // The last three groups pin the file apart without a long name.
     let short = fingerprint.rsplit(':').take(3).collect::<Vec<_>>();
     let short = short.into_iter().rev().collect::<Vec<_>>().join(":");
     let name = export_name(&short);
-    let mut file = match room.staging() {
-        Ok(file) => file,
-        Err(e) => return format!("Cannot export certificate: {e}"),
-    };
-    if let Err(e) = std::io::Write::write_all(&mut file, pem.as_bytes()) {
-        return format!("Cannot export certificate: {e}");
-    }
-    if let Err(e) = room.publish(&name, file) {
-        return format!("Cannot export certificate: {e}");
-    }
-    // The room now holds the file; the save dialog copies it to the chosen
-    // place. Remove it from the shared list afterwards so it is not offered to
-    // peers as a download.
-    crate::documents::save_certificate(&name, room.clone());
+    crate::documents::save_certificate(name.clone(), pem.to_owned());
     format!("{name}: choose where to save it")
 }
 
@@ -199,7 +186,7 @@ impl Dashboard {
                         .on_hover_text("Save the public certificate to install it on a device")
                         .clicked()
                     {
-                        self.notice = export_certificate(ui, &self.docs.room, &server.public_ca);
+                        self.notice = export_certificate(&server.public_ca);
                     }
                     ui.add_space(4.);
                     install_hint(ui);
@@ -371,7 +358,7 @@ impl Dashboard {
                         .on_hover_text("Save the public certificate to install it on a device")
                         .clicked()
                     {
-                        self.notice = export_certificate(ui, &self.docs.room, &ca.certificate);
+                        self.notice = export_certificate(&ca.certificate);
                     }
                     if ui.button("Copy certificate").clicked() {
                         self.notice = copy_text(ui, &ca.certificate);

@@ -2,13 +2,21 @@
 //! list nearby rooms. A beacon carries only what the host screen already shows:
 //! its address, whether it uses HTTPS, and whether it offers HTTP/3. It never
 //! carries the room password or any file name.
+//!
+//! Both halves use plain threads rather than the async runtime: the list is
+//! created while building the window, before any runtime is running, so a
+//! `tokio::spawn` there would panic.
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     io,
-    net::{Ipv4Addr, SocketAddrV4, UdpSocket},
-    sync::Arc,
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -26,7 +34,7 @@ struct Beacon {
     name: String,
     address: String,
     https: bool,
-    /// Set when the room advertises HTTP/3, so a peer can try QUIC first.
+    /// Set when the room offers HTTP/3, so a peer knows QUIC is available.
     quic: bool,
 }
 
@@ -39,66 +47,68 @@ pub struct Host {
     pub quic: bool,
 }
 
-#[derive(Default)]
-struct List {
-    hosts: HashMap<String, (Host, Instant)>,
-}
+type Entries = HashMap<String, (Host, Instant)>;
 
 /// The nearby hosts known to this device, shared by the listener and the UI.
 #[derive(Clone, Default)]
 pub struct Discovery {
-    list: Arc<Mutex<List>>,
+    hosts: Arc<Mutex<Entries>>,
 }
 
 impl Discovery {
-    /// Starts listening for beacons and returns the shared list.
+    /// Starts listening for beacons. A failure simply leaves the list empty and
+    /// rooms are still reachable by their typed address.
     pub fn listen() -> io::Result<Self> {
         let socket = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT))?;
         socket.set_broadcast(true)?;
-        socket.set_nonblocking(true)?;
-        let socket = tokio::net::UdpSocket::from_std(socket)?;
+        // A short timeout keeps the thread interruptible at shutdown.
+        socket.set_read_timeout(Some(Duration::from_millis(500)))?;
         let discovery = Self::default();
-        let list = discovery.list.clone();
-        tokio::spawn(async move {
-            let mut buffer = [0u8; 1024];
-            loop {
-                let Ok((len, _)) = socket.recv_from(&mut buffer).await else {
-                    continue;
-                };
-                let Ok(beacon) = serde_json::from_slice::<Beacon>(&buffer[..len]) else {
-                    continue;
-                };
-                if beacon.kind != KIND {
-                    continue;
+        let hosts = discovery.hosts.clone();
+        thread::Builder::new()
+            .name("emws-discovery".into())
+            .spawn(move || {
+                let mut buffer = [0u8; 1024];
+                // The listener lives as long as the app: it only reads small
+                // datagrams and sleeps between them.
+                loop {
+                    let Ok((len, _)) = socket.recv_from(&mut buffer) else {
+                        continue;
+                    };
+                    let Ok(beacon) = serde_json::from_slice::<Beacon>(&buffer[..len]) else {
+                        continue;
+                    };
+                    if beacon.kind != KIND {
+                        continue;
+                    }
+                    let host = Host {
+                        name: beacon.name,
+                        address: beacon.address,
+                        https: beacon.https,
+                        quic: beacon.quic,
+                    };
+                    hosts
+                        .lock()
+                        .insert(host.address.clone(), (host, Instant::now()));
                 }
-                let host = Host {
-                    name: beacon.name,
-                    address: beacon.address,
-                    https: beacon.https,
-                    quic: beacon.quic,
-                };
-                list.lock()
-                    .hosts
-                    .insert(host.address.clone(), (host, Instant::now()));
-            }
-        });
+            })?;
         Ok(discovery)
     }
 
     /// The hosts that sent a beacon recently, newest first.
     pub fn hosts(&self) -> Vec<Host> {
-        let mut list = self.list.lock();
-        list.hosts.retain(|_, (_, seen)| seen.elapsed() < ALIVE_FOR);
-        let mut hosts: Vec<(Host, Instant)> = list.hosts.values().cloned().collect();
-        hosts.sort_by(|a, b| b.1.cmp(&a.1));
-        hosts.into_iter().map(|(host, _)| host).collect()
+        let mut hosts = self.hosts.lock();
+        hosts.retain(|_, (_, seen)| seen.elapsed() < ALIVE_FOR);
+        let mut live: Vec<(Host, Instant)> = hosts.values().cloned().collect();
+        live.sort_by(|a, b| b.1.cmp(&a.1));
+        live.into_iter().map(|(host, _)| host).collect()
     }
 }
 
-/// Announces a room until dropped. Sending failures are ignored: a network
+/// Announces a room while it runs. Sending failures are ignored: a network
 /// without broadcast still leaves the room reachable by its address.
 pub struct Announce {
-    task: tokio::task::JoinHandle<()>,
+    stop: Arc<AtomicBool>,
 }
 
 impl Announce {
@@ -113,27 +123,36 @@ impl Announce {
         let payload = serde_json::to_vec(&beacon)?;
         let socket = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))?;
         socket.set_broadcast(true)?;
-        socket.set_nonblocking(true)?;
-        let socket = tokio::net::UdpSocket::from_std(socket)?;
-        let task = tokio::spawn(async move {
-            // The local broadcast address reaches every host on the same
-            // Wi-Fi or Ethernet segment.
-            let target = SocketAddrV4::new(Ipv4Addr::BROADCAST, DISCOVERY_PORT);
-            let mut interval = tokio::time::interval(EVERY);
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            interval.tick().await;
-            loop {
-                interval.tick().await;
-                let _ = socket.send_to(&payload, target).await;
-            }
-        });
-        Ok(Self { task })
+        let stop = Arc::new(AtomicBool::new(false));
+        let running = stop.clone();
+        thread::Builder::new()
+            .name("emws-announce".into())
+            .spawn(move || {
+                // The local broadcast address reaches every host on the same
+                // Wi-Fi or Ethernet segment.
+                let target = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::BROADCAST, DISCOVERY_PORT));
+                // One packet arrives at once, so the list fills without waiting.
+                let _ = socket.send_to(&payload, target);
+                // Short sleeps let a shuttered room stop announcing promptly
+                // instead of holding the socket for the whole interval.
+                let mut waited = Duration::ZERO;
+                while !running.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_millis(250));
+                    waited += Duration::from_millis(250);
+                    if waited < EVERY {
+                        continue;
+                    }
+                    waited = Duration::ZERO;
+                    let _ = socket.send_to(&payload, target);
+                }
+            })?;
+        Ok(Self { stop })
     }
 }
 
 impl Drop for Announce {
     fn drop(&mut self) {
-        self.task.abort();
+        self.stop.store(true, Ordering::Relaxed);
     }
 }
 
@@ -143,9 +162,18 @@ pub fn device_name() -> String {
     return crate::android_host::device_name();
     #[cfg(not(target_os = "android"))]
     {
-        std::env::var("HOSTNAME")
-            .or_else(|_| std::env::var("COMPUTERNAME"))
-            .unwrap_or_else(|_| "EMWebShare host".into())
+        let from_env = std::env::var("HOSTNAME")
+            .ok()
+            .or_else(|| std::env::var("COMPUTERNAME").ok())
+            .filter(|name| !name.trim().is_empty());
+        from_env
+            .or_else(|| {
+                std::fs::read_to_string("/etc/hostname")
+                    .ok()
+                    .map(|name| name.trim().to_owned())
+                    .filter(|name| !name.is_empty())
+            })
+            .unwrap_or_else(|| "EMWebShare host".into())
     }
 }
 
@@ -165,6 +193,25 @@ mod tests {
         let json = serde_json::to_string(&beacon).unwrap();
         let back: Beacon = serde_json::from_str(&json).unwrap();
         assert_eq!(back.address, beacon.address);
+        assert!(!back.https && !back.quic);
         assert!(!json.contains("password"));
+    }
+
+    #[test]
+    fn stale_hosts_leave_the_list() {
+        let discovery = Discovery::default();
+        discovery.hosts.lock().insert(
+            "http://192.168.1.10:8000".into(),
+            (
+                Host {
+                    name: "Phone".into(),
+                    address: "http://192.168.1.10:8000".into(),
+                    https: false,
+                    quic: false,
+                },
+                Instant::now() - ALIVE_FOR - Duration::from_secs(1),
+            ),
+        );
+        assert!(discovery.hosts().is_empty());
     }
 }
