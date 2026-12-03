@@ -17,7 +17,7 @@ Run `cargo run --release` on the host, or build for the matching Rust target:
 
 ## Android
 
-Use a development machine with JDK 17, Gradle 8.9, Android SDK Platform 35, NDK r28 or newer, and `cargo-ndk`. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`, put Gradle on `PATH`, then run `bash android/build-apk.sh`. The debug APK at `android/app/build/outputs/apk/debug/app-debug.apk` includes `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`. The rendering and server code are Rust. The Android activity only bridges the system document picker. Files selected with the picker do not require broad storage permissions.
+Use a development machine with JDK 17, Gradle 8.9, Android SDK Platform 35, NDK r28 or newer, and `cargo-ndk`. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`, put Gradle on `PATH`, then run `bash android/build-apk.sh`. The debug APKs in `android/app/build/outputs/apk/debug/` are built separately for `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`. The rendering and server code are Rust. The Android activity only bridges the system document picker. Files selected with the picker do not require broad storage permissions.
 
 ## Session behavior
 

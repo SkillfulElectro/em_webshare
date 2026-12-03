@@ -1,6 +1,9 @@
 name: Build all platforms
 
 on:
+  push:
+    branches: [main]
+    paths-ignore: [version.json]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -90,6 +93,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.9'}
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
@@ -103,7 +108,9 @@ jobs:
         run: |
           gradle -p android :app:assembleDebug
           mkdir dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/emwebshare-$EMWS_VERSION-android-debug.apk"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            cp "android/app/build/outputs/apk/debug/app-$abi-debug.apk" "dist/emwebshare-$EMWS_VERSION-android-$abi-debug.apk"
+          done
       - name: Sign release APK
         if: inputs.publish
         env:
@@ -120,14 +127,33 @@ jobs:
           base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/signing.jks"
           tools="$ANDROID_HOME/build-tools/35.0.0"
           mkdir dist
-          apk="dist/emwebshare-$EMWS_VERSION-android.apk"
-          "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
-          "$tools/apksigner" sign --ks "$RUNNER_TEMP/signing.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$RUNNER_TEMP/aligned.apk"
-          "$tools/apksigner" verify "$apk"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            apk="dist/emwebshare-$EMWS_VERSION-android-$abi.apk"
+            "$tools/zipalign" -P 16 -f 4 "android/app/build/outputs/apk/release/app-$abi-release-unsigned.apk" "$RUNNER_TEMP/aligned.apk"
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/signing.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$RUNNER_TEMP/aligned.apk"
+            "$tools/apksigner" verify "$apk"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: android-universal
-          path: dist/*.apk
+          name: android-arm64-v8a
+          path: dist/*-arm64-v8a*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-armeabi-v7a
+          path: dist/*-armeabi-v7a*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-x86
+          path: |
+            dist/*-x86.apk
+            dist/*-x86-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-x86_64
+          path: dist/*-x86_64*.apk
           if-no-files-found: error
 
   publish:
