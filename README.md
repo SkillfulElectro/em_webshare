@@ -14,6 +14,8 @@ The graphical app remembers the port, HTTPS switch and compact file view between
 
 Extract the `EMWebShare-CLI-<platform>-<architecture>-v<version>.zip` for Linux x64, Windows x64, either macOS architecture, or your Android ABI. On Android, extract the executable into a terminal app’s **private home directory** (e.g. Termux), rather than shared Downloads, and run `chmod +x emwebshare-cli`. Android CLI downloads are standalone executables for Android 7.0+ rather than launcher APKs.
 
+If you don’t know your Android ABI, download `EMWebShare-CLI-Android-universal-v<version>.zip`. Extract the entire ZIP into its own directory under your terminal’s home. Keep the `bin/` directory beside `emwebshare-cli`, then run `./emwebshare-cli --help` there. The launcher selects one of the four included binaries automatically. If your extractor drops executable permissions, run `chmod +x emwebshare-cli bin/*/emwebshare-cli` first.
+
 ```sh
 ./emwebshare-cli --port 8000 ./photos "./trip notes.txt"
 ```

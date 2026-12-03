@@ -188,10 +188,37 @@ jobs:
           path: dist-cli/*.zip
           if-no-files-found: error
 
+  universal-cli:
+    name: Package Android Universal CLI (all four ABIs)
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out launcher and packaging script
+        uses: actions/checkout@v6
+      - name: Collect Android CLI archives from this run
+        uses: actions/download-artifact@v8
+        with:
+          pattern: EMWebShare-CLI-Android-*-v${{ needs.prepare.outputs.version }}.zip
+          path: android-cli-inputs
+          merge-multiple: true
+          skip-decompress: true
+      - name: Bundle Android terminal executables and launcher (Deflate 9)
+        env:
+          EMWS_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 .github/scripts/package_android_cli.py
+          unzip -tq dist-cli/*.zip
+      - name: Upload universal Android CLI archive
+        uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: dist-cli/*.zip
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub release
     if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: [prepare, build]
+    needs: [prepare, build, universal-cli]
     runs-on: ubuntu-latest
     concurrency: emwebshare-release
     permissions:
@@ -214,7 +241,7 @@ jobs:
         run: |
           set -eu
           archives=(dist/*.zip)
-          [[ ${#archives[@]} == 17 ]] || { echo 'Expected nine app ZIPs and eight CLI ZIPs'; exit 1; }
+          [[ ${#archives[@]} == 18 && -f "dist/EMWebShare-CLI-Android-universal-v$RELEASE_VERSION.zip" ]] || { echo 'Expected nine app ZIPs and nine CLI ZIPs, including Android Universal'; exit 1; }
           for archive in "${archives[@]}"; do unzip -tq "$archive"; done
           tag="v$RELEASE_VERSION"
           flags=()
