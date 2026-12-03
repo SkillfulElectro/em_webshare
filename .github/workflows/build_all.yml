@@ -94,6 +94,13 @@ jobs:
       - name: Compile desktop app
         if: matrix.abi == ''
         run: cargo build --locked --release --bin emwebshare --target "$TARGET"
+      - name: Compile desktop CLI (no GUI dependencies)
+        if: matrix.abi == ''
+        run: cargo build --locked --release --no-default-features --bin emwebshare-cli --target "$TARGET"
+      - name: Test headless HTTPS file sharing
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        timeout-minutes: 2
+        run: python3 .github/scripts/check_cli.py "target/$TARGET/release/emwebshare-cli"
       - name: Set up Java 17
         uses: actions/setup-java@v5
         if: matrix.abi != ''
@@ -121,6 +128,11 @@ jobs:
             targets=(-t arm64-v8a -t armeabi-v7a -t x86 -t x86_64)
           fi
           cargo ndk --platform 24 "${targets[@]}" -o android/app/src/main/jniLibs build --locked --release --lib
+      - name: Compile Android terminal CLI
+        if: matrix.abi != '' && matrix.abi != 'universal'
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          cargo ndk --platform 24 -t "$ABI" build --locked --release --no-default-features --bin emwebshare-cli
       - name: Assemble release APK
         if: matrix.abi != ''
         run: |
@@ -165,6 +177,16 @@ jobs:
           archive: false
           path: dist/*.zip
           if-no-files-found: error
+      - name: Package terminal executable
+        if: matrix.abi != 'universal'
+        run: python3 .github/scripts/package.py --cli
+      - name: Upload CLI archive
+        if: matrix.abi != 'universal'
+        uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: dist-cli/*.zip
+          if-no-files-found: error
 
   publish:
     name: Publish GitHub release
@@ -192,7 +214,7 @@ jobs:
         run: |
           set -eu
           archives=(dist/*.zip)
-          [[ ${#archives[@]} == 9 ]] || { echo 'Expected nine platform ZIPs'; exit 1; }
+          [[ ${#archives[@]} == 17 ]] || { echo 'Expected nine app ZIPs and eight CLI ZIPs'; exit 1; }
           for archive in "${archives[@]}"; do unzip -tq "$archive"; done
           tag="v$RELEASE_VERSION"
           flags=()

@@ -1,5 +1,6 @@
 """Package one release target without changing the signed payload."""
 
+import argparse
 import os
 from pathlib import Path
 import plistlib
@@ -30,14 +31,21 @@ def mac_bundle(root, executable, version):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--cli', action='store_true')
+    cli = parser.parse_args().cli
     version = os.environ['EMWS_VERSION']
-    stem = f"EMWebShare-{os.environ['PACKAGE']}-v{version}"
+    product = 'EMWebShare-CLI' if cli else 'EMWebShare'
+    stem = f"{product}-{os.environ['PACKAGE']}-v{version}"
     target = os.environ['TARGET']
     binary = Path('target', target, 'release', 'emwebshare')
-    output = Path('dist', stem + '.zip')
+    output = Path('dist-cli' if cli else 'dist', stem + '.zip')
     output.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp, ZipFile(output, 'w', ZIP_DEFLATED, compresslevel=9) as archive:
-        if os.environ.get('ABI'):
+        if cli:
+            name = 'emwebshare-cli.exe' if target.endswith('windows-gnu') else 'emwebshare-cli'
+            archive.write(binary.with_name(name), name)
+        elif os.environ.get('ABI'):
             archive.write(Path(os.environ['RUNNER_TEMP'], 'emwebshare.apk'), stem + '.apk')
         elif target.endswith('apple-darwin'):
             root = Path(tmp)

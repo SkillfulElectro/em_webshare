@@ -16,7 +16,7 @@ use serde::Deserialize;
 use std::{
     collections::HashMap,
     convert::Infallible,
-    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
+    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -399,18 +399,51 @@ pub async fn start(
     https: bool,
     password: String,
 ) -> anyhow::Result<Running> {
-    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
-    listener.set_nonblocking(true)?;
-    let port = listener.local_addr()?.port();
     #[cfg(all(target_os = "android", feature = "ui"))]
-    let mut addresses: Vec<IpAddr> = crate::android_host::lan_addresses()?
+    let addresses: Vec<IpAddr> = crate::android_host::lan_addresses()?
         .into_iter()
         .map(IpAddr::V4)
         .collect();
-    #[cfg(not(target_os = "android"))]
-    let mut addresses = crate::lan::addresses();
-    #[cfg(all(target_os = "android", not(feature = "ui")))]
-    let mut addresses: Vec<IpAddr> = Vec::new();
+    #[cfg(not(all(target_os = "android", feature = "ui")))]
+    let addresses = crate::lan::addresses();
+    listen(
+        room,
+        dir,
+        SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port),
+        https,
+        password,
+        addresses,
+    )
+    .await
+}
+
+/// Start from a terminal without relying on a native application context.
+pub async fn start_on(
+    room: Shared,
+    dir: PathBuf,
+    bind: SocketAddrV4,
+    https: bool,
+    password: String,
+) -> anyhow::Result<Running> {
+    let addresses = if bind.ip().is_unspecified() {
+        crate::lan::addresses()
+    } else {
+        vec![IpAddr::V4(*bind.ip())]
+    };
+    listen(room, dir, bind, https, password, addresses).await
+}
+
+async fn listen(
+    room: Shared,
+    dir: PathBuf,
+    bind: SocketAddrV4,
+    https: bool,
+    password: String,
+    mut addresses: Vec<IpAddr>,
+) -> anyhow::Result<Running> {
+    let listener = TcpListener::bind(bind)?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
     if addresses.is_empty() {
         addresses.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
     }

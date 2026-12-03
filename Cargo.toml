@@ -2,6 +2,7 @@
 name = "emwebshare"
 version = "1.0.0"
 edition = "2021"
+default-run = "emwebshare"
 
 [lib]
 crate-type = ["rlib", "cdylib"]
@@ -11,13 +12,19 @@ name = "emwebshare"
 path = "src/main.rs"
 required-features = ["ui"]
 
+[[bin]]
+name = "emwebshare-cli"
+path = "src/cli.rs"
+
 [features]
 default = ["ui"]
-ui = ["dep:eframe", "dep:rfd", "dep:directories", "dep:jni", "dep:android-activity", "dep:ndk-context", "dep:walkdir"]
+ui = ["dep:eframe", "dep:rfd", "dep:jni", "dep:android-activity", "dep:ndk-context", "dep:reqwest", "dep:semver"]
 
 [dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart", "stream"] }
-semver = { version = "1", features = ["serde"] }
+reqwest = { version = "0.12", optional = true, default-features = false, features = ["rustls-tls", "json", "multipart", "stream"] }
+semver = { version = "1", optional = true, features = ["serde"] }
+if-addrs = "0.15"
+walkdir = "2"
 anyhow = "1"
 async-stream = "0.3"
 axum = { version = "0.8", features = ["multipart"] }
@@ -33,21 +40,23 @@ serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 tempfile = "3"
 time = { version = "0.3", features = ["local-offset"] }
-tokio = { version = "1", features = ["fs", "io-util", "net", "rt-multi-thread", "sync", "time", "macros"] }
+tokio = { version = "1", features = ["fs", "io-util", "net", "rt-multi-thread", "signal", "sync", "time", "macros"] }
 tower = { version = "0.5", features = ["util"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tower-http = { version = "0.6", features = ["fs"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-if-addrs = "0.15"
-walkdir = { version = "2", optional = true }
-directories = { version = "6", optional = true }
+directories = "6"
 rfd = { version = "0.15", optional = true, default-features = false, features = ["xdg-portal", "tokio"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", optional = true, features = ["native-activity"] }
 jni = { version = "0.21", optional = true }
 ndk-context = { version = "0.1", optional = true }
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart", "stream"] }
+semver = { version = "1", features = ["serde"] }
 
 [profile.release]
 lto = "thin"

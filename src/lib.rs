@@ -2,7 +2,6 @@
 mod android_host;
 #[cfg(feature = "ui")]
 mod documents;
-#[cfg(not(target_os = "android"))]
 mod lan;
 #[cfg(any(feature = "ui", test))]
 mod peer;
