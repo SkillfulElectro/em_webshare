@@ -44,13 +44,14 @@ pub fn theme(ctx: &egui::Context) {
                 .text_styles
                 .insert(role, egui::FontId::proportional(size));
         }
-        // Scrollbars stay usable but are not drawn: the bar and its handle
-        // have no thickness, so nothing is painted while scrolling still works.
+        // The main screens scroll without a visible bar: scrolling still works
+        // with touch, wheel and drag, but nothing is painted at the edge.
         style.spacing.scroll = egui::style::ScrollStyle::solid();
-        style.spacing.scroll.bar_width = 0.;
-        style.spacing.scroll.handle_min_length = 0.;
-        style.spacing.scroll.bar_inner_margin = 0.;
-        style.spacing.scroll.bar_outer_margin = 0.;
+        style.spacing.scroll.bar_width = 0.0_f32;
+        style.spacing.scroll.handle_min_length = 0.0_f32;
+        style.spacing.scroll.floating_width = 0.0_f32;
+        style.spacing.scroll.bar_inner_margin = 0.0_f32;
+        style.spacing.scroll.bar_outer_margin = 0.0_f32;
     });
 }
 
@@ -141,57 +142,80 @@ fn icon_button_on(
 
 /// Draws one of the symbols in `Icon` inside `rect` using plain line segments.
 fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Color32) {
-    let stroke = egui::Stroke::new(2.0_f32, color);
     let c = rect.center();
     let p = |x: f32, y: f32| c + egui::vec2(x, y);
-    // A polyline around a centre, from one angle to another.
-    let arc = |center: egui::Pos2, radius: f32, from: f32, to: f32, steps: usize| {
-        let points = (0..=steps)
-            .map(|i| {
-                let angle = from + (to - from) * i as f32 / steps as f32;
-                center + egui::vec2(radius * angle.cos(), radius * angle.sin())
-            })
-            .collect::<Vec<egui::Pos2>>();
-        painter.add(egui::Shape::line(points, stroke));
-    };
-    let line = |points: Vec<egui::Pos2>| painter.add(egui::Shape::line(points, stroke));
     match icon {
         Icon::Speaker(on) => {
-            // Speaker cone, with sound waves when on and a cross when off.
-            painter.add(egui::Shape::convex_polygon(
+            // A compact speaker cone with either two sound waves or a cross.
+            let k = rect.width() / 2. / 20.;
+            let v = |x: f32, y: f32| c + egui::vec2(x * k, y * k);
+            let body = egui::Shape::convex_polygon(
                 vec![
-                    p(-10., -4.),
-                    p(-5., -4.),
-                    p(1., -10.),
-                    p(1., 10.),
-                    p(-5., 4.),
-                    p(-10., 4.),
+                    v(-13., -5.),
+                    v(-7., -5.),
+                    v(-1., -11.),
+                    v(-1., 11.),
+                    v(-7., 5.),
+                    v(-13., 5.),
                 ],
                 color,
                 egui::Stroke::NONE,
-            ));
+            );
+            painter.add(body);
             if on {
-                arc(p(3., 0.), 5., -0.9, 0.9, 8);
-                arc(p(3., 0.), 9., -0.9, 0.9, 10);
+                let k2 = |rad: f32, from: f32, to: f32, steps: usize| {
+                    (0..=steps)
+                        .map(|i| {
+                            let a = from + (to - from) * i as f32 / steps as f32;
+                            c + egui::vec2(3. * k + rad * k * a.cos(), rad * k * a.sin())
+                        })
+                        .collect::<Vec<egui::Pos2>>()
+                };
+                let wave = |pts: Vec<egui::Pos2>| {
+                    painter.add(egui::Shape::line(
+                        pts,
+                        egui::Stroke::new(2.0_f32 * k, color),
+                    ))
+                };
+                wave(k2(5., -0.75, 0.75, 8));
+                wave(k2(9.5, -0.75, 0.75, 10));
             } else {
-                line(vec![p(6., -5.), p(14., 5.)]);
-                line(vec![p(14., -5.), p(6., 5.)]);
+                let cross = egui::Stroke::new(2.0_f32 * k, color);
+                painter.add(egui::Shape::line(vec![v(4., -4.), v(11., 4.)], cross));
+                painter.add(egui::Shape::line(vec![v(11., -4.), v(4., 4.)], cross));
             }
         }
         Icon::Refresh => {
-            // An almost complete circle with an arrow head at its open end.
-            arc(c, 8.5, -0.6, 5.2, 20);
-            let tip = c + egui::vec2(8.5 * 5.2f32.cos(), 8.5 * 5.2f32.sin());
-            line(vec![
-                tip + egui::vec2(-1., -7.),
-                tip,
-                tip + egui::vec2(6., 1.5),
-            ]);
+            // A three-quarter ring with a straight arrowhead at its tip.
+            let k = rect.width() / 2. / 20.;
+            let r = 8.5 * k;
+            let steps = 28;
+            let (from, to) = (-2.35, 2.35);
+            let ring = (0..=steps)
+                .map(|i| {
+                    let a = from + (to - from) * i as f32 / steps as f32;
+                    c + r * egui::vec2(a.cos(), a.sin())
+                })
+                .collect::<Vec<egui::Pos2>>();
+            painter.add(egui::Shape::line(
+                ring,
+                egui::Stroke::new(2.4_f32 * k, color),
+            ));
+            let tip = c + r * egui::vec2(to.cos(), to.sin());
+            // Tangent direction at the tip, pointing backwards along the arc.
+            let tangent = egui::vec2(-(to).sin(), (to).cos());
+            let normal = egui::vec2(to.cos(), to.sin());
+            let head = vec![
+                tip + normal * 4.5 * k - tangent * 3.5 * k,
+                tip + tangent * 1.5 * k,
+                tip - normal * 4.5 * k - tangent * 3.5 * k,
+            ];
+            painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
         }
         Icon::Send => {
-            // A paper plane pointing right.
+            // A paper plane pointing right, with a fold line.
             painter.add(egui::Shape::convex_polygon(
-                vec![p(-10., -8.), p(10., 0.), p(-10., 8.), p(-6., 0.)],
+                vec![p(-10., -9.), p(11., 0.), p(-10., 9.), p(-6., 0.)],
                 color,
                 egui::Stroke::NONE,
             ));

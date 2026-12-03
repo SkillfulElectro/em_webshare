@@ -197,23 +197,25 @@ impl Dashboard {
             });
         });
         switch(ui, &mut self.settings.https, "Use HTTPS");
-        ui.horizontal_wrapped(|ui| {
-            ui.label("HTTP versions");
-            for protocol in Protocol::ALL {
+        ui.colored_label(widgets::MUTED, "HTTP versions");
+        // The four choices share one row so the selector always fits.
+        ui.columns(Protocol::ALL.len(), |columns| {
+            for (column, (protocol, label)) in columns
+                .iter_mut()
+                .zip(Protocol::ALL.into_iter().zip(Protocol::LABELS))
+            {
                 let available = protocol.available(self.settings.https);
                 let selected = self.settings.protocol == protocol;
-                let text = RichText::new(
-                    Protocol::LABELS[Protocol::ALL.iter().position(|p| *p == protocol).unwrap()],
-                )
-                .color(if selected {
+                let text = RichText::new(label).color(if selected {
                     ON_PRIMARY
                 } else if available {
                     INK
                 } else {
                     MUTED
                 });
-                let response = ui
+                let response = column
                     .scope(|ui| {
+                        ui.set_min_width(ui.available_width());
                         if selected {
                             let visuals = &mut ui.visuals_mut().widgets;
                             visuals.inactive.weak_bg_fill = PRIMARY;
@@ -541,9 +543,11 @@ impl eframe::App for Dashboard {
                                         self.connection(ui);
                                     });
                                 }
-                                if !self.notice.is_empty() {
-                                    ui.label(&self.notice);
-                                }
+                                // The notice always occupies one line, so the
+                                // cards below it do not jump when it appears.
+                                ui.label(
+                                    RichText::new(&self.notice).color(widgets::WARNING).wrap(),
+                                );
                                 ui.separator();
                                 if self.updates.available.is_some()
                                     && self.tab != 2

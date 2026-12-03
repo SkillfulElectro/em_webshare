@@ -701,6 +701,7 @@ async fn http3_serves_the_same_room_as_tcp() -> anyhow::Result<()> {
         .last()
         .expect("chain includes the CA")
         .clone();
+    let server_endpoint = endpoint.clone();
     let server =
         tokio::spawn(async move { crate::http3::serve(endpoint, &identity, router).await });
     // A QUIC client that trusts only the room's own CA.
@@ -729,7 +730,8 @@ async fn http3_serves_the_same_room_as_tcp() -> anyhow::Result<()> {
     let connection = client_endpoint
         .connect(format!("127.0.0.1:{port}").parse()?, "127.0.0.1")?
         .await?;
-    let (mut driver, mut send) = h3::client::new(h3_quinn::Connection::new(connection)).await?;
+    let (mut driver, mut send) =
+        h3::client::new(h3_quinn::Connection::new(connection.clone())).await?;
     let request = axum::http::Request::builder()
         .uri("https://127.0.0.1/api/files")
         .body(())?;
@@ -746,9 +748,14 @@ async fn http3_serves_the_same_room_as_tcp() -> anyhow::Result<()> {
         "note.txt"
     );
     stream.finish().await?;
-    client_endpoint.close(0u32.into(), b"done");
+    // Close the connection, not the endpoint, so both sides finish the stream
+    // before the endpoints go away; an endpoint close first would surface as
+    // a "Remote reset" on the stream.
+    connection.close(0u32.into(), b"done");
     let _ = driver.wait_idle().await;
-    server.abort();
+    client_endpoint.wait_idle().await;
+    server_endpoint.close(0u32.into(), b"test done");
+    server.await??;
     Ok(())
 }
 
