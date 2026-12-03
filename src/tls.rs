@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum_server::tls_rustls::RustlsConfig;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair, KeyUsagePurpose,
@@ -21,15 +21,115 @@ pub fn fingerprint(pem: &str) -> Result<String> {
 
 type Authority = (String, String);
 
-fn read_ca(dir: &Path) -> Result<Option<Authority>> {
-    match fs::read(dir.join("authority.json")) {
-        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+/// One stored host CA: its public certificate and matching private key.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct StoredCa {
+    pub certificate: String,
+    pub key: String,
+}
+
+impl StoredCa {
+    pub fn fingerprint(&self) -> Result<String> {
+        fingerprint(&self.certificate)
+    }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Keyring {
+    #[serde(default)]
+    authorities: Vec<StoredCa>,
+    /// Index of the authority the next room will serve.
+    #[serde(default)]
+    active: usize,
+}
+
+fn keyring_path(dir: &Path) -> std::path::PathBuf {
+    dir.join("authorities.json")
+}
+
+/// Reads the store, importing a single-CA file from an older version.
+fn read_keyring(dir: &Path) -> Result<Keyring> {
+    match fs::read(keyring_path(dir)) {
+        Ok(bytes) => {
+            let mut ring: Keyring = serde_json::from_slice(&bytes)?;
+            if ring.authorities.is_empty() {
+                ring.active = 0;
+            } else {
+                ring.active = ring.active.min(ring.authorities.len() - 1);
+            }
+            Ok(ring)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Older versions kept exactly one CA in `authority.json`.
+            match fs::read(dir.join("authority.json")) {
+                Ok(bytes) => {
+                    let (certificate, key) = serde_json::from_slice::<Authority>(&bytes)?;
+                    Ok(Keyring {
+                        authorities: vec![StoredCa { certificate, key }],
+                        active: 0,
+                    })
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Keyring::default()),
+                Err(e) => Err(e.into()),
+            }
+        }
         Err(e) => Err(e.into()),
     }
 }
 
-fn write_ca(dir: &Path, replace: bool) -> Result<Authority> {
+fn write_keyring(dir: &Path, ring: &Keyring) -> Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(&serde_json::to_vec(ring)?)?;
+    file.as_file().sync_all()?;
+    file.persist(keyring_path(dir))?;
+    Ok(())
+}
+
+/// The certificates the host can serve, in stored order, and the active one.
+pub fn list_cas(dir: &Path) -> Result<(Vec<StoredCa>, usize)> {
+    let ring = read_keyring(dir)?;
+    Ok((ring.authorities, ring.active))
+}
+
+/// Chooses which stored certificate the next room serves.
+pub fn select_ca(dir: &Path, index: usize) -> Result<()> {
+    let mut ring = read_keyring(dir)?;
+    anyhow::ensure!(index < ring.authorities.len(), "That certificate is gone");
+    ring.active = index;
+    write_keyring(dir, &ring)
+}
+
+/// Removes a stored certificate. The last one cannot be removed while it is
+/// the only authority, so a room always has something to serve.
+pub fn remove_ca(dir: &Path, index: usize) -> Result<()> {
+    let mut ring = read_keyring(dir)?;
+    anyhow::ensure!(ring.authorities.len() > 1, "Keep at least one certificate");
+    anyhow::ensure!(index < ring.authorities.len(), "That certificate is gone");
+    ring.authorities.remove(index);
+    if ring.active >= ring.authorities.len() {
+        ring.active = ring.authorities.len() - 1;
+    } else if index < ring.active {
+        ring.active -= 1;
+    }
+    write_keyring(dir, &ring)
+}
+
+fn active_ca(dir: &Path) -> Result<Option<StoredCa>> {
+    let ring = read_keyring(dir)?;
+    Ok(ring.authorities.get(ring.active).cloned())
+}
+
+/// Creates a CA unless one is stored, keeping the existing certificate so
+/// peers that already trust it continue to work.
+fn ensure_ca(dir: &Path) -> Result<StoredCa> {
+    if let Some(ca) = active_ca(dir)? {
+        return Ok(ca);
+    }
+    create_ca(dir)
+}
+
+/// Adds a fresh CA and makes it the active one.
+fn create_ca(dir: &Path) -> Result<StoredCa> {
     let key = KeyPair::generate()?;
     let mut params = CertificateParams::default();
     params.distinguished_name = DistinguishedName::new();
@@ -38,30 +138,37 @@ fn write_ca(dir: &Path, replace: bool) -> Result<Authority> {
         .push(DnType::CommonName, "EMWebShare local CA");
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
-    let pair = (params.self_signed(&key)?.pem(), key.serialize_pem());
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    file.write_all(&serde_json::to_vec(&pair)?)?;
-    file.as_file().sync_all()?;
-    let path = dir.join("authority.json");
-    if replace {
-        file.persist(path)?;
-    } else if let Err(error) = file.persist_noclobber(path) {
-        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-            if let Some(existing) = read_ca(dir)? {
-                return Ok(existing);
-            }
-        }
-        return Err(error.into());
-    }
-    Ok(pair)
+    let ca = StoredCa {
+        certificate: params.self_signed(&key)?.pem(),
+        key: key.serialize_pem(),
+    };
+    let mut ring = read_keyring(dir)?;
+    ring.authorities.push(ca.clone());
+    ring.active = ring.authorities.len() - 1;
+    write_keyring(dir, &ring)?;
+    Ok(ca)
 }
 
 pub fn public_ca(dir: &Path) -> Result<Option<String>> {
-    Ok(read_ca(dir)?.map(|(certificate, _)| certificate))
+    Ok(active_ca(dir)?.map(|ca| ca.certificate))
 }
 
 pub fn generate_ca(dir: &Path, replace: bool) -> Result<String> {
-    Ok(write_ca(dir, replace)?.0)
+    let ca = if replace {
+        create_ca(dir)?
+    } else {
+        ensure_ca(dir)?
+    };
+    Ok(ca.certificate)
+}
+
+/// The private key is not exported; only the public certificate is.
+pub fn exportable_certificate(dir: &Path, index: usize) -> Result<String> {
+    let (cas, _) = list_cas(dir)?;
+    let ca = cas.get(index).context("That certificate is gone")?;
+    // Make sure the file is a well-formed single certificate before exporting.
+    fingerprint(&ca.certificate)?;
+    Ok(ca.certificate.clone())
 }
 
 /// Everything a listener needs for TLS: the rustls config for TCP, the same
@@ -86,10 +193,8 @@ impl Clone for Identity {
 
 pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<Identity> {
     fs::create_dir_all(dir)?;
-    let (pem, key) = match read_ca(dir)? {
-        Some(pair) => pair,
-        None => write_ca(dir, false)?,
-    };
+    let ca = ensure_ca(dir)?;
+    let (pem, key) = (ca.certificate, ca.key);
     let root_key = KeyPair::from_pem(&key)?;
     let issuer = CertificateParams::from_ca_cert_pem(&pem)?.self_signed(&root_key)?;
     let leaf_key = KeyPair::generate()?;
@@ -114,6 +219,38 @@ pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<Identity> {
         key,
         ca: pem,
     })
+}
+
+#[cfg(test)]
+#[test]
+fn certificates_are_kept_selected_and_removed() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    assert!(public_ca(dir.path())?.is_none());
+    let first = generate_ca(dir.path(), false)?;
+    // A second prepare keeps the existing certificate rather than replacing it.
+    assert_eq!(generate_ca(dir.path(), false)?, first);
+    let (list, active) = list_cas(dir.path())?;
+    assert_eq!((list.len(), active), (1, 0));
+
+    let second = generate_ca(dir.path(), true)?;
+    assert_ne!(first, second);
+    let (list, active) = list_cas(dir.path())?;
+    assert_eq!((list.len(), active), (2, 1));
+    assert_eq!(public_ca(dir.path())?.as_deref(), Some(second.as_str()));
+
+    select_ca(dir.path(), 0)?;
+    assert_eq!(public_ca(dir.path())?.as_deref(), Some(first.as_str()));
+    assert_eq!(exportable_certificate(dir.path(), 1)?.trim(), second.trim());
+
+    // The selected certificate is not the removed one, so the selection holds.
+    remove_ca(dir.path(), 1)?;
+    let (list, active) = list_cas(dir.path())?;
+    assert_eq!((list.len(), active), (1, 0));
+    assert!(
+        remove_ca(dir.path(), 0).is_err(),
+        "the last certificate is kept"
+    );
+    Ok(())
 }
 
 #[cfg(test)]

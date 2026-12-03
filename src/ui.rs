@@ -44,6 +44,35 @@ fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str, finger
     });
 }
 
+/// A device-friendly filename for an exported certificate.
+fn export_name(short: &str) -> String {
+    let tail: String = short.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    format!("EMWebShare-Certificate-{tail}.crt")
+}
+
+/// Publishes a public certificate into Shared files and starts a pending
+/// download, so it can be saved to the device and installed from Settings.
+fn export_certificate(room: &crate::share::Shared, pem: &str) -> String {
+    let fingerprint = match crate::tls::fingerprint(pem) {
+        Ok(fingerprint) => fingerprint,
+        Err(e) => return format!("Cannot export certificate: {e}"),
+    };
+    let short = fingerprint.rsplit(':').take(3).collect::<Vec<_>>();
+    let short = short.into_iter().rev().collect::<Vec<_>>().join(":");
+    let name = export_name(&short);
+    let mut file = match room.staging() {
+        Ok(file) => file,
+        Err(e) => return format!("Cannot export certificate: {e}"),
+    };
+    if let Err(e) = std::io::Write::write_all(&mut file, pem.as_bytes()) {
+        return format!("Cannot export certificate: {e}");
+    }
+    match room.publish(&name, file) {
+        Ok(()) => format!("{name} added to Shared files; use Save as… to install it"),
+        Err(e) => format!("Cannot export certificate: {e}"),
+    }
+}
+
 pub struct Dashboard {
     logo: egui::TextureHandle,
     sponsors: crate::sponsor::Sponsors,
@@ -278,46 +307,102 @@ impl Dashboard {
     }
 
     fn manage_certificate(&mut self, ui: &mut egui::Ui) {
-        let exists = match &self.certificate {
-            Ok(Some(cert)) => {
-                certificate_actions(ui, &mut self.notice, &cert.pem, &cert.fingerprint);
-                true
-            }
-            Ok(None) => {
-                ui.weak(
-                    "A local CA is created the first time you share, or you can create it now.",
-                );
-                false
-            }
+        let (authorities, active) = match crate::tls::list_cas(&self.dir) {
+            Ok(list) => list,
             Err(e) => {
-                ui.label(format!("Cannot read host certificate: {e}"));
-                true
+                ui.label(format!("Cannot read host certificates: {e}"));
+                return;
             }
         };
+        if authorities.is_empty() {
+            ui.weak("A local certificate is created the first time you share, or you can create it now.");
+        } else {
+            ui.label("Every certificate peers have trusted is kept here. The room serves the selected one.");
+            let mut select = None;
+            let mut remove = None;
+            for (index, ca) in authorities.iter().enumerate() {
+                let fingerprint = ca.fingerprint().unwrap_or_else(|_| "unreadable".into());
+                let short = fingerprint.rsplit(':').take(3).collect::<Vec<_>>();
+                let short = short.into_iter().rev().collect::<Vec<_>>().join(":");
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .selectable_label(index == active, format!("Certificate {}", index + 1))
+                        .clicked()
+                    {
+                        select = Some(index);
+                    }
+                    ui.monospace(format!("…{short}"));
+                });
+                if index == active {
+                    ui.weak("Selected for the next room. Stop sharing to switch.");
+                    certificate_actions(ui, &mut self.notice, &ca.certificate, &fingerprint);
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button("Export for this device…")
+                        .on_hover_text(format!(
+                            "Adds {} to Shared files so it can be saved and installed on a device",
+                            export_name(&short)
+                        ))
+                        .clicked()
+                    {
+                        self.notice = export_certificate(&self.docs.room, &ca.certificate);
+                    }
+                    if ui.button("Copy certificate").clicked() {
+                        self.notice = copy_text(ui, &ca.certificate);
+                    }
+                    if authorities.len() > 1
+                        && ui
+                            .button(RichText::new("Remove").color(widgets::DANGER))
+                            .clicked()
+                    {
+                        remove = Some(index);
+                    }
+                });
+                ui.separator();
+            }
+            if let Some(index) = select {
+                self.notice = match crate::tls::select_ca(&self.dir, index) {
+                    Ok(()) => "Certificate selected".into(),
+                    Err(e) => format!("Could not select certificate: {e}"),
+                };
+            }
+            if let Some(index) = remove {
+                self.notice = match crate::tls::remove_ca(&self.dir, index) {
+                    Ok(()) => "Certificate removed".into(),
+                    Err(e) => format!("Could not remove certificate: {e}"),
+                };
+            }
+        }
         let generate = if self.confirm_rotation {
             ui.label(
-                "Replace this host’s CA? Peers must trust the new certificate before reconnecting.",
+                "Create a new certificate? Peers must trust the new certificate before reconnecting.",
             );
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Keep current").clicked() {
                     self.confirm_rotation = false;
                 }
-                ui.button(RichText::new("Replace certificate").color(widgets::DANGER))
+                ui.button(RichText::new("Create certificate").color(widgets::DANGER))
                     .clicked()
             })
             .inner
-        } else if exists {
-            self.confirm_rotation = ui.button("Regenerate CA…").clicked();
-            false
         } else {
-            ui.button("Create certificate").clicked()
+            let label = if authorities.is_empty() {
+                "Create certificate"
+            } else {
+                "Add a new certificate…"
+            };
+            // The first click asks for confirmation; the buttons above act.
+            let asked = ui.button(label).clicked();
+            self.confirm_rotation |= asked;
+            false
         };
         if generate {
             self.confirm_rotation = false;
-            match crate::tls::generate_ca(&self.dir, exists).and_then(PublicCertificate::new) {
-                Ok(cert) => {
-                    self.certificate = Ok(Some(cert));
-                    self.notice = "Host certificate ready".into();
+            match crate::tls::generate_ca(&self.dir, true) {
+                Ok(pem) => {
+                    self.certificate = PublicCertificate::new(pem).map(Some);
+                    self.notice = "Certificate ready and selected".into();
                 }
                 Err(e) => self.notice = format!("Could not create certificate: {e}"),
             }

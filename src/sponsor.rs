@@ -378,8 +378,9 @@ impl Sponsors {
                 self.audio_done = false;
                 if !self.sound {
                     self.stop();
-                } else if audio_url.is_none() {
-                    self.status = "Sound is on; this sponsor has no soundtrack";
+                } else if audio_url.is_some() {
+                    // A new clip starts on the next update.
+                    self.playing = None;
                 }
             }
             if icon_button(ui, Icon::Refresh, "Refresh sponsors", true).clicked() {

@@ -142,40 +142,38 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
     let v = |x: f32, y: f32| c + egui::vec2(x * k, y * k);
     match icon {
         Icon::Speaker(on) => {
-            // Filled speaker with a short and a long arc when on, a thin
-            // diagonal slash when off, drawn from round-capped strokes.
-            let stroke = |width: f32| egui::Stroke::new(width * k, color);
-            let cap = |points: Vec<egui::Pos2>, width: f32| {
-                painter.add(egui::Shape::line(points, stroke(width)));
-            };
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    v(-14., -6.),
-                    v(-8., -6.),
-                    v(-2., -12.),
-                    v(-2., 12.),
-                    v(-8., 6.),
-                    v(-14., 6.),
-                ],
+            // A speaker cabinet with a rounded back and either two sound waves
+            // or a clean diagonal stroke, all on the same optical size.
+            let body = vec![
+                v(-15., -5.),
+                v(-9., -5.),
+                v(-3., -11.),
+                v(-3., 11.),
+                v(-9., 5.),
+                v(-15., 5.),
+            ];
+            painter.add(egui::Shape::convex_polygon(body, color, egui::Stroke::NONE));
+            // Rounded back edge so the cone looks like one solid shape.
+            painter.rect_filled(
+                egui::Rect::from_min_max(v(-15., -5.), v(-11., 5.)),
+                2. * k,
                 color,
-                egui::Stroke::NONE,
-            ));
+            );
+            let wave = egui::Stroke::new(2.4 * k, color);
             if on {
-                for (radius, half, steps) in [(7., 0.7, 12), (12., 0.62, 16)] {
-                    cap(
-                        (0..=steps)
-                            .map(|i| {
-                                let a = -half + 2. * half * i as f32 / steps as f32;
-                                c + k * egui::vec2(3. + radius * a.cos(), radius * a.sin())
-                            })
-                            .collect(),
-                        2.6,
-                    );
+                for (radius, span, steps) in [(6.5, 0.86, 14), (11.5, 0.72, 18)] {
+                    let points = (0..=steps)
+                        .map(|i| {
+                            let a = -span + 2. * span * i as f32 / steps as f32;
+                            c + k * egui::vec2(1. + radius * a.cos(), radius * a.sin())
+                        })
+                        .collect::<Vec<egui::Pos2>>();
+                    painter.add(egui::Shape::line(points, wave));
                 }
             } else {
-                // Slash from lower-left to upper-right across the cone.
-                let line = egui::Shape::line(vec![v(2., 10.), v(14., -10.)], stroke(2.6));
-                painter.add(line);
+                // Two short strokes read better than one long slash at small sizes.
+                painter.add(egui::Shape::line(vec![v(3., 7.), v(8., -2.)], wave));
+                painter.add(egui::Shape::line(vec![v(8., -2.), v(13., -10.)], wave));
             }
         }
         Icon::Refresh => {
