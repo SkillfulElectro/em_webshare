@@ -15,14 +15,14 @@ pub fn theme(ctx: &egui::Context) {
     visuals.error_fg_color = DANGER;
     visuals.selection.bg_fill = SELECTED;
     visuals.selection.stroke = egui::Stroke::new(2.0_f32, FOCUS);
-    // Text fields were fully round, which clipped tall scripts and made short
-    // inputs look like pills. A gentler radius keeps the text comfortable.
+    // Text fields and buttons use a small radius so inputs look like fields,
+    // not pills, and tall scripts are not clipped.
     for (widget, fill, border, radius) in [
-        (&mut visuals.widgets.noninteractive, SURFACE, LINE, 12),
-        (&mut visuals.widgets.inactive, RAISED, OUTLINE, 8),
-        (&mut visuals.widgets.hovered, HOVER, FOCUS, 8),
-        (&mut visuals.widgets.active, SELECTED, FOCUS, 8),
-        (&mut visuals.widgets.open, SELECTED, OUTLINE, 8),
+        (&mut visuals.widgets.noninteractive, SURFACE, LINE, 6),
+        (&mut visuals.widgets.inactive, RAISED, OUTLINE, 6),
+        (&mut visuals.widgets.hovered, HOVER, FOCUS, 6),
+        (&mut visuals.widgets.active, SELECTED, FOCUS, 6),
+        (&mut visuals.widgets.open, SELECTED, OUTLINE, 6),
     ] {
         widget.bg_fill = fill;
         widget.weak_bg_fill = fill;

@@ -43,10 +43,24 @@ fn vm() -> Result<&'static JavaVM> {
 /// Runs `f` with an environment for the current thread and the live Activity.
 /// A Java exception is reported as a readable error instead of being swallowed.
 fn with_activity<T>(f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T>) -> Result<T> {
-    let activity = unsafe { JObject::from_raw(ndk_context::android_context().context().cast()) };
     let mut env = vm()?
         .attach_current_thread()
         .context("Could not attach to Android's Java runtime")?;
+    // `ndk_context` hands out the Application, which has none of the Activity
+    // methods; the Java side publishes its live Activity through a static.
+    let class = env
+        .find_class("com/FC/EmWebShare/ShareActivity")
+        .context("ShareActivity class is missing")?;
+    let activity = env
+        .call_static_method(
+            &class,
+            "current",
+            "()Lcom/FC/EmWebShare/ShareActivity;",
+            &[],
+        )?
+        .l()
+        .context("Android did not provide the live Activity")?;
+    let activity = unsafe { JObject::from_raw(activity.as_raw().cast()) };
     // Address enumeration creates many local references (networks, capabilities,
     // link properties), so the frame is sized for them rather than the default 8.
     env.with_local_frame(64, |env| {

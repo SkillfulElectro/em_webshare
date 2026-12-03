@@ -50,7 +50,7 @@ jobs:
         run: python3 .github/scripts/release.py prepare
 
   build:
-    name: Matrix build • ${{ matrix.label }}
+    name: ${{ matrix.label }}
     needs: prepare
     strategy:
       fail-fast: false

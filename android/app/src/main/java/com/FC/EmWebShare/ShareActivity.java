@@ -31,6 +31,10 @@ import java.util.HashSet;
 
 public final class ShareActivity extends NativeActivity {
     static { System.loadLibrary("emwebshare"); }
+    // The native side receives the Application as its JNI context, not this
+    // Activity, so the live Activity is published here for native calls.
+    private static ShareActivity current;
+    public static ShareActivity current() { return current; }
     private static native void documentResult(int descriptor, String name);
     private static native void documentsFinished();
     private static native void safeInsetsChanged(int left, int top, int right, int bottom);
@@ -62,6 +66,7 @@ public final class ShareActivity extends NativeActivity {
 
     @Override protected void onStart() {
         super.onStart();
+        current = this;
         visible = true;
         syncSharingService();
     }
@@ -72,6 +77,7 @@ public final class ShareActivity extends NativeActivity {
     }
 
     @Override protected void onDestroy() {
+        if (current == this) current = null;
         visible = false;
         SharingService.update(this, false, 0, false);
         super.onDestroy();
