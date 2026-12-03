@@ -24,6 +24,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Supersede CI on the same ref. A tagged release must finish updating its feed.
+  group: ${{ github.workflow }}-${{ inputs.publish && github.run_id || github.ref }}
+  cancel-in-progress: ${{ !inputs.publish }}
+
 env:
   CARGO_TERM_COLOR: always
   EMWS_REPOSITORY: ${{ github.repository }}
