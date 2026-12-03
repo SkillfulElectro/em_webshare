@@ -53,9 +53,12 @@ fn export_name(short: &str) -> String {
     format!("EMWebShare-Certificate-{tail}.crt")
 }
 
-/// Publishes a public certificate into Shared files and starts a pending
-/// download, so it can be saved to the device and installed from Settings.
-fn export_certificate(room: &crate::share::Shared, pem: &str) -> String {
+/// Saves a public certificate to a place the user chooses, so it can be
+/// installed as a trusted CA on a device. The certificate is placed in the
+/// room briefly and the ordinary save dialog, or on Android the system
+/// document picker, asks where to put it.
+fn export_certificate(ui: &mut egui::Ui, room: &crate::share::Shared, pem: &str) -> String {
+    let _ = ui;
     let fingerprint = match crate::tls::fingerprint(pem) {
         Ok(fingerprint) => fingerprint,
         Err(e) => return format!("Cannot export certificate: {e}"),
@@ -70,10 +73,14 @@ fn export_certificate(room: &crate::share::Shared, pem: &str) -> String {
     if let Err(e) = std::io::Write::write_all(&mut file, pem.as_bytes()) {
         return format!("Cannot export certificate: {e}");
     }
-    match room.publish(&name, file) {
-        Ok(()) => format!("{name} added to Shared files; use Save as… to install it"),
-        Err(e) => format!("Cannot export certificate: {e}"),
+    if let Err(e) = room.publish(&name, file) {
+        return format!("Cannot export certificate: {e}");
     }
+    // The room now holds the file; the save dialog copies it to the chosen
+    // place. Remove it from the shared list afterwards so it is not offered to
+    // peers as a download.
+    crate::documents::save_certificate(&name, room.clone());
+    format!("{name}: choose where to save it")
 }
 
 pub struct Dashboard {
@@ -188,13 +195,11 @@ impl Dashboard {
                         &server.ca_fingerprint,
                     );
                     if ui
-                        .button("Export for this device…")
-                        .on_hover_text(
-                            "Adds the public certificate to Shared files so it can be saved and installed",
-                        )
+                        .button("Save certificate…")
+                        .on_hover_text("Save the public certificate to install it on a device")
                         .clicked()
                     {
-                        self.notice = export_certificate(&self.docs.room, &server.public_ca);
+                        self.notice = export_certificate(ui, &self.docs.room, &server.public_ca);
                     }
                     ui.add_space(4.);
                     install_hint(ui);
@@ -235,7 +240,16 @@ impl Dashboard {
                 );
             });
         });
-        switch(ui, &mut self.settings.https, "Use HTTPS");
+        if switch(ui, &mut self.settings.https, "Use HTTPS").changed() {
+            // HTTP/2 and HTTP/3 need TLS, so turning HTTPS off must not leave a
+            // version selected that a browser cannot use on a plain room.
+            let fallback = self.settings.protocol.sanitized(self.settings.https);
+            if fallback != self.settings.protocol {
+                self.settings.protocol = fallback;
+                self.notice =
+                    "HTTP/2 and HTTP/3 need HTTPS, so the room now uses HTTP/1.1 over TCP".into();
+            }
+        }
         ui.colored_label(widgets::MUTED, "HTTP versions");
         // The four choices share one row so the selector always fits.
         ui.columns(Protocol::ALL.len(), |columns| {
@@ -266,7 +280,7 @@ impl Dashboard {
                     .inner;
                 let clicked = response.clicked();
                 if !available {
-                    response.on_disabled_hover_text("HTTP/3 requires HTTPS");
+                    response.on_disabled_hover_text("This version requires HTTPS");
                 } else if protocol == Protocol::Http3 {
                     response.on_hover_text(
                         "Require HTTP/3 over UDP; HTTP/2 and HTTP/1.1 still serve over TCP",
@@ -286,6 +300,9 @@ impl Dashboard {
             ui.colored_label(
                 widgets::WARNING,
                 "HTTP is unencrypted, including the room password.",
+            );
+            ui.weak(
+                "A plain room serves HTTP/1.1 only: browsers cannot use HTTP/2 or HTTP/3 without TLS. Open the address exactly as shown, starting with http://",
             );
         }
         if widgets::primary(ui, "Start sharing", true).clicked() {
@@ -350,14 +367,11 @@ impl Dashboard {
                 }
                 ui.horizontal_wrapped(|ui| {
                     if ui
-                        .button("Export for this device…")
-                        .on_hover_text(format!(
-                            "Adds {} to Shared files so it can be saved and installed on a device",
-                            export_name(&short)
-                        ))
+                        .button("Save certificate…")
+                        .on_hover_text("Save the public certificate to install it on a device")
                         .clicked()
                     {
-                        self.notice = export_certificate(&self.docs.room, &ca.certificate);
+                        self.notice = export_certificate(ui, &self.docs.room, &ca.certificate);
                     }
                     if ui.button("Copy certificate").clicked() {
                         self.notice = copy_text(ui, &ca.certificate);

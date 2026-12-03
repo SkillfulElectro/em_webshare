@@ -68,6 +68,38 @@ pub fn pick(doc: std::sync::Arc<Documents>, selection: Selection) {
     });
 }
 
+/// Saves a file that is already in the room to a place the user chooses, then
+/// removes it from the shared list again. Used for an exported certificate,
+/// which must not stay offered to peers as a download.
+#[cfg(not(target_os = "android"))]
+pub fn save_certificate(name: &str, room: Shared) {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let doc = std::sync::Arc::new(Documents { room, notices: tx });
+    std::thread::spawn(move || {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_file_name(name)
+            .add_filter("Certificate", &["crt", "pem"])
+            .save_file()
+        {
+            doc.report(
+                File::create(path)
+                    .map_err(Into::into)
+                    .and_then(|file| doc.copy_to(name, file)),
+            );
+        }
+        let _ = doc.room.remove(name);
+    });
+}
+
+#[cfg(target_os = "android")]
+pub fn save_certificate(name: &str, room: Shared) {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let doc = std::sync::Arc::new(Documents { room, notices: tx });
+    // On Android the picker returns at once and the file is copied when the
+    // document arrives, so the removal follows the copy there.
+    android::pick_certificate(doc, name.to_owned());
+}
+
 #[cfg(not(target_os = "android"))]
 impl Documents {
     fn import_path(&self, path: &std::path::Path) {
@@ -99,6 +131,19 @@ mod android {
     use std::{os::fd::FromRawFd, sync::Arc};
 
     static PENDING: Mutex<Option<(Arc<Documents>, Selection)>> = Mutex::new(None);
+    /// A room file to drop from the shared list after its save completes.
+    static REMOVE_AFTER_SAVE: Mutex<Option<(Arc<Documents>, String, Shared)>> = Mutex::new(None);
+
+    /// Starts the system save dialog for a file in the room and removes it
+    /// from the shared list once it has been copied out.
+    pub fn pick_certificate(doc: Arc<Documents>, name: String) {
+        let room = doc.room.clone();
+        let doc_for_remove = doc.clone();
+        REMOVE_AFTER_SAVE
+            .lock()
+            .replace((doc_for_remove, name.clone(), room));
+        pick(doc, Selection::Save(name));
+    }
 
     pub fn pick(doc: Arc<Documents>, selection: Selection) {
         let mut pending = PENDING.lock();
@@ -154,6 +199,10 @@ mod android {
             Selection::Save(n) => doc.copy_to(&n, file),
             _ => doc.import(name, file),
         });
+        // A certificate saved out of the room is not left for peers to fetch.
+        if let Some((_, name, room)) = REMOVE_AFTER_SAVE.lock().take() {
+            let _ = room.remove(&name);
+        }
     }
 
     #[no_mangle]

@@ -42,6 +42,8 @@ pub struct Connection {
 pub struct Connections {
     sessions: Vec<Connection>,
     active: usize,
+    /// Rooms that announced themselves on this network.
+    discovery: Option<crate::discovery::Discovery>,
 }
 
 impl Default for Connections {
@@ -49,6 +51,7 @@ impl Default for Connections {
         Self {
             sessions: vec![Connection::default()],
             active: 0,
+            discovery: crate::discovery::Discovery::listen().ok(),
         }
     }
 }
@@ -78,6 +81,49 @@ impl Connections {
         {
             self.sessions.remove(self.active);
             self.active = self.active.min(self.sessions.len() - 1);
+        }
+        // Nearby rooms come from beacons on the local network. Picking one
+        // fills the address and the matching HTTPS approval; the room password,
+        // if any, is still typed. Transfers use HTTP/3 automatically when the
+        // host offers it, which the beacon shows.
+        if self.sessions[self.active].peer.is_none() {
+            let hosts = self
+                .discovery
+                .as_ref()
+                .map(|d| d.hosts())
+                .unwrap_or_default();
+            if !hosts.is_empty() {
+                ui.label("Nearby hosts");
+                let mut chosen: Option<crate::discovery::Host> = None;
+                for host in hosts {
+                    ui.horizontal_wrapped(|ui| {
+                        let label = format!(
+                            "{} · {} · {}{}",
+                            host.name,
+                            host.address,
+                            if host.https { "HTTPS" } else { "HTTP" },
+                            if host.quic { " · HTTP/3" } else { "" }
+                        );
+                        if ui
+                            .add_enabled(
+                                self.sessions[self.active].pending.is_none(),
+                                egui::Button::new(label),
+                            )
+                            .on_hover_text("Use this host's address")
+                            .clicked()
+                        {
+                            chosen = Some(host);
+                        }
+                    });
+                }
+                if let Some(host) = chosen {
+                    let session = &mut self.sessions[self.active];
+                    session.address = host.address;
+                    // A plain room still needs the explicit approval, and a
+                    // nearby host counts as that choice.
+                    session.allow_plaintext = !host.https;
+                }
+            }
         }
         ui.push_id(self.active, |ui| {
             self.sessions[self.active].show(ui, rt, room)
@@ -193,14 +239,16 @@ impl Connection {
                     ui.monospace(&self.ca_fingerprint);
                 }
             });
-            if self.address.trim().starts_with("http://") {
+            // The approval is needed for any address that is not HTTPS,
+            // including a bare host and port, which means plain HTTP.
+            if self.address.trim().starts_with("https://") {
+                self.allow_plaintext = false;
+            } else {
                 crate::widgets::switch(
                     ui,
                     &mut self.allow_plaintext,
                     "Allow unencrypted HTTP for this connection",
                 );
-            } else {
-                self.allow_plaintext = false;
             }
             if crate::widgets::primary(ui, "Connect", self.pending.is_none()).clicked() {
                 let (address, password, ca) =

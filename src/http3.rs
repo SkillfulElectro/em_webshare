@@ -1,6 +1,7 @@
 //! HTTP/3 over QUIC. Every request is handed to the same axum router that serves
 //! HTTP/1.1 and HTTP/2, so one set of routes serves every protocol.
 use crate::tls::Identity;
+use anyhow::{Context, Result};
 use axum::{
     body::Body,
     extract::{ConnectInfo, Request},
@@ -79,6 +80,108 @@ impl Endpoint {
         config.transport_config(Arc::new(transport));
         self.endpoint.set_server_config(Some(config));
         Ok(())
+    }
+}
+
+/// A client-side HTTP/3 connection to a room. One QUIC connection carries
+/// every request of a session, so the sender is shared and cloned per request.
+#[derive(Clone)]
+pub struct Client {
+    sender: Arc<tokio::sync::Mutex<Option<h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>>>>,
+    // Dropping these closes the QUIC connection and stops its driver task.
+    _connection: Arc<quinn::Connection>,
+    _endpoint: Arc<quinn::Endpoint>,
+    _driver: Arc<tokio::task::JoinHandle<()>>,
+}
+
+impl Client {
+    /// Connects to the advertised HTTP/3 port. The certificate is checked with
+    /// the same roots the TCP connection used: the host's CA when one was
+    /// pinned, otherwise the system store.
+    pub async fn connect(origin: &reqwest::Url, ca: &str, advert: &str) -> Result<Option<Self>> {
+        let port = advert
+            .split(';')
+            .next()
+            .and_then(|part| part.trim().strip_prefix("h3="))
+            .and_then(|value| value.trim_matches('"'))
+            .and_then(|authority| authority.rsplit(':').next())
+            .and_then(|port| port.parse::<u16>().ok());
+        let Some(port) = port else {
+            return Ok(None);
+        };
+        // Alt-Svc only names the port, so the host is the room's own address.
+        let host = origin
+            .host()
+            .context("The room address has no host")?
+            .to_string();
+        let address: SocketAddr = format!("{host}:{port}")
+            .parse()
+            .with_context(|| format!("Could not read the room address {host}"))?;
+        let mut roots = rustls::RootCertStore::empty();
+        if ca.trim().is_empty() {
+            roots.extend(rustls_native_certs::load_native_certs());
+        } else {
+            for cert in rustls::pki_types::pem::PemObject::pem_slice_iter(ca.as_bytes()) {
+                roots.add(cert?)?;
+            }
+        }
+        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| anyhow::anyhow!("QUIC rejected the TLS version policy"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        tls.enable_quic();
+        let mut transport = quinn::TransportConfig::default();
+        // A large window keeps fast LAN transfers from stalling between frames.
+        transport.receive_window((16 * 1024 * 1024u32).into());
+        let mut config = quinn::ClientConfig::new(Arc::new(
+            quinn::crypto::rustls::QuicClientConfig::try_from(tls)
+                .map_err(|_| anyhow::anyhow!("QUIC needs a TLS 1.3 cipher"))?,
+        ));
+        config.transport_config(Arc::new(transport));
+        let socket = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))?;
+        socket.set_nonblocking(true)?;
+        let mut endpoint = quinn::Endpoint::new(
+            quinn::EndpointConfig::default(),
+            None,
+            socket,
+            Arc::new(quinn::TokioRuntime),
+        )?;
+        endpoint.set_default_client_config(config);
+        let connect = endpoint.connect(address, &host)?;
+        let connection = tokio::time::timeout(std::time::Duration::from_secs(8), connect)
+            .await
+            .map_err(|_| anyhow::anyhow!("HTTP/3 connection timed out"))?
+            .map_err(|e| anyhow::anyhow!("HTTP/3 connection failed: {e}"))?;
+        let (mut driver, sender) =
+            h3::client::new(h3_quinn::Connection::new(connection.clone())).await?;
+        let handle = tokio::spawn(async move {
+            let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
+        });
+        Ok(Some(Self {
+            sender: Arc::new(tokio::sync::Mutex::new(Some(sender))),
+            _connection: Arc::new(connection),
+            _endpoint: Arc::new(endpoint),
+            _driver: Arc::new(handle),
+        }))
+    }
+
+    /// Opens one request stream. The caller reads the response and its body
+    /// frames, so a download can be written to disk as it arrives.
+    pub async fn open_stream(
+        &self,
+        request: axum::http::Request<()>,
+    ) -> Result<h3::client::RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>> {
+        let sender = self
+            .sender
+            .lock()
+            .await
+            .clone()
+            .context("The HTTP/3 connection is closed")?;
+        Ok(sender.send_request(request).await?)
     }
 }
 

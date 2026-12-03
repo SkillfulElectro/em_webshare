@@ -172,11 +172,13 @@ async fn serve_download(
     } else {
         max_chunk
     };
+    // ServeFile only fails for I/O it cannot report through a response, but a
+    // panic in a request handler would drop the connection mid-download.
     let mut res = ServeFile::new(file.path())
         .with_buf_chunk_size(transfer_buffer(Some(size)).min(cap))
         .oneshot(req)
         .await
-        .unwrap()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map(Body::new);
     res.headers_mut().insert(
         header::CONTENT_DISPOSITION,
@@ -306,7 +308,18 @@ fn routes(api: Api) -> Router {
     ] {
         app = app.route(
             path,
-            get(move || async move { ([(header::CONTENT_TYPE, mime)], text) }),
+            get(move || async move {
+                // The room page and its scripts change with every release. A
+                // cached copy in a phone browser would keep showing the old
+                // page, which looks like the app not updating.
+                (
+                    [
+                        (header::CONTENT_TYPE, mime),
+                        (header::CACHE_CONTROL, "no-store"),
+                    ],
+                    text,
+                )
+            }),
         );
     }
     app.route("/api/login", post(login).layer(DefaultBodyLimit::max(4096)))
@@ -331,6 +344,11 @@ fn routes(api: Api) -> Router {
         .route(
             "/cert.crt",
             get(|State(api): State<Api>| async move {
+                // A plain room serves no certificate; handing back an empty
+                // file made browsers install nothing and report it as corrupt.
+                if api.pem.is_empty() {
+                    return StatusCode::NOT_FOUND.into_response();
+                }
                 (
                     [
                         (header::CONTENT_TYPE, "application/x-x509-ca-cert"),
@@ -341,6 +359,7 @@ fn routes(api: Api) -> Router {
                     ],
                     api.pem.to_string(),
                 )
+                    .into_response()
             }),
         )
         .with_state(api)
@@ -488,12 +507,22 @@ pub struct Running {
     pub handle: axum_server::Handle<SocketAddr>,
     pub task: tokio::task::JoinHandle<std::io::Result<()>>,
     pub protocol: Protocol,
+    /// What the listener actually speaks, so the label never claims TLS-only
+    /// versions for a plain room.
+    https: bool,
     quic: Option<crate::http3::Endpoint>,
+    /// Lets nearby devices list this room on their Connect tab.
+    pub announce: Option<crate::discovery::Announce>,
 }
 
 impl Running {
     /// What this room actually serves, so Auto shows whether QUIC came up.
     pub fn serving_label(&self) -> &'static str {
+        if !self.https {
+            // Browsers cannot use HTTP/2 or HTTP/3 without TLS, so a plain room
+            // is HTTP/1.1 whatever version was selected before.
+            return "HTTP/1.1";
+        }
         let h3 = self.quic.is_some();
         match (self.protocol, h3) {
             (Protocol::Auto, true) => "Auto · HTTP/3, HTTP/2, HTTP/1.1",
@@ -558,6 +587,46 @@ fn advertise_quic(
     next: Next,
 ) -> impl std::future::Future<Output = Response> + Send {
     async move { with_alt_svc(next.run(request).await, quic_port, https) }
+}
+
+#[cfg(test)]
+#[test]
+fn plain_rooms_clear_alt_svc_and_never_advertise_hsts() {
+    // A browser remembers Alt-Svc per host, so a plain room must always clear
+    // it; otherwise a remembered h3 advert sends the browser to a TLS port the
+    // room does not serve. HSTS is only expired by HTTPS responses.
+    let plain = with_alt_svc(Response::new(Body::empty()), None, false);
+    assert_eq!(plain.headers()[header::ALT_SVC], "clear");
+    assert!(plain
+        .headers()
+        .get(header::STRICT_TRANSPORT_SECURITY)
+        .is_none());
+
+    let quic = with_alt_svc(Response::new(Body::empty()), Some(8443), true);
+    assert_eq!(quic.headers()[header::ALT_SVC], "h3=\":8443\"; ma=3600");
+    assert_eq!(
+        quic.headers()[header::STRICT_TRANSPORT_SECURITY],
+        "max-age=0"
+    );
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn plain_room_has_no_certificate_endpoint() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let app = routes(Api {
+        room: crate::share::Room::new(dir.path())?,
+        password: "".into(),
+        token: "session".into(),
+        https: false,
+        pem: "".into(),
+        failures: Default::default(),
+    });
+    let response = app
+        .oneshot(Request::get("/cert.crt").body(Body::empty())?)
+        .await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -833,7 +902,10 @@ pub async fn start(
     password: String,
     protocol: Protocol,
 ) -> anyhow::Result<Running> {
-    anyhow::ensure!(protocol.available(https), "HTTP/3 requires HTTPS");
+    // Serving HTTP/2 or HTTP/3 without TLS gives a listener no browser can
+    // speak to, which looks like "the HTTP address does not work". A plain room
+    // is HTTP/1.1, and a saved TLS-only choice quietly becomes Auto.
+    let protocol = protocol.sanitized(https);
     let addresses = lan_addresses()?;
     let foreground = crate::session::Session::new(true)?;
     let (tcp, quic) = bind(port, https, protocol)?;
@@ -844,9 +916,23 @@ pub async fn start(
     } else {
         addresses
     };
-    let identity = crate::tls::prepare(&dir, &addresses).await?;
-    let ca_fingerprint = crate::tls::fingerprint(&identity.ca)?;
-    let public_ca: Arc<str> = identity.ca.clone().into();
+    // A plain room needs no certificate at all. Preparing one there made an
+    // unrelated certificate problem stop HTTP from starting, and it still
+    // advertised a certificate the room could not serve.
+    let identity = if https {
+        Some(crate::tls::prepare(&dir, &addresses).await?)
+    } else {
+        None
+    };
+    let ca_fingerprint = match &identity {
+        Some(identity) => crate::tls::fingerprint(&identity.ca)?,
+        None => String::new(),
+    };
+    let public_ca: Arc<str> = identity
+        .as_ref()
+        .map(|identity| identity.ca.clone())
+        .unwrap_or_default()
+        .into();
     let quic_port = quic.as_ref().and_then(|endpoint| endpoint.local_port());
     let router = routes(Api {
         room,
@@ -864,7 +950,9 @@ pub async fn start(
         .into_make_service_with_connect_info::<SocketAddr>();
     let handle = axum_server::Handle::new();
     let control = handle.clone();
-    let tls = https.then(|| tcp_tls(&identity, protocol));
+    let tls = identity
+        .as_ref()
+        .map(|identity| tcp_tls(identity, protocol));
     let quic_identity = identity.clone();
     let quic_router = router.clone();
     // `Running` keeps the endpoint for shutdown; the task serves from a clone.
@@ -873,9 +961,15 @@ pub async fn start(
         let _foreground = foreground;
         let tcp_fut = async move { serve_tcp(tcp, tls, protocol, service, control).await };
         let quic = quic_server.map(|endpoint| {
-            let identity = quic_identity.clone();
             let router = quic_router.clone();
-            async move { crate::http3::serve(endpoint, &identity, router).await }
+            let identity = quic_identity.clone();
+            async move {
+                match identity {
+                    Some(identity) => crate::http3::serve(endpoint, &identity, router).await,
+                    // QUIC is only bound for HTTPS rooms, which always have one.
+                    None => Ok(()),
+                }
+            }
         });
         match quic {
             // Both listeners share the port; the room ends when either stops.
@@ -888,6 +982,18 @@ pub async fn start(
             None => tcp_fut.await,
         }
     });
+    // Nearby devices see the room's first address and whether it offers
+    // QUIC, exactly as this screen shows them.
+    let announce = addresses.first().and_then(|ip| {
+        let address = format!("{}://{ip}:{port}", if https { "https" } else { "http" });
+        crate::discovery::Announce::start(
+            &crate::discovery::device_name(),
+            &address,
+            https,
+            quic.is_some(),
+        )
+        .ok()
+    });
     Ok(Running {
         public_ca,
         ca_fingerprint,
@@ -898,7 +1004,9 @@ pub async fn start(
         handle,
         task,
         protocol,
+        https,
         quic,
+        announce,
     })
 }
 
@@ -926,13 +1034,20 @@ async fn serve_tcp(
     service: axum::extract::connect_info::IntoMakeServiceWithConnectInfo<Router, SocketAddr>,
     control: axum_server::Handle<SocketAddr>,
 ) -> std::io::Result<()> {
+    // A plain listener keeps the auto builder, which reads the HTTP/2 preface
+    // itself, so HTTP/1.1 and h2c clients are both answered. Pinning such a
+    // room to prior-knowledge h2 refused every browser.
+    let pin_h2 = tls.is_some() && protocol == Protocol::Http2;
+    let pin_h1 = protocol == Protocol::Http1;
     macro_rules! serve {
         ($server:expr) => {{
             let server = $server;
-            let server = match protocol {
-                Protocol::Http1 => server.http1_only(),
-                Protocol::Http2 => server.http2_only(),
-                _ => server,
+            let server = if pin_h2 {
+                server.http2_only()
+            } else if pin_h1 {
+                server.http1_only()
+            } else {
+                server
             };
             server.handle(control).serve(service).await
         }};

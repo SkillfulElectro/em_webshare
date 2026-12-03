@@ -613,6 +613,14 @@ function fallbackCopy(text) {
 //  INIT
 // =====================================================================
 document.addEventListener('DOMContentLoaded', function () {
+    // A plain room serves no certificate, so the download link would only
+    // produce a 404. Probe it once and hide the shortcut when it is absent.
+    fetch('/cert.crt', { method: 'HEAD' })
+        .then(function (r) {
+            var link = document.getElementById('cert-download-link');
+            if (link && !r.ok) link.remove();
+        })
+        .catch(function () {});
     loadFileList(false);
     connectSSE();
     startPolling();

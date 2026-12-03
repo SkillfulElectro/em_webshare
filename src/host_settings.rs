@@ -19,9 +19,22 @@ impl Protocol {
     pub const ALL: [Protocol; 4] = [Self::Auto, Self::Http1, Self::Http2, Self::Http3];
     pub const LABELS: [&'static str; 4] = ["Auto", "HTTP/1.1", "HTTP/2", "HTTP/3"];
 
-    /// HTTP/3 is encrypted by design, so it is unavailable on an unencrypted room.
+    /// HTTP/2 needs TLS as well: browsers refuse unencrypted HTTP/2 (h2c), so a
+    /// plain room that served only h2 accepted no connection at all. HTTP/3 is
+    /// encrypted by design. A plain room therefore serves HTTP/1.1 only.
     pub fn available(self, https: bool) -> bool {
-        https || self != Self::Http3
+        https || matches!(self, Self::Auto | Self::Http1)
+    }
+
+    /// The version a room can actually serve. A saved choice that cannot run on
+    /// an unencrypted room falls back to Auto instead of starting a listener no
+    /// browser can talk to.
+    pub fn sanitized(self, https: bool) -> Self {
+        if self.available(https) {
+            self
+        } else {
+            Self::Auto
+        }
     }
 
     /// HTTP/3 and Auto both serve QUIC; only HTTP/3 makes a UDP failure fatal.
@@ -62,7 +75,13 @@ impl Default for HostSettings {
 impl HostSettings {
     pub fn load(dir: &Path) -> Result<Self> {
         match fs::read(dir.join("host-settings.json")) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Ok(bytes) => {
+                let mut settings: Self = serde_json::from_slice(&bytes)?;
+                // Settings saved by an older build can pair a TLS-only version
+                // with HTTPS turned off, which would serve no reachable room.
+                settings.protocol = settings.protocol.sanitized(settings.https);
+                Ok(settings)
+            }
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
@@ -88,7 +107,10 @@ fn restores_host_controls_and_defaults_missing_fields() -> Result<()> {
     assert_eq!(settings.protocol, Protocol::Auto);
     settings.https = false;
     settings.compact = true;
+    // A plain room can only offer HTTP/1.1, so that is what round-trips.
     settings.protocol = Protocol::Http2;
+    assert_eq!(settings.protocol.sanitized(settings.https), Protocol::Auto);
+    settings.protocol = Protocol::Http1;
     settings.sound = true;
     settings.save(dir.path())?;
     assert_eq!(settings, HostSettings::load(dir.path())?);
@@ -98,6 +120,14 @@ fn restores_host_controls_and_defaults_missing_fields() -> Result<()> {
         r#"{"protocol":"http/0"}"#,
     )?;
     assert!(HostSettings::load(dir.path()).is_err());
+    // A plain room saved with a TLS-only version is repaired on load.
+    fs::write(
+        dir.path().join("host-settings.json"),
+        r#"{"https":false,"protocol":"http2"}"#,
+    )?;
+    let repaired = HostSettings::load(dir.path())?;
+    assert!(!repaired.https);
+    assert_eq!(repaired.protocol, Protocol::Auto);
     Ok(())
 }
 
@@ -105,9 +135,15 @@ fn restores_host_controls_and_defaults_missing_fields() -> Result<()> {
 #[test]
 fn http3_requires_encryption_and_fixed_modes_serve_one_transport() {
     assert!(!Protocol::Http3.available(false));
-    for protocol in [Protocol::Auto, Protocol::Http1, Protocol::Http2] {
+    // A plain room cannot serve HTTP/2: browsers only speak h2c after a TLS
+    // handshake, so offering it left the room unreachable.
+    assert!(!Protocol::Http2.available(false));
+    for protocol in [Protocol::Auto, Protocol::Http1] {
         assert!(protocol.available(false));
     }
+    assert_eq!(Protocol::Http2.sanitized(false), Protocol::Auto);
+    assert_eq!(Protocol::Http3.sanitized(false), Protocol::Auto);
+    assert_eq!(Protocol::Http2.sanitized(true), Protocol::Http2);
     assert!(Protocol::Auto.quic() && Protocol::Auto.tcp());
     assert!(Protocol::Http3.quic() && Protocol::Http3.tcp());
     for protocol in [Protocol::Http1, Protocol::Http2] {

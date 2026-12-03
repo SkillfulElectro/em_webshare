@@ -138,6 +138,20 @@ pub fn copy_text(text: &str) -> Result<()> {
     })
 }
 
+/// The device model, used to name the host in the nearby-rooms list.
+pub fn device_name() -> String {
+    with_activity(|env, activity| {
+        env.call_method(activity, "deviceName", "()Ljava/lang/String;", &[])?
+            .l()
+            .map(|value| {
+                env.get_string(&JString::from(value))
+                    .map(Into::into)
+                    .unwrap_or_else(|_| "Android".into())
+            })
+    })
+    .unwrap_or_else(|_| "Android".into())
+}
+
 pub fn session_change(host: bool, delta: i32) -> Result<()> {
     // Sessions outliving the screen (at app exit) need no foreground bookkeeping.
     if ACTIVITY.lock().is_none() {

@@ -1,5 +1,6 @@
 #[cfg(target_os = "android")]
 mod android_host;
+mod discovery;
 mod documents;
 mod host_settings;
 mod http3;

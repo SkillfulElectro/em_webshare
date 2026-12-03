@@ -1,9 +1,11 @@
 use crate::share::{transfer_buffer, Entry, Message, Shared};
 use anyhow::{ensure, Context, Result};
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use reqwest::{header, multipart, Client, Url};
 use serde::Deserialize;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_util::bytes::Bytes;
 
 #[derive(Clone)]
 pub struct Peer {
@@ -11,12 +13,43 @@ pub struct Peer {
     origin: Url,
     cookie: header::HeaderValue,
     raw_upload: bool,
+    /// A live HTTP/3 connection, used for file transfers because QUIC avoids
+    /// TCP's head-of-line blocking on a lossy wireless link. Only HTTPS rooms
+    /// offer it, since HTTP/3 is encrypted by design.
+    quic: Option<crate::http3::Client>,
 }
 
 #[derive(Deserialize)]
 pub struct History {
     pub messages: Vec<Message>,
     pub total: u64,
+}
+
+/// Reads the address of a room. A host shows a full address, but a bare host
+/// and port is also accepted: a missing scheme means plain HTTP, which the
+/// caller must still approve. Guessing HTTPS there would fail against a plain
+/// room with a protocol error instead of a clear message.
+fn parse_address(input: &str) -> Result<Url> {
+    let typed = input.trim();
+    ensure!(!typed.is_empty(), "Enter the host address and port");
+    let with_scheme = if typed.contains("://") {
+        typed.to_owned()
+    } else {
+        format!("http://{typed}")
+    };
+    let origin = Url::parse(&with_scheme)
+        .context("Enter the host address and port, such as http://192.168.1.10:8000")?;
+    ensure!(
+        matches!(origin.scheme(), "http" | "https")
+            && origin.host().is_some()
+            && origin.username().is_empty()
+            && origin.password().is_none()
+            && origin.path() == "/"
+            && origin.query().is_none()
+            && origin.fragment().is_none(),
+        "Enter just the host address and port"
+    );
+    Ok(origin)
 }
 
 impl Peer {
@@ -26,18 +59,7 @@ impl Peer {
         ca: &str,
         allow_plaintext: bool,
     ) -> Result<Self> {
-        let origin =
-            Url::parse(address.trim()).context("Enter the full HTTP or HTTPS host address")?;
-        ensure!(
-            matches!(origin.scheme(), "http" | "https")
-                && origin.host().is_some()
-                && origin.username().is_empty()
-                && origin.password().is_none()
-                && origin.path() == "/"
-                && origin.query().is_none()
-                && origin.fragment().is_none(),
-            "Enter just the host address and port"
-        );
+        let origin = parse_address(address)?;
         let secure = origin.scheme() == "https";
         ensure!(
             secure || allow_plaintext,
@@ -79,12 +101,35 @@ impl Peer {
             .headers()
             .get("x-emws-upload")
             .is_some_and(|v| v == "raw-v1");
+        // HTTP/3 must be discovered over TCP before it is used, exactly as a
+        // browser does: the TCP response advertises the UDP port.
+        let quic = match response
+            .headers()
+            .get(header::ALT_SVC)
+            .and_then(|v| v.to_str().ok())
+        {
+            Some(advert) if secure => crate::http3::Client::connect(&origin, ca, advert)
+                .await
+                .ok()
+                .flatten(),
+            _ => None,
+        };
         Ok(Self {
             client,
             cookie,
             origin,
             raw_upload,
+            quic,
         })
+    }
+
+    /// The transport used for file transfers, so the screen can show it.
+    pub fn transport(&self) -> &'static str {
+        match (&self.quic, self.origin.scheme()) {
+            (Some(_), _) => "HTTP/3 · QUIC",
+            (None, "https") => "HTTPS · TCP",
+            _ => "HTTP · TCP",
+        }
     }
 
     pub async fn files(&self) -> Result<Vec<Entry>> {
@@ -124,6 +169,9 @@ impl Peer {
         let (source, size) = room
             .file_with_size(name)
             .context("Local file was removed")?;
+        if let Some(quic) = &self.quic {
+            return self.upload_quic(quic, source.reopen()?, name, size).await;
+        }
         let file = tokio::fs::File::from_std(source.reopen()?);
         let capacity = transfer_buffer(Some(size));
         let stream = tokio_util::io::ReaderStream::with_capacity(file, capacity);
@@ -150,6 +198,9 @@ impl Peer {
         Ok(())
     }
     pub async fn download(&self, room: Shared, name: &str) -> Result<()> {
+        if let Some(quic) = &self.quic {
+            return self.download_quic(quic, room, name).await;
+        }
         let mut response = self
             .client
             .get(self.origin.join("api/download")?)
@@ -165,6 +216,89 @@ impl Peer {
         );
         while let Some(chunk) = response.chunk().await? {
             dest.write_all(&chunk).await?;
+        }
+        dest.flush().await?;
+        drop(dest);
+        room.publish(name, file)
+    }
+
+    /// Uploads over the HTTP/3 connection. The file is read in chunks and
+    /// sent as DATA frames as they are read, never buffered whole.
+    async fn upload_quic(
+        &self,
+        quic: &crate::http3::Client,
+        source: std::fs::File,
+        name: &str,
+        size: u64,
+    ) -> Result<()> {
+        let path = utf8_percent_encode(name, NON_ALPHANUMERIC).to_string();
+        let request = axum::http::Request::builder()
+            .method("PUT")
+            .uri(format!("/api/upload?file={path}"))
+            .header(header::COOKIE, self.cookie.clone())
+            .header("x-file-size", size)
+            .header(header::CONTENT_LENGTH, size)
+            .body(())?;
+        let mut stream = quic.open_stream(request).await?;
+        let mut file = tokio::fs::File::from_std(source);
+        let capacity = transfer_buffer(Some(size));
+        let mut buffer = vec![0u8; capacity];
+        let mut sent = 0u64;
+        loop {
+            let read = file.read(&mut buffer).await?;
+            if read == 0 {
+                break;
+            }
+            stream
+                .send_data(Bytes::copy_from_slice(&buffer[..read]))
+                .await?;
+            sent += read as u64;
+        }
+        ensure!(sent == size, "The file changed while it was being sent");
+        stream.finish().await?;
+        let response = stream.recv_response().await?;
+        ensure!(
+            response.status().is_success(),
+            "Upload failed: {}",
+            response.status()
+        );
+        Ok(())
+    }
+
+    /// Downloads over the HTTP/3 connection. The body is written to the
+    /// staging file as each DATA frame arrives, so a large file never sits in
+    /// memory, exactly like the TCP path.
+    async fn download_quic(
+        &self,
+        quic: &crate::http3::Client,
+        room: Shared,
+        name: &str,
+    ) -> Result<()> {
+        let path = utf8_percent_encode(name, NON_ALPHANUMERIC).to_string();
+        let request = axum::http::Request::builder()
+            .method("GET")
+            .uri(format!("/api/download?file={path}"))
+            .header(header::COOKIE, self.cookie.clone())
+            .body(())?;
+        let mut stream = quic.open_stream(request).await?;
+        let response = stream.recv_response().await?;
+        ensure!(
+            response.status().is_success(),
+            "Download failed: {}",
+            response.status()
+        );
+        let size = response
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok());
+        let file = room.staging()?;
+        let mut dest = tokio::io::BufWriter::with_capacity(
+            transfer_buffer(size),
+            tokio::fs::File::from_std(file.reopen()?),
+        );
+        while let Some(mut chunk) = stream.recv_data().await? {
+            dest.write_all(chunk.chunk()).await?;
         }
         dest.flush().await?;
         drop(dest);

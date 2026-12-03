@@ -138,6 +138,10 @@ public final class ShareActivity extends NativeActivity {
         });
     }
 
+    public String deviceName() {
+        return Build.MODEL != null && !Build.MODEL.isEmpty() ? Build.MODEL : "Android";
+    }
+
     private void toast(String message) {
         android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show();
     }
