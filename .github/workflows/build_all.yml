@@ -88,12 +88,57 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - name: Import macOS signing certificate
+        if: startsWith(matrix.target, 'x86_64-apple-darwin') || startsWith(matrix.target, 'aarch64-apple-darwin')
+        env:
+          MACOS_CERT: ${{ secrets.MACOS_CERT_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -eu
+          if [[ -z "${MACOS_CERT}" ]]; then
+            echo "No macOS signing certificate configured; the app is signed ad hoc." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/macos.p12"' EXIT
+          base64 -d <<< "$MACOS_CERT" > "$RUNNER_TEMP/macos.p12"
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          security create-keychain -p ci "$keychain"
+          security set-keychain-settings -lut 600 "$keychain"
+          security unlock-keychain -p ci "$keychain"
+          security import "$RUNNER_TEMP/macos.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(.*\)"/\1/p' | head -1)"
+          [[ -n "$identity" ]] || { echo 'No code-signing identity in the certificate'; exit 1; }
+          echo "MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Run Rust tests
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: cargo test --locked --release --target "$TARGET" --lib
       - name: Compile desktop app
         if: matrix.abi == ''
         run: cargo build --locked --release --bin emwebshare --target "$TARGET"
+      - name: Sign Windows executable
+        if: matrix.target == 'x86_64-pc-windows-gnu'
+        env:
+          WIN_CERT: ${{ secrets.WIN_CERT_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: |
+          set -eu
+          if [[ -z "$WIN_CERT" ]]; then
+            echo "No Windows signing certificate configured; the executable stays unsigned." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/win.pfx"' EXIT
+          sudo apt-get update && sudo apt-get install -y osslsigncode
+          base64 -d <<< "$WIN_CERT" > "$RUNNER_TEMP/win.pfx"
+          binary="target/$TARGET/release/emwebshare.exe"
+          osslsigncode sign -pkcs12 "$RUNNER_TEMP/win.pfx" -pass "$WIN_CERT_PASSWORD" \
+            -n "EMWebShare" -i "https://github.com/$EMWS_REPOSITORY" \
+            -ts http://timestamp.digicert.com -in "$binary" -out "$binary.signed"
+          mv "$binary.signed" "$binary"
+          osslsigncode verify "$binary"
       - name: Set up Java 17
         uses: actions/setup-java@v5
         if: matrix.abi != ''
@@ -134,17 +179,17 @@ jobs:
       - name: Sign release APK
         if: matrix.abi != ''
         env:
-          PUBLISH: ${{ inputs.publish || false }}
-          KEYSTORE: ${{ inputs.publish && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
-          STORE_PASSWORD: ${{ inputs.publish && secrets.ANDROID_STORE_PASSWORD || '' }}
-          KEY_PASSWORD: ${{ inputs.publish && secrets.ANDROID_KEY_PASSWORD || '' }}
-          KEY_ALIAS: ${{ inputs.publish && secrets.ANDROID_KEY_ALIAS || '' }}
+          KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           set -eu
           umask 077
           trap 'rm -f "$RUNNER_TEMP/signing.jks"' EXIT
-          if [[ "$PUBLISH" == true ]]; then
-            : "${KEYSTORE:?Configure Android signing secrets before publishing}"
+          if [[ -n "$KEYSTORE" ]]; then
+            # Every build is signed with the repository key so releases and
+            # development builds share one signature.
             base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/signing.jks"
           else
             export STORE_PASSWORD="$(openssl rand -hex 24)"
@@ -187,11 +232,29 @@ jobs:
       - name: Collect release artifacts
         uses: actions/download-artifact@v8
         with: {path: dist, merge-multiple: true, skip-decompress: true}
+      - name: Sign release archives with GPG
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          set -eu
+          if [[ -z "${GPG_PRIVATE_KEY:-}" ]]; then
+            echo "No GPG key configured; archives are published unsigned." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          umask 077
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -p "$GNUPGHOME"
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          for archive in dist/*.zip; do
+            gpg --batch --yes --pinentry-mode loopback --armor --detach-sign "$archive"
+          done
+          gpg --armor --export > dist/EMWebShare-signing-key.asc
       - name: Publish tagged binaries
         shell: bash
         run: |
           set -eu
           archives=(dist/*.zip)
+          signatures=(dist/*.zip.asc)
           packages=(Linux-x64 Windows-x64 macOS-arm64 macOS-x64 Android-{arm64-v8a,armeabi-v7a,x86,x86_64,universal})
           [[ ${#archives[@]} == ${#packages[@]} ]] || { echo 'Expected nine app ZIPs'; exit 1; }
           for package in "${packages[@]}"; do unzip -tq "dist/EMWebShare-$package-v$RELEASE_VERSION.zip"; done
@@ -204,9 +267,10 @@ jobs:
             [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == false ]]
             [[ "$(gh release view "$tag" --json isPrerelease --jq .isPrerelease)" == "$PREVIEW" ]]
             gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/release-assets"
-            for file in "${archives[@]}"; do grep -Fqx "${file##*/}" "$RUNNER_TEMP/release-assets"; done
+            for file in "${archives[@]}" "${signatures[@]}"; do grep -Fqx "${file##*/}" "$RUNNER_TEMP/release-assets"; done
           else
-            gh release create "$tag" "${archives[@]}" --target "$GITHUB_SHA" --title "EMWebShare $tag" --generate-notes "${flags[@]}"
+            gh release create "$tag" "${archives[@]}" "${signatures[@]}" dist/EMWebShare-signing-key.asc \
+              --target "$GITHUB_SHA" --title "EMWebShare $tag" --generate-notes "${flags[@]}"
           fi
           python3 .github/scripts/release.py update
           if ! git diff --quiet -- version.json; then

@@ -218,7 +218,6 @@ impl Room {
         chat.1.clear();
         drop(chat);
         let _ = self.events.send(("file_added", "{}".into()));
-        let _ = self.events.send(("chat", "{}".into()));
     }
 
     pub fn staging(&self) -> std::io::Result<NamedTempFile> {

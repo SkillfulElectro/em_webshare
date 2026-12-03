@@ -26,7 +26,15 @@ def mac_bundle(root, executable, version):
             'CFBundleVersion': os.environ['GITHUB_RUN_NUMBER'],
             'NSHighResolutionCapable': True,
         }, info)
-    subprocess.run(['codesign', '--force', '--sign', '-', str(contents.parent)], check=True)
+    # Sign with the imported Developer ID identity when CI provides one, with a
+    # secure timestamp for notarisation; otherwise use an ad-hoc signature so
+    # local and unsigned CI bundles still verify.
+    identity = os.environ.get('MACOS_SIGN_IDENTITY')
+    flags = ['--force', '--options', 'runtime', '--timestamp']
+    if not identity:
+        identity, flags = '-', ['--force']
+    subprocess.run(['codesign', *flags, '--sign', identity, str(contents.parent)], check=True)
+    subprocess.run(['codesign', '--verify', '--deep', '--strict', str(contents.parent)], check=True)
 
 
 def main():

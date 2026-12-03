@@ -212,6 +212,9 @@ pub struct Sponsors {
     /// Sound preference, off by default. When on, a sponsor clip plays if the
     /// current campaign has one; otherwise the card simply stays silent.
     sound: bool,
+    /// Set once the current clip finished or failed, so it is not fetched again
+    /// on every frame.
+    audio_done: bool,
     status: &'static str,
 }
 
@@ -227,6 +230,7 @@ impl Sponsors {
             audio: None,
             playing: None,
             sound: false,
+            audio_done: false,
             status: "",
         })
     }
@@ -275,6 +279,7 @@ impl Sponsors {
         let current = selected(&self.campaigns, now);
         if current != self.current {
             self.stop();
+            self.audio_done = false;
             self.texture = None;
             self.status = "";
             self.current = current;
@@ -292,7 +297,7 @@ impl Sponsors {
             .filter(|url| media_url(url, ".mp3"));
         if !self.sound {
             self.stop();
-        } else if self.playing.is_none() && self.audio.is_none() {
+        } else if !self.audio_done && self.playing.is_none() && self.audio.is_none() {
             if let Some(url) = audio_url {
                 self.audio = Some(Load::start(rt, async move {
                     bytes(&url, 2 * 1024 * 1024).await
@@ -307,11 +312,17 @@ impl Sponsors {
         if let Some(result) = Load::poll(&mut self.audio) {
             match result.and_then(Playback::start) {
                 Ok(player) => self.playing = Some(player),
-                Err(_) => self.status = "Sponsor audio unavailable.",
+                Err(_) => {
+                    // Do not retry a clip that cannot be fetched or decoded.
+                    self.audio_done = true;
+                    self.status = "Sponsor audio unavailable.";
+                }
             }
         }
         if let Some(result) = self.playing.as_ref().and_then(|p| p.result.try_recv().ok()) {
             self.playing = None;
+            // The clip is over; it is not looped or downloaded again.
+            self.audio_done = true;
             if result.is_err() {
                 self.status = "Sponsor audio unavailable.";
             }
@@ -364,6 +375,7 @@ impl Sponsors {
             .clicked()
             {
                 self.sound = !self.sound;
+                self.audio_done = false;
                 if !self.sound {
                     self.stop();
                 } else if audio_url.is_none() {
