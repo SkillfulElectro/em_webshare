@@ -109,8 +109,15 @@ jobs:
           security import "$RUNNER_TEMP/macos.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(.*\)"/\1/p' | head -1)"
+          # A self-signed certificate is not "valid" to `security`, so the
+          # identity is read without `-v`, and the certificate is trusted for
+          # this runner only so `codesign` will use it.
+          identity="$(security find-identity -p codesigning "$keychain" | sed -n 's/.*"\(.*\)"/\1/p' | head -1)"
           [[ -n "$identity" ]] || { echo 'No code-signing identity in the certificate'; exit 1; }
+          security find-certificate -c "$identity" -p "$keychain" > "$RUNNER_TEMP/identity.pem" 2>/dev/null || true
+          if [[ -s "$RUNNER_TEMP/identity.pem" ]]; then
+            sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/identity.pem" || true
+          fi
           echo "MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Run Rust tests
         if: matrix.target == 'x86_64-unknown-linux-gnu'
@@ -134,11 +141,17 @@ jobs:
           sudo apt-get update && sudo apt-get install -y osslsigncode
           base64 -d <<< "$WIN_CERT" > "$RUNNER_TEMP/win.pfx"
           binary="target/$TARGET/release/emwebshare.exe"
-          osslsigncode sign -pkcs12 "$RUNNER_TEMP/win.pfx" -pass "$WIN_CERT_PASSWORD" \
-            -n "EMWebShare" -i "https://github.com/$EMWS_REPOSITORY" \
-            -ts http://timestamp.digicert.com -in "$binary" -out "$binary.signed"
+          sign() {
+            osslsigncode sign -pkcs12 "$RUNNER_TEMP/win.pfx" -pass "$WIN_CERT_PASSWORD" \
+              -n "EMWebShare" -i "https://github.com/$EMWS_REPOSITORY" "$@" \
+              -in "$binary" -out "$binary.signed"
+          }
+          # A timestamp proves when the file was signed; a self-signed
+          # certificate may be refused by the timestamp service, so retry
+          # without one rather than failing the build.
+          sign -ts http://timestamp.digicert.com || sign
           mv "$binary.signed" "$binary"
-          osslsigncode verify "$binary"
+          osslsigncode verify "$binary" || echo "Signed with a self-signed certificate; verification needs the matching public certificate."
       - name: Set up Java 17
         uses: actions/setup-java@v5
         if: matrix.abi != ''

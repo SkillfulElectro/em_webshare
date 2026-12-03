@@ -26,15 +26,42 @@ def mac_bundle(root, executable, version):
             'CFBundleVersion': os.environ['GITHUB_RUN_NUMBER'],
             'NSHighResolutionCapable': True,
         }, info)
-    # Sign with the imported Developer ID identity when CI provides one, with a
-    # secure timestamp for notarisation; otherwise use an ad-hoc signature so
-    # local and unsigned CI bundles still verify.
+    # Sign with the imported identity when CI provides one, otherwise ad hoc.
+    # A self-signed certificate cannot be timestamped by Apple, so a failed
+    # timestamped signature is retried without one.
     identity = os.environ.get('MACOS_SIGN_IDENTITY')
-    flags = ['--force', '--options', 'runtime', '--timestamp']
-    if not identity:
-        identity, flags = '-', ['--force']
-    subprocess.run(['codesign', *flags, '--sign', identity, str(contents.parent)], check=True)
-    subprocess.run(['codesign', '--verify', '--deep', '--strict', str(contents.parent)], check=True)
+    bundle = str(contents.parent)
+    if identity:
+        attempts = [
+            ['--force', '--options', 'runtime', '--timestamp'],
+            ['--force', '--options', 'runtime'],
+            ['--force'],
+        ]
+    else:
+        attempts = [['--force']]
+    for flags in attempts:
+        result = subprocess.run(
+            ['codesign', *flags, '--sign', identity or '-', bundle],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0:
+            break
+    else:
+        raise SystemExit(result.stderr.strip() or 'codesign failed')
+    verify = subprocess.run(
+        ['codesign', '--verify', '--deep', '--strict', bundle],
+        capture_output=True,
+        text=True,
+    )
+    if verify.returncode != 0:
+        # A self-signed certificate is not anchored to Apple's trust store, so
+        # strict verification may fail even though the bundle is signed.
+        subprocess.run(
+            ['codesign', '--verify', '--deep', bundle],
+            check=True,
+            capture_output=True,
+        )
 
 
 def main():

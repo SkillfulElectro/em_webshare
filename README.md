@@ -35,7 +35,16 @@ Use a development machine with JDK 17, Gradle 8.9, Android SDK Platform 35, NDK 
 
 In GitHub Actions, open **Build all platforms → Run workflow**. Choose a version (default `1.0.0`). Leave **Publish** unchecked to get downloadable build artifacts. For a preview, check **Prerelease**: `2.0.0` becomes `v2.0.0-rc.<run number>`, or enter an explicit version such as `2.0.0-beta.3`.
 
-Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare-<platform>-<architecture>-v<version>.zip`. Extract the executable, macOS app or APK before opening it. Publishing creates a tagged release after all platform builds pass. The workflow updates `version.json` on the default branch with the highest published stable and preview versions independently. An empty channel is `null`. For publication, allow the workflow to write repository contents and configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_STORE_PASSWORD`, and `ANDROID_KEY_PASSWORD`. Build-only APKs use a temporary CI signature; Android requires an uninstall before installing an APK signed with another key.
+Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare-<platform>-<architecture>-v<version>.zip`. Extract the executable, macOS app or APK before opening it. Publishing creates a tagged release after all platform builds pass. The workflow updates `version.json` on the default branch with the highest published stable and preview versions independently. An empty channel is `null`. Every build is signed when its certificate is configured, so development and release artifacts share one signature and need no uninstall between upgrades. The workflow reads these repository secrets:
+
+| Secret | Purpose |
+|---|---|
+| `KEYSTORE_BASE64`, `KEY_ALIAS`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD` | Android APK signing |
+| `WIN_CERT_BASE64`, `WIN_CERT_PASSWORD` | Windows Authenticode signing |
+| `MACOS_CERT_BASE64`, `MACOS_CERT_PASSWORD` | macOS app bundle signing |
+| `GPG_PRIVATE_KEY` | Detached GPG signatures for released ZIPs |
+
+A configured self-signed certificate still signs the artifact; Windows and macOS cannot timestamp with it, so those builds fall back to an untimestamped signature. Without the matching secret the platform keeps its default signing (ad-hoc on macOS, temporary key for Android, unsigned on Windows). Only detached GPG signatures are attached to a release, never key material. For publication, allow the workflow to write repository contents.
 
 In the native app, **Updates** shows the installed version, a manual check, and saved options for startup checks and prereleases. When a newer version is available it links to the GitHub release for download. CI embeds the repository and version automatically. For a local build against a public feed, set `EMWS_REPOSITORY=owner/repo` at compile time. The feed must be publicly readable for anonymous update checks.
 
