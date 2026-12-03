@@ -378,7 +378,13 @@ function connectSSE() {
     eventSource = new EventSource('/api/events');
 
     eventSource.onopen = function () {
-        if (wasConnected) showNotification('Reconnected');
+        if (wasConnected) {
+            // The host may have started a new share while this page was away.
+            // Message ids restart at one and file lists start empty, so the
+            // cached view would hide the new messages as already seen.
+            resetRoomView();
+            showNotification('Reconnected');
+        }
         wasConnected = true;
         scheduleFileRefresh();
         if (typeof pollChat === 'function') pollChat(); // catch up on anything missed while disconnected
@@ -386,6 +392,8 @@ function connectSSE() {
 
     eventSource.addEventListener('file_added', scheduleFileRefresh);
     eventSource.addEventListener('file_deleted', scheduleFileRefresh);
+
+    eventSource.addEventListener('session_reset', resetRoomView);
 
     eventSource.addEventListener('upload_progress', function (e) {
         try { handleServerUploadProgress(JSON.parse(e.data)); } catch (ex) {}
@@ -513,6 +521,20 @@ function pollChat() {
             }
         })
         .catch(function () {});
+}
+
+// Forgets everything tied to the room that was open before: seen chat ids,
+// the message offset and the rendered file page.
+function resetRoomView() {
+    if (typeof seenMessages !== 'undefined') seenMessages.clear();
+    chatOffset = 0;
+    var box = document.getElementById('chat-messages');
+    if (box) box.replaceChildren();
+    if (typeof currentFilePage !== 'undefined') {
+        currentFilePage = null;
+        requestedFilePage = 0;
+    }
+    scheduleFileRefresh();
 }
 
 function sendChatMessage() {

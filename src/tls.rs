@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use axum_server::tls_rustls::RustlsConfig;
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, KeyPair, KeyUsagePurpose,
@@ -149,10 +149,6 @@ fn create_ca(dir: &Path) -> Result<StoredCa> {
     Ok(ca)
 }
 
-pub fn public_ca(dir: &Path) -> Result<Option<String>> {
-    Ok(active_ca(dir)?.map(|ca| ca.certificate))
-}
-
 pub fn generate_ca(dir: &Path, replace: bool) -> Result<String> {
     let ca = if replace {
         create_ca(dir)?
@@ -160,15 +156,6 @@ pub fn generate_ca(dir: &Path, replace: bool) -> Result<String> {
         ensure_ca(dir)?
     };
     Ok(ca.certificate)
-}
-
-/// The private key is not exported; only the public certificate is.
-pub fn exportable_certificate(dir: &Path, index: usize) -> Result<String> {
-    let (cas, _) = list_cas(dir)?;
-    let ca = cas.get(index).context("That certificate is gone")?;
-    // Make sure the file is a well-formed single certificate before exporting.
-    fingerprint(&ca.certificate)?;
-    Ok(ca.certificate.clone())
 }
 
 /// Everything a listener needs for TLS: the rustls config for TCP, the same
@@ -225,7 +212,7 @@ pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<Identity> {
 #[test]
 fn certificates_are_kept_selected_and_removed() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    assert!(public_ca(dir.path())?.is_none());
+    assert!(list_cas(dir.path())?.0.is_empty());
     let first = generate_ca(dir.path(), false)?;
     // A second prepare keeps the existing certificate rather than replacing it.
     assert_eq!(generate_ca(dir.path(), false)?, first);
@@ -236,11 +223,10 @@ fn certificates_are_kept_selected_and_removed() -> Result<()> {
     assert_ne!(first, second);
     let (list, active) = list_cas(dir.path())?;
     assert_eq!((list.len(), active), (2, 1));
-    assert_eq!(public_ca(dir.path())?.as_deref(), Some(second.as_str()));
+    assert_eq!(list[1].certificate, second);
 
     select_ca(dir.path(), 0)?;
-    assert_eq!(public_ca(dir.path())?.as_deref(), Some(first.as_str()));
-    assert_eq!(exportable_certificate(dir.path(), 1)?.trim(), second.trim());
+    assert_eq!(list_cas(dir.path())?.1, 0);
 
     // The selected certificate is not the removed one, so the selection holds.
     remove_ca(dir.path(), 1)?;
@@ -261,7 +247,7 @@ async fn rotation_replaces_trust_only_on_request() -> Result<()> {
     assert_eq!(generate_ca(dir.path(), false)?, initial);
     let rotated = generate_ca(dir.path(), true)?;
     assert_ne!(fingerprint(&initial)?, fingerprint(&rotated)?);
-    assert_eq!(public_ca(dir.path())?, Some(rotated.clone()));
+    assert_eq!(list_cas(dir.path())?.1, 1);
     assert_eq!(prepare(dir.path(), &[]).await?.ca, rotated);
     Ok(())
 }

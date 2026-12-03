@@ -102,6 +102,9 @@ jobs:
           umask 077
           work="$RUNNER_TEMP/macos-sign"
           mkdir -p "$work"
+          # Only the intermediate files are thrown away at the end of this
+          # step; the keychain must outlive it, because the build and the
+          # packaging step run in later steps and sign there.
           trap 'rm -rf "$work"' EXIT
 
           # A secret copied from a text file may carry a trailing newline, and a
@@ -123,7 +126,8 @@ jobs:
             cp "$work/bundle.p12" "$work/cert.p12"
           fi
 
-          keychain="$work/signing.keychain-db"
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          security delete-keychain "$keychain" 2>/dev/null || true
           security create-keychain -p ci "$keychain"
           security set-keychain-settings -lut 600 "$keychain"
           security unlock-keychain -p ci "$keychain"
@@ -154,7 +158,10 @@ jobs:
           fi
 
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$keychain" > /dev/null 2>&1 || true
+          # Keep the runner's own keychain in the list; replacing it hides the
+          # identities that were already there.
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security default-keychain -s "$keychain"
           # A self-signed certificate is not "valid" to `security`, so the
           # identity is read without `-v`, and the certificate is trusted for
           # this runner only so `codesign` will use it.

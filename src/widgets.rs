@@ -142,38 +142,34 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
     let v = |x: f32, y: f32| c + egui::vec2(x * k, y * k);
     match icon {
         Icon::Speaker(on) => {
-            // A speaker cabinet with a rounded back and either two sound waves
-            // or a clean diagonal stroke, all on the same optical size.
-            let body = vec![
-                v(-15., -5.),
-                v(-9., -5.),
-                v(-3., -11.),
-                v(-3., 11.),
-                v(-9., 5.),
-                v(-15., 5.),
-            ];
-            painter.add(egui::Shape::convex_polygon(body, color, egui::Stroke::NONE));
-            // Rounded back edge so the cone looks like one solid shape.
+            // A rounded cabinet with a trapezoid cone, then either two sound
+            // arcs or a compact cross where they would be. Every piece is a
+            // convex shape, so the glyph stays crisp at any button size.
             painter.rect_filled(
-                egui::Rect::from_min_max(v(-15., -5.), v(-11., 5.)),
+                egui::Rect::from_min_max(v(-15., -5.), v(-7., 5.)),
                 2. * k,
                 color,
             );
+            painter.add(egui::Shape::convex_polygon(
+                vec![v(-7., -5.), v(3., -12.), v(3., 12.), v(-7., 5.)],
+                color,
+                egui::Stroke::NONE,
+            ));
             let wave = egui::Stroke::new(2.4 * k, color);
             if on {
-                for (radius, span, steps) in [(6.5, 0.86, 14), (11.5, 0.72, 18)] {
+                for (radius, span) in [(6., 0.85f32), (10.5, 0.75f32)] {
+                    let steps = 16;
                     let points = (0..=steps)
                         .map(|i| {
                             let a = -span + 2. * span * i as f32 / steps as f32;
-                            c + k * egui::vec2(1. + radius * a.cos(), radius * a.sin())
+                            v(3., 0.) + k * egui::vec2(radius * a.cos(), radius * a.sin())
                         })
                         .collect::<Vec<egui::Pos2>>();
                     painter.add(egui::Shape::line(points, wave));
                 }
             } else {
-                // Two short strokes read better than one long slash at small sizes.
-                painter.add(egui::Shape::line(vec![v(3., 7.), v(8., -2.)], wave));
-                painter.add(egui::Shape::line(vec![v(8., -2.), v(13., -10.)], wave));
+                painter.add(egui::Shape::line(vec![v(7., -6.), v(14., 5.)], wave));
+                painter.add(egui::Shape::line(vec![v(14., -6.), v(7., 5.)], wave));
             }
         }
         Icon::Refresh => {

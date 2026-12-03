@@ -235,11 +235,6 @@ impl Sponsors {
         })
     }
 
-    pub fn mute(&mut self) {
-        self.sound = false;
-        self.stop();
-    }
-
     /// Pauses the current clip; it restarts once the page is visible again.
     pub fn pause(&mut self) {
         self.stop();

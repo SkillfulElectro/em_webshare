@@ -30,6 +30,23 @@ fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str, finger
     });
 }
 
+/// How to install the host certificate so the browser stops warning.
+fn install_hint(ui: &mut egui::Ui) {
+    ui.collapsing("Install it so the browser stops warning", |ui| {
+        ui.weak(
+            "Install the public certificate as a trusted CA on the device that opens the room. \
+             Only install a certificate you exported from your own host.",
+        );
+        ui.label("Android: Settings → Security → Encryption & credentials → Install a certificate → CA certificate.");
+        ui.label("iPhone or iPad: open the file, allow the profile, then Settings → General → VPN & Device Management → install, and finally Settings → General → About → Certificate Trust Settings → enable full trust.");
+        ui.label("Windows: double-click the file → Install Certificate → Local Machine → Place all certificates in the following store → Trusted Root Certification Authorities.");
+        ui.label("macOS: open the file in Keychain Access, add it to the System keychain, then set it to Always Trust.");
+        ui.weak(
+            "Addresses are IP addresses, so the certificate is valid for those IPs only and must be re-exported if the host address changes.",
+        );
+    });
+}
+
 /// A device-friendly filename for an exported certificate.
 fn export_name(short: &str) -> String {
     let tail: String = short.chars().filter(|c| c.is_ascii_hexdigit()).collect();
@@ -170,6 +187,17 @@ impl Dashboard {
                         &server.public_ca,
                         &server.ca_fingerprint,
                     );
+                    if ui
+                        .button("Export for this device…")
+                        .on_hover_text(
+                            "Adds the public certificate to Shared files so it can be saved and installed",
+                        )
+                        .clicked()
+                    {
+                        self.notice = export_certificate(&self.docs.room, &server.public_ca);
+                    }
+                    ui.add_space(4.);
+                    install_hint(ui);
                     ui.weak("Stop sharing to replace the certificate.");
                 });
             }
@@ -318,6 +346,7 @@ impl Dashboard {
                 if index == active {
                     ui.weak("Selected for the next room. Stop sharing to switch.");
                     certificate_actions(ui, &mut self.notice, &ca.certificate, &fingerprint);
+                    install_hint(ui);
                 }
                 ui.horizontal_wrapped(|ui| {
                     if ui

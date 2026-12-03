@@ -5,6 +5,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -39,6 +40,7 @@ def mac_bundle(root, executable, version):
         ]
     else:
         attempts = [['--force']]
+    signed = False
     for flags in attempts:
         result = subprocess.run(
             ['codesign', *flags, '--sign', identity or '-', bundle],
@@ -46,8 +48,20 @@ def mac_bundle(root, executable, version):
             text=True,
         )
         if result.returncode == 0:
+            signed = True
             break
-    else:
+    if not signed and identity:
+        # A certificate that vanished from the keychain must not fail the
+        # build; the bundle is signed ad hoc instead and the log explains why.
+        print(f'warning: signing with {identity} failed, signing ad hoc instead',
+              file=sys.stderr)
+        result = subprocess.run(
+            ['codesign', '--force', '--sign', '-', bundle],
+            capture_output=True,
+            text=True,
+        )
+        signed = result.returncode == 0
+    if not signed:
         raise SystemExit(result.stderr.strip() or 'codesign failed')
     verify = subprocess.run(
         ['codesign', '--verify', '--deep', '--strict', bundle],

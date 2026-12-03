@@ -86,11 +86,9 @@
         message.textContent = card.message || '';
         visit.hidden = !card.destination_url;
         if (card.destination_url) visit.href = card.destination_url; else visit.removeAttribute('href');
-        // The control is always available; a card without a clip says so when used.
+        // The control is always available; a card with no clip simply stays
+        // quiet when it is pressed, so no explanatory text is shown.
         sound.disabled = refresh.disabled;
-        const silent = !validMedia(card.audio_url, '.mp3');
-        sound.title = silent ? 'This sponsor has no soundtrack' : 'Turn sound on';
-        sound.setAttribute('aria-label', sound.title);
         artwork(card);
     }
     async function reload() {
@@ -108,7 +106,7 @@
     }
     sound.onclick = async () => {
         if (soundRequest || audio) { mute(); return; }
-        if (!validMedia(current.audio_url, '.mp3')) { status.textContent = 'This sponsor has no soundtrack'; return; }
+        if (!validMedia(current.audio_url, '.mp3')) return;
         const request = soundRequest = new AbortController();
         sound.setAttribute('aria-pressed', 'true');
         sound.setAttribute('aria-label', 'Turn sound off'); sound.title = 'Turn sound off';

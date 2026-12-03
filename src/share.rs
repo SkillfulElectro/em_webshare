@@ -217,6 +217,8 @@ impl Room {
         chat.0 = 0;
         chat.1.clear();
         drop(chat);
+        // A new share restarts message ids, so clients are told to start over.
+        let _ = self.events.send(("session_reset", "{}".into()));
         let _ = self.events.send(("file_added", "{}".into()));
     }
 
