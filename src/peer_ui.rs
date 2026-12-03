@@ -22,6 +22,8 @@ pub struct Connection {
     address: String,
     password: String,
     ca: String,
+    ca_fingerprint: String,
+    allow_plaintext: bool,
     peer: Option<Peer>,
     files: Vec<Entry>,
     pending: Option<oneshot::Receiver<anyhow::Result<Event>>>,
@@ -31,6 +33,52 @@ pub struct Connection {
     username: String,
     cursor: u64,
     last_poll: Option<Instant>,
+}
+
+pub struct Connections {
+    sessions: Vec<Connection>,
+    active: usize,
+}
+
+impl Default for Connections {
+    fn default() -> Self {
+        Self {
+            sessions: vec![Connection::default()],
+            active: 0,
+        }
+    }
+}
+
+impl Connections {
+    pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
+        for session in &mut self.sessions {
+            session.poll();
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (index, session) in self.sessions.iter().enumerate() {
+                let label = if session.peer.is_some() {
+                    session.address.as_str()
+                } else {
+                    "New host"
+                };
+                ui.selectable_value(&mut self.active, index, format!("{} · {label}", index + 1));
+            }
+            if ui.button("+ Connection").clicked() {
+                self.active = self.sessions.len();
+                self.sessions.push(Connection::default());
+            }
+        });
+        if self.sessions.len() > 1
+            && self.sessions[self.active].pending.is_none()
+            && ui.small_button("Close this connection").clicked()
+        {
+            self.sessions.remove(self.active);
+            self.active = self.active.min(self.sessions.len() - 1);
+        }
+        ui.push_id(self.active, |ui| {
+            self.sessions[self.active].show(ui, rt, room)
+        });
+    }
 }
 
 impl Connection {
@@ -80,7 +128,6 @@ impl Connection {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
-        self.poll();
         ui.heading("Connect to a host");
         ui.label(&self.notice);
         if self.pending.is_some() {
@@ -101,16 +148,32 @@ impl Connection {
                 ui.label(
                     "Paste the host’s public CA certificate after verifying it with the host.",
                 );
-                ui.text_edit_multiline(&mut self.ca);
+                if ui.text_edit_multiline(&mut self.ca).changed() {
+                    self.ca_fingerprint =
+                        crate::tls::fingerprint(&self.ca).unwrap_or_else(|e| e.to_string());
+                }
+                if !self.ca.trim().is_empty() {
+                    ui.label("Compare this SHA-256 fingerprint with the host screen:");
+                    ui.monospace(&self.ca_fingerprint);
+                }
             });
+            if self.address.trim().starts_with("http://") {
+                ui.checkbox(
+                    &mut self.allow_plaintext,
+                    "Allow unencrypted HTTP for this connection",
+                );
+            } else {
+                self.allow_plaintext = false;
+            }
             if ui
                 .add_enabled(self.pending.is_none(), egui::Button::new("Connect"))
                 .clicked()
             {
                 let (address, password, ca) =
                     (self.address.clone(), self.password.clone(), self.ca.clone());
+                let allow_plaintext = self.allow_plaintext;
                 self.run(rt, async move {
-                    let peer = Peer::connect(&address, &password, &ca).await?;
+                    let peer = Peer::connect(&address, &password, &ca, allow_plaintext).await?;
                     let files = peer.files().await?;
                     Ok(Event::Connected(peer, files))
                 });

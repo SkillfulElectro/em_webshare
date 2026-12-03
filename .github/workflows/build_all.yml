@@ -106,7 +106,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
         if: matrix.abi != ''
-        with: {gradle-version: '8.9'}
+        with:
+          gradle-version: '8.9'
+          add-job-summary: never
+          add-job-summary-as-pr-comment: never
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         if: matrix.abi != ''

@@ -5,6 +5,20 @@ use rcgen::{
 };
 use std::{fs, io::Write, net::IpAddr, path::Path};
 
+pub fn fingerprint(pem: &str) -> Result<String> {
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
+    let certs = CertificateDer::pem_slice_iter(pem.as_bytes())
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    anyhow::ensure!(certs.len() == 1, "Paste exactly one public CA certificate");
+    let hash = ring::digest::digest(&ring::digest::SHA256, certs[0].as_ref());
+    Ok(hash
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(":"))
+}
+
 pub async fn prepare(dir: &Path, ip: IpAddr) -> Result<(RustlsConfig, String)> {
     fs::create_dir_all(dir)?;
     let root_path = dir.join("authority.json");

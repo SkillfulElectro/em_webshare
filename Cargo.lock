@@ -912,6 +912,7 @@ dependencies = [
  "rcgen",
  "reqwest",
  "rfd",
+ "ring",
  "rustls",
  "semver",
  "serde",

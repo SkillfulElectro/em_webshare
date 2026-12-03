@@ -264,7 +264,7 @@ async fn native_peer_transfers_files_and_chat() -> anyhow::Result<()> {
         )
         .await
     });
-    let peer = crate::peer::Peer::connect(&address, "test", "").await?;
+    let peer = crate::peer::Peer::connect(&address, "test", "", true).await?;
     let mut file = local.staging()?;
     file.write_all(b"binary\0data")?;
     local.publish("sample.dat", file)?;
@@ -286,8 +286,48 @@ async fn native_peer_transfers_files_and_chat() -> anyhow::Result<()> {
 
 pub struct Running {
     pub url: String,
+    pub public_ca: Arc<str>,
+    pub ca_fingerprint: String,
     pub handle: axum_server::Handle<SocketAddr>,
     pub task: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn secure_peers_require_matching_trust() -> anyhow::Result<()> {
+    use crate::peer::Peer;
+    let dir = tempfile::tempdir()?;
+    let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let (tls, ca) = crate::tls::prepare(&dir.path().join("host"), localhost).await?;
+    let (_, other_ca) = crate::tls::prepare(&dir.path().join("other"), localhost).await?;
+    let listener = TcpListener::bind((localhost, 0))?;
+    listener.set_nonblocking(true)?;
+    let addr = listener.local_addr()?;
+    let url = format!("https://{addr}");
+    let api = Api {
+        room: crate::share::Room::new(dir.path())?,
+        password: "pass".into(),
+        token: "session".into(),
+        https: true,
+        pem: ca.clone().into(),
+        failures: Default::default(),
+    };
+    let server = axum_server::from_tcp_rustls(listener, tls)?;
+    let task =
+        tokio::spawn(server.serve(routes(api).into_make_service_with_connect_info::<SocketAddr>()));
+    assert!(Peer::connect(&url, "pass", &other_ca, false).await.is_err());
+    assert!(Peer::connect(&url, "pass", "", false).await.is_err());
+    assert!(Peer::connect(&format!("http://{addr}"), "pass", &ca, true)
+        .await
+        .is_err());
+    let (first, second) = tokio::try_join!(
+        Peer::connect(&url, "pass", &ca, false),
+        Peer::connect(&url, "pass", &ca, false)
+    )?;
+    first.post("first", "encrypted").await?;
+    assert_eq!(second.history(0).await?.messages[0].message, "encrypted");
+    task.abort();
+    Ok(())
 }
 
 pub async fn start(
@@ -307,12 +347,14 @@ pub async fn start(
         })
         .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
     let (tls, pem) = crate::tls::prepare(&dir, ip).await?;
+    let ca_fingerprint = crate::tls::fingerprint(&pem)?;
+    let public_ca: Arc<str> = pem.into();
     let service = routes(Api {
         room,
         password: password.into(),
         token: uuid::Uuid::new_v4().to_string(),
         https,
-        pem: pem.into(),
+        pem: public_ca.clone(),
         failures: Default::default(),
     })
     .into_make_service_with_connect_info::<SocketAddr>();
@@ -332,6 +374,8 @@ pub async fn start(
         }
     });
     Ok(Running {
+        public_ca,
+        ca_fingerprint,
         url: format!("{}://{ip}:{port}", if https { "https" } else { "http" }),
         handle,
         task,

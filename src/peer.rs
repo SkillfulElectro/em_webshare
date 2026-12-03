@@ -19,7 +19,12 @@ pub struct History {
 }
 
 impl Peer {
-    pub async fn connect(address: &str, password: &str, ca: &str) -> Result<Self> {
+    pub async fn connect(
+        address: &str,
+        password: &str,
+        ca: &str,
+        allow_plaintext: bool,
+    ) -> Result<Self> {
         let origin =
             Url::parse(address.trim()).context("Enter the full HTTP or HTTPS host address")?;
         ensure!(
@@ -32,12 +37,25 @@ impl Peer {
                 && origin.fragment().is_none(),
             "Enter just the host address and port"
         );
+        let secure = origin.scheme() == "https";
+        ensure!(
+            secure || allow_plaintext,
+            "Plain HTTP requires explicit approval"
+        );
+        ensure!(
+            secure || ca.trim().is_empty(),
+            "A trusted certificate requires an HTTPS address"
+        );
         let mut builder = Client::builder()
+            .https_only(secure)
             .connect_timeout(Duration::from_secs(8))
             .read_timeout(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none());
         if !ca.trim().is_empty() {
-            builder = builder.add_root_certificate(reqwest::Certificate::from_pem(ca.as_bytes())?);
+            crate::tls::fingerprint(ca)?;
+            builder = builder
+                .tls_built_in_root_certs(false)
+                .add_root_certificate(reqwest::Certificate::from_pem(ca.as_bytes())?);
         }
         let client = builder.build()?;
         let response = client

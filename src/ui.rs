@@ -22,7 +22,7 @@ fn card() -> egui::Frame {
 }
 
 pub struct Dashboard {
-    peer: crate::peer_ui::Connection,
+    peer: crate::peer_ui::Connections,
     page: usize,
     compact: bool,
     updates: crate::updates::Updates,
@@ -94,6 +94,15 @@ impl Dashboard {
                     ui.ctx().copy_text(server.url.clone());
                 }
             });
+            if server.url.starts_with("https://") {
+                ui.collapsing("Host certificate", |ui| {
+                    ui.label("CA fingerprint (SHA-256)");
+                    ui.monospace(&server.ca_fingerprint);
+                    if ui.button("Copy public CA certificate").clicked() {
+                        ui.ctx().copy_text(server.public_ca.to_string());
+                    }
+                });
+            }
             if ui.button("Stop sharing").clicked() {
                 server.handle.shutdown();
             }
