@@ -54,13 +54,6 @@ impl Default for Connections {
 }
 
 impl Connections {
-    /// True while any connection is waiting on the network.
-    pub fn busy(&self) -> bool {
-        self.sessions
-            .iter()
-            .any(|session| session.pending.is_some())
-    }
-
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
         for session in &mut self.sessions {
             session.poll();
@@ -89,6 +82,24 @@ impl Connections {
         ui.push_id(self.active, |ui| {
             self.sessions[self.active].show(ui, rt, room)
         });
+    }
+
+    /// Returns the next repaint deadline needed by the visible peer UI. A
+    /// pending request shows a spinner, so it animates; an idle connection only
+    /// needs its three-second history check.
+    pub const FRAME: Duration = Duration::from_millis(16);
+
+    pub fn repaint_after(&self, visible: bool) -> Option<Duration> {
+        if !visible {
+            return None;
+        }
+        let session = self.sessions.get(self.active)?;
+        if session.pending.is_some() {
+            return Some(FRAME);
+        }
+        session.peer.as_ref()?;
+        let elapsed = session.last_poll.map_or(Duration::ZERO, |t| t.elapsed());
+        Some(Duration::from_secs(3).saturating_sub(elapsed))
     }
 }
 
@@ -156,7 +167,7 @@ impl Connection {
             ui.label(&self.notice);
         }
         if self.pending.is_some() {
-            ui.spinner();
+            crate::widgets::spinner(ui, 22.);
         }
         let Some(peer) = self.peer.clone() else {
             ui.label("Enter the address shown on the other device.");
@@ -240,7 +251,7 @@ impl Connection {
         widgets::section(ui, "Peers", "Host chat");
         let composer = 132.;
         let height = (ui.available_height() - composer).max(120.);
-        let messages = self.messages.clone();
+        let messages = &self.messages;
         egui::ScrollArea::vertical()
             .id_salt("host-conversation")
             .max_height(height)
@@ -250,7 +261,7 @@ impl Connection {
                 if messages.is_empty() {
                     ui.weak("No messages yet. Start the conversation below.");
                 }
-                for msg in &messages {
+                for msg in messages {
                     widgets::bubble(ui, msg);
                 }
             });

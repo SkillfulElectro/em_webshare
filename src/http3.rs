@@ -5,7 +5,6 @@ use axum::{
     body::Body,
     extract::{ConnectInfo, Request},
 };
-use bytes::{Buf, Bytes};
 use futures_util::StreamExt;
 use h3::server::RequestStream;
 use std::{
@@ -16,10 +15,17 @@ use std::{
     sync::Arc,
     task::{Context, Poll},
 };
-use tokio_util::codec::{Decoder, Encoder};
+use tokio_util::bytes::{Buf, Bytes};
 use tower::Service;
 
+/// HTTP/3 buffers a whole message in `Bytes`, matching the h3 client and the
+/// file chunks the rest of the app uses.
+type H3Stream = RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>;
+type H3Send = RequestStream<h3_quinn::SendStream<Bytes>, Bytes>;
+type H3Recv = RequestStream<h3_quinn::RecvStream, Bytes>;
+
 /// A bound QUIC endpoint. Dropping it closes the listener.
+#[derive(Clone)]
 pub struct Endpoint {
     endpoint: quinn::Endpoint,
 }
@@ -33,7 +39,7 @@ impl Endpoint {
             quinn::EndpointConfig::default(),
             None,
             socket,
-            Arc::new(quinn::TokioRuntime::new()),
+            Arc::new(quinn::TokioRuntime),
         )?;
         Ok(Self { endpoint })
     }
@@ -42,10 +48,25 @@ impl Endpoint {
         self.endpoint.local_addr().ok().map(|a| a.port())
     }
 
+    /// Stops accepting connections and closes the ones already open.
+    pub fn close(&self) {
+        self.endpoint.close(0u32.into(), b"room stopped");
+    }
+
     fn configure(&self, identity: &Identity) -> io::Result<()> {
-        let mut config =
-            quinn::ServerConfig::with_single_cert(identity.chain.clone(), identity.key.clone())
-                .map_err(|_| io::Error::other("QUIC rejected the host certificate"))?;
+        // HTTP/3 requires the `h3` ALPN, which `with_single_cert` does not set.
+        let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| io::Error::other("QUIC rejected the TLS version policy"))?
+        .with_no_client_auth()
+        .with_single_cert(identity.chain.clone(), identity.key.clone_key())
+        .map_err(|_| io::Error::other("QUIC rejected the host certificate"))?;
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let quic = quinn::crypto::rustls::QuicServerConfig::try_from(tls)
+            .map_err(|_| io::Error::other("QUIC needs a TLS 1.3 cipher"))?;
+        let mut config = quinn::ServerConfig::with_crypto(Arc::new(quic));
         let mut transport = quinn::TransportConfig::default();
         // An idle peer must not keep a connection open forever.
         transport.max_idle_timeout(Some(
@@ -77,16 +98,25 @@ pub async fn serve(
                 Err(_) => return,
             };
             let peer = connection.remote_address();
-            let mut h3 =
-                match h3::server::Connection::new(h3_quinn::Connection::new(connection)).await {
-                    Ok(h3) => h3,
-                    Err(_) => return,
-                };
-            while let Ok(Some(resolver)) = h3.accept().await {
-                let service = service.clone();
-                tokio::spawn(async move {
-                    let _ = exchange(peer, resolver.resolve_request().await, service).await;
-                });
+            let mut h3 = match h3::server::Connection::<_, Bytes>::new(h3_quinn::Connection::new(
+                connection,
+            ))
+            .await
+            {
+                Ok(h3) => h3,
+                Err(_) => return,
+            };
+            loop {
+                match h3.accept().await {
+                    Ok(Some(resolver)) => {
+                        let service = service.clone();
+                        tokio::spawn(async move {
+                            let _ = exchange(peer, resolver.resolve_request().await, service).await;
+                        });
+                    }
+                    Ok(None) => break,
+                    Err(_) => break,
+                }
             }
         });
     }
@@ -94,16 +124,12 @@ pub async fn serve(
 }
 
 /// Feeds one HTTP/3 request body into an axum `Body`.
-struct BodyReader<S, B> {
-    stream: RequestStream<S, B>,
+struct BodyReader {
+    stream: H3Recv,
     finished: bool,
 }
 
-impl<S, B> futures_util::Stream for BodyReader<S, B>
-where
-    S: h3::quic::RecvStream,
-    B: Buf,
-{
+impl futures_util::Stream for BodyReader {
     type Item = Result<Bytes, io::Error>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
@@ -128,24 +154,14 @@ where
     }
 }
 
-async fn exchange<C, B>(
+async fn exchange(
     peer: SocketAddr,
-    request: Result<
-        (
-            Request<()>,
-            RequestStream<<C as h3::quic::OpenStreams<B>>::BidiStream, B>,
-        ),
-        h3::error::StreamError,
-    >,
+    request: Result<(Request<()>, H3Stream), h3::error::StreamError>,
     mut service: axum::Router,
-) -> Result<(), h3::error::StreamError>
-where
-    C: h3::quic::Connection<B>,
-    B: Buf,
-{
+) -> Result<(), h3::error::StreamError> {
     let (head, stream) = request?;
     // The request body reads from one half; the response writes to the other.
-    let (mut send, recv) = stream.split();
+    let (mut send, recv): (H3Send, H3Recv) = stream.split();
     let (parts, ()) = head.into_parts();
     let reader = BodyReader {
         stream: recv,
@@ -158,8 +174,9 @@ where
         .call(request)
         .await
         .unwrap_or_else(|never: Infallible| match never {});
-    send.send_response(response.map(|_| ())).await?;
-    let body = response.into_body();
+    let (parts, body) = response.into_parts();
+    send.send_response(axum::http::Response::from_parts(parts, ()))
+        .await?;
     let mut frames = std::pin::pin!(body.into_data_stream());
     while let Some(frame) = frames.as_mut().next().await {
         match frame {

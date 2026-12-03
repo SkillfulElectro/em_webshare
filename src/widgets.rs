@@ -199,6 +199,61 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
     }
 }
 
+/// A spinner that draws the current phase without asking for an immediate
+/// repaint. The caller decides how often it should be redrawn.
+pub fn spinner(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let time = ui.input(|input| input.time);
+    let start = time * std::f64::consts::TAU;
+    let end = start + 240f64.to_radians() * time.sin();
+    let points = (0..20)
+        .map(|i| {
+            let angle = start + (end - start) * i as f64 / 19.0;
+            rect.center()
+                + (rect.height() / 2.0 - 2.0) * egui::vec2(angle.cos() as f32, angle.sin() as f32)
+        })
+        .collect();
+    ui.painter().add(egui::Shape::line(
+        points,
+        egui::Stroke::new(3., ui.visuals().strong_text_color()),
+    ));
+}
+
+#[derive(Clone, Default)]
+struct Knob {
+    value: f32,
+    target: bool,
+    since: Option<f64>,
+}
+
+/// Eases the switch knob and asks for the next frame only while it moves.
+fn knob(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
+    let now = ctx.input(|i| i.time);
+    let (value, moving) = ctx.data_mut(|data| {
+        let state = data.get_temp_mut_or_default::<Knob>(id);
+        if state.target != on || state.since.is_none() {
+            state.target = on;
+            state.since = Some(now);
+        }
+        let since = state.since.unwrap_or(now);
+        let t = ((now - since) as f32 / 0.12).clamp(0., 1.);
+        let eased = 1. - (1. - t) * (1. - t);
+        state.value = if on { eased } else { 1. - eased };
+        if t >= 1. {
+            state.since = None;
+            state.value = if on { 1. } else { 0. };
+        }
+        (state.value, t < 1.)
+    });
+    if moving {
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    value
+}
+
 #[derive(Clone, Copy)]
 pub enum Icon {
     Speaker(bool),
@@ -236,7 +291,9 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
             egui::StrokeKind::Outside,
         );
     }
-    let t = ui.ctx().animate_bool(response.id, *on);
+    // The knob eases without egui's built-in animation, which would request
+    // uncapped immediate frames; `Dashboard` schedules the frames instead.
+    let t = knob(ui.ctx(), response.id, *on);
     ui.painter().circle_filled(
         egui::pos2(track.left() + 11. + 16. * t, mid),
         8.,

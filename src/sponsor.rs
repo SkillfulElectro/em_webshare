@@ -347,7 +347,7 @@ impl Sponsors {
                 self.feed = Some(Load::start(rt, fetch_feed()));
             }
             if self.feed.is_some() {
-                ui.spinner();
+                crate::widgets::spinner(ui, 22.);
             } else if !self.status.is_empty() {
                 ui.colored_label(crate::widgets::MUTED, self.status);
             }

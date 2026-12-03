@@ -12,6 +12,11 @@ use std::{
     time::Duration,
 };
 
+/// One frame at 60 frames per second, used only while something animates.
+const FRAME: Duration = Duration::from_millis(16);
+/// The conversation is checked for new messages a few times per second.
+const CHAT_POLL: Duration = Duration::from_millis(400);
+
 struct PublicCertificate {
     pem: String,
     fingerprint: String,
@@ -161,12 +166,12 @@ impl Dashboard {
                 .button(RichText::new("Stop sharing").color(widgets::DANGER))
                 .clicked()
             {
-                server.handle.shutdown();
+                server.shutdown();
             }
             return;
         }
         if self.starting.is_some() {
-            ui.spinner();
+            widgets::spinner(ui, 22.);
             return;
         }
         ui.horizontal_wrapped(|ui| {
@@ -395,7 +400,8 @@ impl Dashboard {
         // the bottom of the screen, the way modern messengers are laid out.
         let composer = 132.;
         let height = (ui.available_height() - composer).max(120.);
-        let history = self.history.clone();
+        // The messages are borrowed rather than cloned on every frame.
+        let history = &self.history;
         egui::ScrollArea::vertical()
             .id_salt("conversation")
             .max_height(height)
@@ -405,7 +411,7 @@ impl Dashboard {
                 if history.is_empty() {
                     ui.weak("No messages yet. Start the conversation below.");
                 }
-                for msg in &history {
+                for msg in history {
                     widgets::bubble(ui, msg);
                 }
             });
@@ -618,21 +624,23 @@ impl eframe::App for Dashboard {
         if self.tab != 0 || !ctx.input(|i| i.focused) {
             self.sponsors.mute();
         }
-        // Repaint only when something is changing. Input, spinners, animations
-        // and the text cursor request their own frames, so an idle screen stays
-        // still instead of redrawing continuously. While a spinner is visible
-        // the UI wakes at a steady 60 frames per second at most.
-        // Chat tabs poll for new messages, so they need a steady tick.
+        // Repaint only when something is changing. Input and the text cursor
+        // request their own frames, so an idle screen stays still instead of
+        // redrawing continuously.
         let animating = self.starting.is_some()
-            || self.running.as_ref().is_none_or(|s| s.task.is_finished())
+            || self.running.as_ref().is_some_and(|s| s.task.is_finished())
             || self.sponsors.busy()
             || self.updates.checking()
-            || self.peer.busy()
-            || !self.notice.is_empty()
-            || self.tab == 1
-            || self.tab == 3;
-        if animating {
-            ctx.request_repaint_after(Duration::from_micros(16_667));
+            || self.tab == 1 && self.docs.room.chat_version() != self.cursor;
+        let deadline = if animating {
+            FRAME
+        } else if self.tab == 1 {
+            Some(CHAT_POLL)
+        } else {
+            self.peer.repaint_after(self.tab == 3)
+        };
+        if let Some(deadline) = deadline {
+            ctx.request_repaint_after(deadline);
         }
     }
 }
@@ -671,7 +679,7 @@ fn copy_text(_ui: &egui::Ui, text: &str) -> String {
 impl Drop for Dashboard {
     fn drop(&mut self) {
         if let Some(server) = &self.running {
-            server.handle.shutdown();
+            server.shutdown();
         }
     }
 }

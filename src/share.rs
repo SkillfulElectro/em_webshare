@@ -323,6 +323,11 @@ impl Room {
         let _ = self.events.send(("chat_message", json));
         Ok(())
     }
+    /// The number of messages ever posted, so a screen can tell whether its
+    /// conversation is out of date without copying anything.
+    pub fn chat_version(&self) -> u64 {
+        self.chat.read().0
+    }
     pub fn history(&self, offset: u64) -> (u64, Vec<Message>) {
         let history = self.chat.read();
         let unseen = history.0.saturating_sub(offset).min(history.1.len() as u64) as usize;
