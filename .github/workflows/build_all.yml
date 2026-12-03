@@ -90,10 +90,13 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Run Rust tests
         if: matrix.target == 'x86_64-unknown-linux-gnu'
-        run: cargo test --locked --lib
+        run: cargo test --locked --release --target "$TARGET" --lib
       - name: Compile desktop app
         if: matrix.abi == ''
         run: cargo build --locked --release --bin emwebshare --target "$TARGET"
+      - name: Compare HTTPS transfer paths on loopback
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: cargo test --locked --release --target "$TARGET" --lib transfer_comparison -- --ignored --nocapture
       - name: Set up Java 17
         uses: actions/setup-java@v5
         if: matrix.abi != ''

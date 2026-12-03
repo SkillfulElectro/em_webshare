@@ -1,8 +1,8 @@
-use crate::share::{Draft, Shared};
+use crate::share::{transfer_buffer, Draft, Room, Shared, TRANSFER_BUFFER};
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::{DefaultBodyLimit, Multipart, Query, Request, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -11,6 +11,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use futures_util::{Stream, StreamExt};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::Deserialize;
 use std::{
@@ -62,7 +63,7 @@ async fn upload(
     headers: axum::http::HeaderMap,
     mut form: Multipart,
 ) -> Result<StatusCode, StatusCode> {
-    let mut field = form
+    let field = form
         .next_field()
         .await
         .map_err(|_| StatusCode::BAD_REQUEST)?
@@ -71,34 +72,76 @@ async fn upload(
     let total = headers
         .get("x-file-size")
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse().ok())
-        .unwrap_or_default();
-    let mut progress = crate::share::Incoming::new(api.room.clone(), name.clone(), total);
-    let file = api
-        .room
+        .and_then(|v| v.parse().ok());
+    store_upload(api.room, &name, total, field).await
+}
+
+#[derive(Deserialize)]
+struct UploadName {
+    file: String,
+}
+
+async fn upload_raw(
+    State(api): State<Api>,
+    Query(query): Query<UploadName>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<StatusCode, StatusCode> {
+    let size: u64 = headers
+        .get("x-file-size")
+        .and_then(|v| v.to_str().ok()?.parse().ok())
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    if let Some(length) = headers.get(header::CONTENT_LENGTH) {
+        if length.to_str().ok().and_then(|s| s.parse::<u64>().ok()) != Some(size) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+    store_upload(api.room, &query.file, Some(size), body.into_data_stream()).await
+}
+
+async fn store_upload<E>(
+    room: Shared,
+    name: &str,
+    size: Option<u64>,
+    mut chunks: impl Stream<Item = Result<Bytes, E>> + Unpin,
+) -> Result<StatusCode, StatusCode> {
+    let name = Room::filename(name).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let mut progress =
+        crate::share::Incoming::new(room.clone(), name.to_owned(), size.unwrap_or_default());
+    let file = room
         .staging()
         .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
     let mut output = tokio::io::BufWriter::with_capacity(
-        256 * 1024,
+        transfer_buffer(size),
         tokio::fs::File::from_std(
             file.reopen()
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         ),
     );
-    while let Some(chunk) = field.chunk().await.map_err(|_| StatusCode::BAD_REQUEST)? {
+    let mut received = 0u64;
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.map_err(|_| StatusCode::BAD_REQUEST)?;
+        received = received
+            .checked_add(chunk.len() as u64)
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        if size.is_some_and(|n| received > n) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
         output
             .write_all(&chunk)
             .await
             .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
         progress.advance(chunk.len());
     }
+    if size.is_some_and(|n| received != n) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     output
         .flush()
         .await
         .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
     drop(output);
-    api.room
-        .publish(&name, file)
+    room.publish(name, file)
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     Ok(StatusCode::CREATED)
 }
@@ -109,8 +152,24 @@ async fn download(
     req: Request,
 ) -> Result<Response, StatusCode> {
     let name = params.file.ok_or(StatusCode::BAD_REQUEST)?;
-    let file = api.room.file(&name).ok_or(StatusCode::NOT_FOUND)?;
+    serve_download(&api.room, &name, req, TRANSFER_BUFFER).await
+}
+
+async fn serve_download(
+    room: &Shared,
+    name: &str,
+    req: Request,
+    max_chunk: usize,
+) -> Result<Response, StatusCode> {
+    let (file, size) = room.file_with_size(name).ok_or(StatusCode::NOT_FOUND)?;
+    // Range requests may ask for a few bytes of a very large file.
+    let cap = if req.headers().contains_key(header::RANGE) {
+        max_chunk.min(64 * 1024)
+    } else {
+        max_chunk
+    };
     let mut res = ServeFile::new(file.path())
+        .with_buf_chunk_size(transfer_buffer(Some(size)).min(cap))
         .oneshot(req)
         .await
         .unwrap()
@@ -119,7 +178,7 @@ async fn download(
         header::CONTENT_DISPOSITION,
         format!(
             "attachment; filename*=UTF-8''{}",
-            utf8_percent_encode(&name, NON_ALPHANUMERIC)
+            utf8_percent_encode(name, NON_ALPHANUMERIC)
         )
         .parse()
         .map_err(|_| StatusCode::BAD_REQUEST)?,
@@ -160,7 +219,11 @@ async fn login(
         "emws={}; HttpOnly; SameSite=Strict; Path=/{secure}",
         api.token
     );
-    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response()
+    let mut response = (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response();
+    response
+        .headers_mut()
+        .insert("x-emws-upload", header::HeaderValue::from_static("raw-v1"));
+    response
 }
 
 fn routes(api: Api) -> Router {
@@ -184,7 +247,9 @@ fn routes(api: Api) -> Router {
         )
         .route(
             "/api/upload",
-            post(upload).layer(DefaultBodyLimit::disable()),
+            post(upload)
+                .put(upload_raw)
+                .layer(DefaultBodyLimit::disable()),
         )
         .route("/api/download", get(download))
         .route("/api/events", get(events))
@@ -366,12 +431,199 @@ async fn native_peer_transfers_files_and_chat() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn direct_upload_checks_size_before_publishing_and_preserves_ranges() -> anyhow::Result<()> {
+    use axum::body::to_bytes;
+    let dir = tempfile::tempdir()?;
+    let room = Room::new(dir.path())?;
+    let app = routes(Api {
+        room: room.clone(),
+        password: "pass".into(),
+        token: "session".into(),
+        https: true,
+        pem: "".into(),
+        failures: Default::default(),
+    });
+    for (body, expected, authorized, status) in [
+        ("one", 3, false, StatusCode::UNAUTHORIZED),
+        ("on", 3, true, StatusCode::BAD_REQUEST),
+        ("one!", 3, true, StatusCode::BAD_REQUEST),
+        ("one", 3, true, StatusCode::CREATED),
+    ] {
+        let mut request =
+            Request::put("/api/upload?file=a%2Bb%20c").header("x-file-size", expected);
+        if authorized {
+            request = request.header(header::COOKIE, "emws=session");
+        }
+        let res = app.clone().oneshot(request.body(Body::from(body))?).await?;
+        assert_eq!(res.status(), status);
+        assert_eq!(room.file("a+b c").is_some(), status == StatusCode::CREATED);
+    }
+    let request = Request::get("/api/download?file=a%2Bb%20c")
+        .header(header::COOKIE, "emws=session")
+        .header(header::RANGE, "bytes=1-2")
+        .body(Body::empty())?;
+    let response = app.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 1-2/3");
+    assert_eq!(to_bytes(response.into_body(), 2).await?.as_ref(), b"ne");
+    let empty = Request::put("/api/upload?file=empty")
+        .header(header::COOKIE, "emws=session")
+        .header("x-file-size", 0)
+        .body(Body::empty())?;
+    assert_eq!(app.oneshot(empty).await?.status(), StatusCode::CREATED);
+    assert_eq!(room.file_with_size("empty").unwrap().1, 0);
+    Ok(())
+}
+
 pub struct Running {
     pub urls: Vec<String>,
     pub public_ca: Arc<str>,
     pub ca_fingerprint: String,
     pub handle: axum_server::Handle<SocketAddr>,
     pub task: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "timed HTTPS loopback comparison on hosted CI"]
+async fn transfer_comparison() -> anyhow::Result<()> {
+    use std::io::Write;
+    let dir = tempfile::tempdir()?;
+    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let (tls, ca) = crate::tls::prepare(dir.path(), &[ip]).await?;
+    let room = Room::new(dir.path())?;
+    let baseline = room.clone();
+    let app = routes(Api {
+        room: room.clone(),
+        password: "".into(),
+        token: "benchmark".into(),
+        https: true,
+        pem: ca.clone().into(),
+        failures: Default::default(),
+    })
+    .route(
+        "/baseline",
+        get(move |req: Request| async move {
+            serve_download(&baseline, "sample", req, 64 * 1024).await
+        }),
+    );
+    let listener = TcpListener::bind((ip, 0))?;
+    listener.set_nonblocking(true)?;
+    let origin = format!("https://{}", listener.local_addr()?);
+    let server = axum_server::from_tcp_rustls(listener, tls)?;
+    let task = tokio::spawn(server.serve(app.into_make_service_with_connect_info::<SocketAddr>()));
+    let client = reqwest::Client::builder()
+        .add_root_certificate(reqwest::Certificate::from_pem(ca.as_bytes())?)
+        .timeout(Duration::from_secs(30))
+        .build()?;
+    let data = Bytes::from(
+        (0..16 * 1024 * 1024usize)
+            .map(|i| (i.wrapping_mul(31) >> 5) as u8)
+            .collect::<Vec<_>>(),
+    );
+    let mut source = tempfile::NamedTempFile::new_in(dir.path())?;
+    source.write_all(&data)?;
+    let upload = format!("{origin}/api/upload");
+    let mut times: [Vec<f64>; 4] = Default::default();
+    for round in 0..4 {
+        let order = if round % 2 == 0 {
+            [0, 1, 2, 3]
+        } else {
+            [1, 0, 3, 2]
+        };
+        for mode in order {
+            if mode < 2 {
+                room.remove("sample");
+            }
+            let start = Instant::now();
+            let elapsed;
+            if mode < 2 {
+                let file = tokio::fs::File::from_std(source.reopen()?);
+                let capacity = if mode == 0 {
+                    128 * 1024
+                } else {
+                    TRANSFER_BUFFER
+                };
+                let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::with_capacity(
+                    file, capacity,
+                ));
+                let request = if mode == 0 {
+                    let part =
+                        reqwest::multipart::Part::stream_with_length(body, data.len() as u64)
+                            .file_name("sample");
+                    client
+                        .post(&upload)
+                        .multipart(reqwest::multipart::Form::new().part("file", part))
+                } else {
+                    client
+                        .put(&upload)
+                        .query(&[("file", "sample")])
+                        .header(header::CONTENT_LENGTH, data.len())
+                        .body(body)
+                };
+                assert_eq!(
+                    request
+                        .header("x-file-size", data.len())
+                        .send()
+                        .await?
+                        .status(),
+                    StatusCode::CREATED
+                );
+                elapsed = start.elapsed();
+                assert!(
+                    std::fs::read(room.file("sample").unwrap().path())?.as_slice() == data.as_ref(),
+                    "Uploaded contents differ"
+                );
+            } else {
+                let path = if mode == 2 {
+                    "/baseline"
+                } else {
+                    "/api/download?file=sample"
+                };
+                let mut response = client
+                    .get(format!("{origin}{path}"))
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                let dest = tempfile::NamedTempFile::new_in(dir.path())?;
+                let mut output = tokio::io::BufWriter::with_capacity(
+                    TRANSFER_BUFFER,
+                    tokio::fs::File::from_std(dest.reopen()?),
+                );
+                while let Some(chunk) = response.chunk().await? {
+                    output.write_all(&chunk).await?;
+                }
+                output.flush().await?;
+                elapsed = start.elapsed();
+                assert!(
+                    std::fs::read(dest.path())?.as_slice() == data.as_ref(),
+                    "Downloaded contents differ"
+                );
+            }
+            if round != 0 {
+                times[mode].push(16.0 / elapsed.as_secs_f64());
+            }
+        }
+    }
+    for (label, samples) in [
+        "multipart upload",
+        "raw upload",
+        "64 KiB download",
+        "256 KiB download",
+    ]
+    .into_iter()
+    .zip(&mut times)
+    {
+        samples.sort_by(f64::total_cmp);
+        println!(
+            "HTTPS loopback, 16 MiB, median of 3: {label}: {:.1} MiB/s",
+            samples[1]
+        );
+    }
+    task.abort();
+    Ok(())
 }
 
 #[cfg(test)]

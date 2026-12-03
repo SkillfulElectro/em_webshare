@@ -9,6 +9,14 @@ use tokio::sync::broadcast;
 
 pub type Shared = Arc<Room>;
 
+/// File I/O is batched independently of TLS records and HTTP frame sizes.
+pub(crate) const TRANSFER_BUFFER: usize = 256 * 1024;
+
+pub(crate) fn transfer_buffer(size: Option<u64>) -> usize {
+    size.unwrap_or(TRANSFER_BUFFER as u64)
+        .clamp(1, TRANSFER_BUFFER as u64) as usize
+}
+
 pub struct Incoming {
     room: Shared,
     name: String,
@@ -202,12 +210,17 @@ impl Room {
         NamedTempFile::new_in(self.dir.path())
     }
 
-    pub fn publish(&self, name: &str, file: NamedTempFile) -> anyhow::Result<()> {
+    pub(crate) fn filename(name: &str) -> anyhow::Result<&str> {
         let name = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
         anyhow::ensure!(
             !name.is_empty() && name != "." && name != ".." && !name.chars().any(char::is_control),
             "Invalid filename"
         );
+        Ok(name)
+    }
+
+    pub fn publish(&self, name: &str, file: NamedTempFile) -> anyhow::Result<()> {
+        let name = Self::filename(name)?;
         let size = file.as_file().metadata()?.len();
         let mut files = self.files.write();
         let mut unique = name.to_owned();
@@ -268,7 +281,14 @@ impl Room {
             .clone()
     }
     pub fn file(&self, name: &str) -> Option<Arc<NamedTempFile>> {
-        self.files.read().entries.get(name).map(|(_, f)| f.clone())
+        self.file_with_size(name).map(|(file, _)| file)
+    }
+    pub(crate) fn file_with_size(&self, name: &str) -> Option<(Arc<NamedTempFile>, u64)> {
+        self.files
+            .read()
+            .entries
+            .get(name)
+            .map(|(entry, file)| (file.clone(), entry.size))
     }
     pub fn remove(&self, name: &str) {
         let mut files = self.files.write();

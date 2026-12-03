@@ -1,4 +1,4 @@
-use crate::share::{Entry, Message, Shared};
+use crate::share::{transfer_buffer, Entry, Message, Shared};
 use anyhow::{ensure, Context, Result};
 use reqwest::{header, multipart, Client, Url};
 use serde::Deserialize;
@@ -10,6 +10,7 @@ pub struct Peer {
     client: Client,
     origin: Url,
     cookie: header::HeaderValue,
+    raw_upload: bool,
 }
 
 #[derive(Deserialize)]
@@ -74,10 +75,15 @@ impl Peer {
             .unwrap_or_default();
         let mut cookie = header::HeaderValue::from_str(cookie)?;
         cookie.set_sensitive(true);
+        let raw_upload = response
+            .headers()
+            .get("x-emws-upload")
+            .is_some_and(|v| v == "raw-v1");
         Ok(Self {
             client,
             cookie,
             origin,
+            raw_upload,
         })
     }
 
@@ -115,18 +121,29 @@ impl Peer {
         Ok(())
     }
     pub async fn upload(&self, room: Shared, name: &str) -> Result<()> {
-        let source = room.file(name).context("Local file was removed")?;
+        let (source, size) = room
+            .file_with_size(name)
+            .context("Local file was removed")?;
         let file = tokio::fs::File::from_std(source.reopen()?);
-        let size = file.metadata().await?.len();
-        let capacity = size.clamp(1, 128 * 1024) as usize;
+        let capacity = transfer_buffer(Some(size));
         let stream = tokio_util::io::ReaderStream::with_capacity(file, capacity);
         let body = reqwest::Body::wrap_stream(stream);
-        let part = multipart::Part::stream_with_length(body, size).file_name(name.to_owned());
-        self.client
-            .post(self.origin.join("api/upload")?)
+        let url = self.origin.join("api/upload")?;
+        let request = if self.raw_upload {
+            self.client
+                .put(url)
+                .query(&[("file", name)])
+                .header(header::CONTENT_LENGTH, size)
+                .body(body)
+        } else {
+            let part = multipart::Part::stream_with_length(body, size).file_name(name.to_owned());
+            self.client
+                .post(url)
+                .multipart(multipart::Form::new().part("file", part))
+        };
+        request
             .header(header::COOKIE, self.cookie.clone())
             .header("x-file-size", size)
-            .multipart(multipart::Form::new().part("file", part))
             .send()
             .await?
             .error_for_status()?;
@@ -143,7 +160,7 @@ impl Peer {
             .error_for_status()?;
         let file = room.staging()?;
         let mut dest = tokio::io::BufWriter::with_capacity(
-            256 * 1024,
+            transfer_buffer(response.content_length()),
             tokio::fs::File::from_std(file.reopen()?),
         );
         while let Some(chunk) = response.chunk().await? {

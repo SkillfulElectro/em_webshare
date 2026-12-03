@@ -1023,6 +1023,7 @@ dependencies = [
  "axum-server",
  "directories",
  "eframe",
+ "futures-util",
  "if-addrs",
  "jni 0.21.1",
  "ndk-context",

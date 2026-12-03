@@ -334,7 +334,7 @@ function uploadSingleFile(file, div, done) {
     }
 
     var xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/upload', true);
+    xhr.open('PUT', '/api/upload?file=' + encodeURIComponent(file.name), true);
     xhr.setRequestHeader('X-File-Size', String(file.size));
     div.querySelector('.cancel-btn').onclick = function () {
         xhr.abort();
@@ -366,7 +366,7 @@ function uploadSingleFile(file, div, done) {
     };
     xhr.onerror = function () { if (!cleaned) { showNotification('Upload error', true); cleanup(); } };
     xhr.ontimeout = function () { if (!cleaned) { showNotification('Upload timed out', true); cleanup(); } };
-    var _fd = new FormData(); _fd.append('file', file); xhr.send(_fd);
+    xhr.send(file);
 }
 
 // ---------- SSE (file events, upload_progress, chat_message) ----------

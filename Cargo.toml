@@ -18,6 +18,7 @@ if-addrs = "0.15"
 walkdir = "2"
 anyhow = "1"
 async-stream = "0.3"
+futures-util = { version = "0.3", default-features = false }
 axum = { version = "0.8", features = ["multipart"] }
 axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
 eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "android-native-activity"] }
