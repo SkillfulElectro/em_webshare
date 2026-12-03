@@ -1,5 +1,9 @@
 #[cfg(feature = "ui")]
 mod documents;
+#[cfg(any(feature = "ui", test))]
+mod peer;
+#[cfg(feature = "ui")]
+mod peer_ui;
 pub mod server;
 pub mod share;
 mod tls;

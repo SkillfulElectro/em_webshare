@@ -16,7 +16,7 @@ default = ["ui"]
 ui = ["dep:eframe", "dep:rfd", "dep:directories", "dep:jni", "dep:android-activity", "dep:ndk-context", "dep:walkdir"]
 
 [dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart", "stream"] }
 semver = { version = "1", features = ["serde"] }
 anyhow = "1"
 async-stream = "0.3"

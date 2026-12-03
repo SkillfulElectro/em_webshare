@@ -107,13 +107,13 @@ mod tests {
     }
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
     pub size: u64,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
     pub username: String,
     pub message: String,

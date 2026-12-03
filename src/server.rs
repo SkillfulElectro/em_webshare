@@ -240,6 +240,50 @@ fn routes(api: Api) -> Router {
         .with_state(api)
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn native_peer_transfers_files_and_chat() -> anyhow::Result<()> {
+    use std::io::Write;
+    let dir = tempfile::tempdir()?;
+    let host = crate::share::Room::new(dir.path())?;
+    let local = crate::share::Room::new(dir.path())?;
+    let api = Api {
+        room: host,
+        password: "test".into(),
+        token: "session".into(),
+        https: false,
+        pem: "".into(),
+        failures: Default::default(),
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = format!("http://{}", listener.local_addr()?);
+    let task = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            routes(api).into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+    });
+    let peer = crate::peer::Peer::connect(&address, "test", "").await?;
+    let mut file = local.staging()?;
+    file.write_all(b"binary\0data")?;
+    local.publish("sample.dat", file)?;
+    peer.upload(local.clone(), "sample.dat").await?;
+    assert_eq!(peer.files().await?[0].size, 11);
+    local.remove("sample.dat");
+    peer.download(local.clone(), "sample.dat").await?;
+    assert_eq!(
+        std::fs::read(local.file("sample.dat").unwrap().path())?,
+        b"binary\0data"
+    );
+    peer.post("Peer", "hello").await?;
+    let history = peer.history(0).await?;
+    assert_eq!(history.total, 1);
+    assert_eq!(history.messages[0].message, "hello");
+    task.abort();
+    Ok(())
+}
+
 pub struct Running {
     pub url: String,
     pub handle: axum_server::Handle<SocketAddr>,

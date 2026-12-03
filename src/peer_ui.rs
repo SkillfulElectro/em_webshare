@@ -1,0 +1,181 @@
+use crate::{
+    peer::{History, Peer},
+    share::{Entry, Message, Shared},
+};
+use eframe::egui;
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
+use tokio::{runtime::Runtime, sync::oneshot};
+
+enum Event {
+    Connected(Peer, Vec<Entry>),
+    Files(Vec<Entry>),
+    History(History),
+    Sent,
+    Received,
+}
+
+#[derive(Default)]
+pub struct Connection {
+    address: String,
+    password: String,
+    ca: String,
+    peer: Option<Peer>,
+    files: Vec<Entry>,
+    pending: Option<oneshot::Receiver<anyhow::Result<Event>>>,
+    notice: String,
+    messages: Vec<Message>,
+    draft: String,
+    username: String,
+    cursor: u64,
+    last_poll: Option<Instant>,
+}
+
+impl Connection {
+    fn run(
+        &mut self,
+        rt: &Runtime,
+        work: impl Future<Output = anyhow::Result<Event>> + Send + 'static,
+    ) {
+        let (tx, rx) = oneshot::channel();
+        self.pending = Some(rx);
+        rt.spawn(async move {
+            let _ = tx.send(work.await);
+        });
+    }
+
+    fn poll(&mut self) {
+        let Some(rx) = self.pending.as_mut() else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(oneshot::error::TryRecvError::Empty) => return,
+            Err(e) => Err(e.into()),
+        };
+        self.pending = None;
+        match result {
+            Ok(Event::Connected(peer, files)) => {
+                self.peer = Some(peer);
+                self.files = files;
+                self.notice = "Connected".into();
+                self.password.clear();
+            }
+            Ok(Event::Files(files)) => self.files = files,
+            Ok(Event::History(history)) => {
+                self.cursor = history.total;
+                self.messages.extend(history.messages);
+                self.messages
+                    .drain(..self.messages.len().saturating_sub(500));
+            }
+            Ok(Event::Sent) => {
+                self.notice = "Sent".into();
+                self.last_poll = None;
+            }
+            Ok(Event::Received) => self.notice = "Received in Shared files".into(),
+            Err(e) => self.notice = format!("{e:#}"),
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
+        self.poll();
+        ui.heading("Connect to a host");
+        ui.label(&self.notice);
+        if self.pending.is_some() {
+            ui.spinner();
+        }
+        let Some(peer) = self.peer.clone() else {
+            ui.label("Enter the address shown on the other device.");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.address)
+                    .hint_text("https://192.168.1.10:8000"),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.password)
+                    .password(true)
+                    .hint_text("Host password (if set)"),
+            );
+            ui.collapsing("Trust a private HTTPS certificate", |ui| {
+                ui.label(
+                    "Paste the host’s public CA certificate after verifying it with the host.",
+                );
+                ui.text_edit_multiline(&mut self.ca);
+            });
+            if ui
+                .add_enabled(self.pending.is_none(), egui::Button::new("Connect"))
+                .clicked()
+            {
+                let (address, password, ca) =
+                    (self.address.clone(), self.password.clone(), self.ca.clone());
+                self.run(rt, async move {
+                    let peer = Peer::connect(&address, &password, &ca).await?;
+                    let files = peer.files().await?;
+                    Ok(Event::Connected(peer, files))
+                });
+            }
+            return;
+        };
+        ui.monospace(&self.address);
+        if ui
+            .add_enabled(self.pending.is_none(), egui::Button::new("Disconnect"))
+            .clicked()
+        {
+            *self = Self::default();
+            return;
+        }
+        ui.add_enabled_ui(self.pending.is_none(), |ui| {
+            ui.collapsing("Files on host", |ui| {
+                if ui.button("Refresh list").clicked() {
+                    let p = peer.clone();
+                    self.run(rt, async move { Ok(Event::Files(p.files().await?)) });
+                }
+                for file in &self.files.clone() {
+                    if ui.button(format!("Receive • {}", file.name)).clicked() {
+                        let (p, room, name) = (peer.clone(), room.clone(), file.name.clone());
+                        self.run(rt, async move {
+                            p.download(room, &name).await?;
+                            Ok(Event::Received)
+                        });
+                    }
+                }
+            });
+            ui.collapsing("Send from Shared files", |ui| {
+                for file in room.snapshot().iter() {
+                    if ui.button(&*file.name).clicked() {
+                        let (p, room, name) = (peer.clone(), room.clone(), file.name.clone());
+                        self.run(rt, async move {
+                            p.upload(room, &name).await?;
+                            Ok(Event::Files(p.files().await?))
+                        });
+                    }
+                }
+            });
+            ui.label("Host chat");
+            ui.add(egui::TextEdit::singleline(&mut self.username).hint_text("Display name"));
+            ui.add(egui::TextEdit::singleline(&mut self.draft).hint_text("Message"));
+            if ui.button("Send message").clicked() && !self.draft.trim().is_empty() {
+                let (p, name, msg) = (peer.clone(), self.username.clone(), self.draft.clone());
+                self.run(rt, async move {
+                    p.post(&name, &msg).await?;
+                    Ok(Event::Sent)
+                });
+            }
+        });
+        for msg in self.messages.iter().rev() {
+            ui.label(format!("{}  {}  {}", msg.time, msg.username, msg.message));
+        }
+        if self.pending.is_none()
+            && self
+                .last_poll
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
+        {
+            self.last_poll = Some(Instant::now());
+            let cursor = self.cursor;
+            self.run(rt, async move {
+                Ok(Event::History(peer.history(cursor).await?))
+            });
+        }
+    }
+}

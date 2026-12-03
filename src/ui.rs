@@ -22,6 +22,7 @@ fn card() -> egui::Frame {
 }
 
 pub struct Dashboard {
+    peer: crate::peer_ui::Connection,
     page: usize,
     compact: bool,
     updates: crate::updates::Updates,
@@ -62,6 +63,7 @@ impl Dashboard {
             updates.check(&runtime);
         }
         Ok(Self {
+            peer: Default::default(),
             page: 0,
             compact: false,
             updates,
@@ -306,6 +308,7 @@ impl eframe::App for Dashboard {
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut self.tab, 0, "Shared files");
                     ui.selectable_value(&mut self.tab, 1, "Room chat");
+                    ui.selectable_value(&mut self.tab, 3, "Connect");
                     ui.selectable_value(&mut self.tab, 2, "Updates");
                 });
                 ui.separator();
@@ -319,6 +322,8 @@ impl eframe::App for Dashboard {
                     self.files(ui);
                 } else if self.tab == 1 {
                     self.chat(ui);
+                } else if self.tab == 3 {
+                    self.peer.show(ui, &self.runtime, &self.docs.room);
                 } else {
                     card().show(ui, |ui| {
                         ui.label(RichText::new("RELEASE CHANNEL").color(CYAN).strong());
