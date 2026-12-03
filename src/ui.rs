@@ -1,6 +1,6 @@
 use crate::{
     documents::{self, Documents},
-    host_settings::HostSettings,
+    host_settings::{HostSettings, Protocol},
     server::{self, Running},
     share::{Draft, Room},
     widgets::{self, card, switch, FOCUS, PRIMARY},
@@ -192,6 +192,40 @@ impl Dashboard {
             });
         });
         switch(ui, &mut self.settings.https, "Use HTTPS");
+        ui.horizontal_wrapped(|ui| {
+            ui.label("HTTP versions");
+            for protocol in Protocol::ALL {
+                let available = protocol.available(self.settings.https);
+                let selected = self.settings.protocol == protocol;
+                let text = RichText::new(
+                    Protocol::LABELS[Protocol::ALL.iter().position(|p| *p == protocol).unwrap()],
+                )
+                .color(if selected {
+                    ON_PRIMARY
+                } else if available {
+                    INK
+                } else {
+                    MUTED
+                });
+                let response = ui
+                    .scope(|ui| {
+                        if selected {
+                            let visuals = &mut ui.visuals_mut().widgets;
+                            visuals.inactive.weak_bg_fill = PRIMARY;
+                            visuals.hovered.weak_bg_fill = INK;
+                            visuals.active.weak_bg_fill = MUTED;
+                        }
+                        ui.add_enabled(available, egui::Button::new(text).corner_radius(10))
+                    })
+                    .inner;
+                if !available {
+                    response.on_disabled_hover_text("HTTP/3 requires HTTPS");
+                }
+                if response.clicked() {
+                    self.settings.protocol = protocol;
+                }
+            }
+        });
         if self.settings.https {
             ui.collapsing("Host certificate", |ui| self.manage_certificate(ui));
         } else {
@@ -214,6 +248,7 @@ impl Dashboard {
                 port,
                 self.settings.https,
                 self.password.clone(),
+                self.settings.protocol,
             );
             self.runtime.spawn(async move {
                 let _ = tx.send(job.await);
@@ -356,7 +391,24 @@ impl Dashboard {
         let expired = self.history.len().saturating_sub(500);
         self.history.drain(..expired);
         widgets::section(ui, "Conversation", "Room chat");
-        widgets::transcript(ui, &self.history);
+        // The conversation takes the remaining height so the composer stays at
+        // the bottom of the screen, the way modern messengers are laid out.
+        let composer = 132.;
+        let height = (ui.available_height() - composer).max(120.);
+        let history = self.history.clone();
+        egui::ScrollArea::vertical()
+            .id_salt("conversation")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if history.is_empty() {
+                    ui.weak("No messages yet. Start the conversation below.");
+                }
+                for msg in &history {
+                    widgets::bubble(ui, msg);
+                }
+            });
         if widgets::composer(ui, &mut self.username, &mut self.message, true) {
             match self.docs.room.post(Draft {
                 username: self.username.clone(),
@@ -566,7 +618,22 @@ impl eframe::App for Dashboard {
         if self.tab != 0 || !ctx.input(|i| i.focused) {
             self.sponsors.mute();
         }
-        ctx.request_repaint_after(Duration::from_millis(400));
+        // Repaint only when something is changing. Input, spinners, animations
+        // and the text cursor request their own frames, so an idle screen stays
+        // still instead of redrawing continuously. While a spinner is visible
+        // the UI wakes at a steady 60 frames per second at most.
+        // Chat tabs poll for new messages, so they need a steady tick.
+        let animating = self.starting.is_some()
+            || self.running.as_ref().is_none_or(|s| s.task.is_finished())
+            || self.sponsors.busy()
+            || self.updates.checking()
+            || self.peer.busy()
+            || !self.notice.is_empty()
+            || self.tab == 1
+            || self.tab == 3;
+        if animating {
+            ctx.request_repaint_after(Duration::from_micros(16_667));
+        }
     }
 }
 

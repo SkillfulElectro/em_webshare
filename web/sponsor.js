@@ -54,8 +54,9 @@
         if (audio) { audio.onended = audio.onerror = null; audio.pause(); audio.removeAttribute('src'); audio.load(); audio = null; }
         if (soundUrl) URL.revokeObjectURL(soundUrl);
         soundUrl = null;
-        sound.textContent = 'Turn sound on';
         sound.setAttribute('aria-pressed', 'false');
+        sound.setAttribute('aria-label', 'Turn sound on');
+        sound.title = 'Turn sound on';
     }
     async function artwork(c) {
         if (artRequest) artRequest.abort();
@@ -85,7 +86,11 @@
         message.textContent = card.message || '';
         visit.hidden = !card.destination_url;
         if (card.destination_url) visit.href = card.destination_url; else visit.removeAttribute('href');
-        sound.disabled = refresh.disabled || !validMedia(card.audio_url, '.mp3');
+        // The control is always available; a card without a clip says so when used.
+        sound.disabled = refresh.disabled;
+        const silent = !validMedia(card.audio_url, '.mp3');
+        sound.title = silent ? 'This sponsor has no soundtrack' : 'Turn sound on';
+        sound.setAttribute('aria-label', sound.title);
         artwork(card);
     }
     async function reload() {
@@ -98,13 +103,15 @@
             campaigns = feed.sponsors.filter(valid);
             status.textContent = '';
         } catch (_) { campaigns = []; status.textContent = 'Sponsor list unavailable.'; }
-        refresh.disabled = false;
+        refresh.disabled = sound.disabled = false;
         select(true);
     }
     sound.onclick = async () => {
         if (soundRequest || audio) { mute(); return; }
+        if (!validMedia(current.audio_url, '.mp3')) { status.textContent = 'This sponsor has no soundtrack'; return; }
         const request = soundRequest = new AbortController();
-        sound.textContent = 'Turn sound off'; sound.setAttribute('aria-pressed', 'true');
+        sound.setAttribute('aria-pressed', 'true');
+        sound.setAttribute('aria-label', 'Turn sound off'); sound.title = 'Turn sound off';
         try {
             const blob = await download(current.audio_url, 2 * 1024 * 1024, request);
             if (request.signal.aborted || document.hidden) return;

@@ -1,4 +1,5 @@
 //! Reviewed campaign data; no dependency on a running room, peer credentials or VPN.
+use crate::widgets::{icon_button, Icon};
 use anyhow::{ensure, Result};
 use eframe::egui;
 use reqwest::{Client, Url};
@@ -231,6 +232,14 @@ impl Sponsors {
         self.playing = None;
     }
 
+    /// True while the feed, artwork or audio is loading, or a clip is playing.
+    pub fn busy(&self) -> bool {
+        self.feed.is_some()
+            || self.artwork.is_some()
+            || self.audio.is_some()
+            || self.playing.is_some()
+    }
+
     fn update(&mut self, ctx: &egui::Context, rt: &Runtime) {
         if let Some(result) = Load::poll(&mut self.feed) {
             self.mute();
@@ -307,38 +316,40 @@ impl Sponsors {
             ui.hyperlink_to("Sponsor policy", POLICY);
             ui.hyperlink_to("@mronoob · Telegram", CONTACT);
         });
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             let on = self.playing.is_some() || self.audio.is_some();
-            let sound = egui::Button::new(if on {
-                "Turn sound off"
-            } else {
-                "Turn sound on"
-            });
-            if ui
-                .add_enabled(audio_url.is_some() && self.feed.is_none(), sound)
-                .on_disabled_hover_text("No audio available")
-                .clicked()
+            // The speaker is always available: without a clip it simply says so.
+            if icon_button(
+                ui,
+                Icon::Speaker(on),
+                if on {
+                    "Turn sound off"
+                } else {
+                    "Turn sound on"
+                },
+                true,
+            )
+            .clicked()
             {
                 if on {
                     self.mute();
-                } else if let Some(url) = audio_url {
+                } else if let Some(url) = audio_url.clone() {
                     self.status = "";
                     self.audio = Some(Load::start(rt, async move {
                         bytes(&url, 2 * 1024 * 1024).await
                     }));
+                } else {
+                    self.status = "This sponsor has no soundtrack";
                 }
             }
-            if ui
-                .add_enabled(self.feed.is_none(), egui::Button::new("Refresh sponsors"))
-                .clicked()
-            {
+            if icon_button(ui, Icon::Refresh, "Refresh sponsors", self.feed.is_none()).clicked() {
                 self.mute();
                 self.feed = Some(Load::start(rt, fetch_feed()));
             }
             if self.feed.is_some() {
                 ui.spinner();
             } else if !self.status.is_empty() {
-                ui.weak(self.status);
+                ui.colored_label(crate::widgets::MUTED, self.status);
             }
         });
     }

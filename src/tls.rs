@@ -64,7 +64,16 @@ pub fn generate_ca(dir: &Path, replace: bool) -> Result<String> {
     Ok(write_ca(dir, replace)?.0)
 }
 
-pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<(RustlsConfig, String)> {
+/// Everything a listener needs for TLS: the rustls config for TCP, the same
+/// certificate and key in the form QUIC expects, and the public CA in PEM form.
+pub struct Identity {
+    pub tls: RustlsConfig,
+    pub chain: Vec<rustls::pki_types::CertificateDer<'static>>,
+    pub key: rustls::pki_types::PrivateKeyDer<'static>,
+    pub ca: String,
+}
+
+pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<Identity> {
     fs::create_dir_all(dir)?;
     let (pem, key) = match read_ca(dir)? {
         Some(pair) => pair,
@@ -80,12 +89,20 @@ pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<(RustlsConfig, 
     let params = CertificateParams::new(names)?;
     let leaf = params.signed_by(&leaf_key, &issuer, &root_key)?;
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let config = RustlsConfig::from_pem(
-        (leaf.pem() + &pem).into_bytes(),
-        leaf_key.serialize_pem().into_bytes(),
-    )
-    .await?;
-    Ok((config, pem))
+    let chain_pem = leaf.pem() + &pem;
+    let key_pem = leaf_key.serialize_pem();
+    let config =
+        RustlsConfig::from_pem(chain_pem.clone().into_bytes(), key_pem.as_bytes().to_vec()).await?;
+    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    let chain = CertificateDer::pem_slice_iter(chain_pem.as_bytes())
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes())?;
+    Ok(Identity {
+        tls: config,
+        chain,
+        key,
+        ca: pem,
+    })
 }
 
 #[cfg(test)]
@@ -97,6 +114,6 @@ async fn rotation_replaces_trust_only_on_request() -> Result<()> {
     let rotated = generate_ca(dir.path(), true)?;
     assert_ne!(fingerprint(&initial)?, fingerprint(&rotated)?);
     assert_eq!(public_ca(dir.path())?, Some(rotated.clone()));
-    assert_eq!(prepare(dir.path(), &[]).await?.1, rotated);
+    assert_eq!(prepare(dir.path(), &[]).await?.ca, rotated);
     Ok(())
 }

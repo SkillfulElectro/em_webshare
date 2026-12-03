@@ -53,6 +53,13 @@ impl Default for Connections {
 }
 
 impl Connections {
+    /// True while any connection is waiting on the network.
+    pub fn busy(&self) -> bool {
+        self.sessions
+            .iter()
+            .any(|session| session.pending.is_some())
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
         for session in &mut self.sessions {
             session.poll();
@@ -229,9 +236,24 @@ impl Connection {
             });
         });
         ui.separator();
-        ui.heading("Host chat");
-        crate::widgets::transcript(ui, &self.messages);
-        if crate::widgets::composer(
+        widgets::section(ui, "Peers", "Host chat");
+        let composer = 132.;
+        let height = (ui.available_height() - composer).max(120.);
+        let messages = self.messages.clone();
+        egui::ScrollArea::vertical()
+            .id_salt("host-conversation")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                if messages.is_empty() {
+                    ui.weak("No messages yet. Start the conversation below.");
+                }
+                for msg in &messages {
+                    widgets::bubble(ui, msg);
+                }
+            });
+        if widgets::composer(
             ui,
             &mut self.username,
             &mut self.draft,

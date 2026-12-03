@@ -28,6 +28,6 @@ The maintainer adds approved entries to [`sponsors.json`](sponsors.json) in this
 
 ## Network and sound
 
-Opening the graphical app or browser room fetches the list over ordinary HTTPS; **Refresh sponsors** requests it again. No VPN or connection to a peer is required for these requests. GitHub receives normal connection information, such as the requesting device’s IP address. The sponsor feature sends no room passwords, file lists, chat, device IDs, impression reports or click reports.
+Opening the graphical app or browser room fetches the list over ordinary HTTPS; the **refresh icon** requests it again. No VPN or connection to a peer is required for these requests. GitHub receives normal connection information, such as the requesting device’s IP address. The sponsor feature sends no room passwords, file lists, chat, device IDs, impression reports or click reports.
 
-Sound starts off. Only **Turn sound on** downloads and plays the current card’s clip. Muting, refreshing, or changing cards stops it. The fallback has no soundtrack. The sponsor’s site and Telegram open only when you choose their links; their own privacy policies then apply.
+Sound starts off. Only the **speaker icon** downloads and plays the current card’s clip; a card without a soundtrack reports that instead of playing. Muting, refreshing, or changing cards stops playback. The fallback has no soundtrack. The sponsor’s site and Telegram open only when you choose their links; their own privacy policies then apply.

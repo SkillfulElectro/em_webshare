@@ -8,7 +8,9 @@ Share files and chat over a local network from the EMWebShare app. Peers can joi
 2. In the graphical app, choose a port (`0` picks a free one), optionally set a room password, and select **Start sharing**. Use **Add files** or **Add folder** to share content.
 3. Open the displayed address in a browser on the same network, or enter it in the other app’s **Connect** tab. For private HTTPS, compare the CA fingerprint with the host before trusting its certificate. If you change networks, restart sharing to refresh the addresses. Your firewall or VPN must allow LAN connections.
 
-The graphical app remembers the port, HTTPS switch and compact file view between launches. Room passwords are session-only. Under **Files → Host certificate**, copy the public CA certificate or its SHA-256 fingerprint. To replace the host’s CA, stop sharing, choose **Regenerate CA…**, and confirm. Peers that trusted the old CA need the new public certificate.
+The graphical app remembers the port, HTTPS switch, HTTP version choice and compact file view between launches. Room passwords are session-only. Under **HTTP versions**, keep **Auto** to accept every protocol a browser or the app can speak: HTTP/3 over UDP alongside HTTP/2 and HTTP/1.1 on the same TCP port, or pick a single version to restrict the room. HTTP/3 needs HTTPS and a network that allows UDP; if UDP is blocked the room still works over TCP.
+
+Files you receive are streamed to a temporary folder inside the app’s own data directory as they arrive, never held in memory. Use **Save as…** to copy one to another location. Under **Files → Host certificate**, copy the public CA certificate or its SHA-256 fingerprint. To replace the host’s CA, stop sharing, choose **Regenerate CA…**, and confirm. Peers that trusted the old CA need the new public certificate.
 
 The native Files page and the browser room show a sponsor card with refresh and optional sound (off by default). With no active sponsor or no internet, the bundled **Sponsor EMWebShare** artwork is shown. See the [sponsor policy](SPONSOR_POLICY.md) or contact [@mronoob on Telegram](https://t.me/mronoob).
 

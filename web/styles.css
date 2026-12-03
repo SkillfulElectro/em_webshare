@@ -39,28 +39,39 @@ header nav a { padding: .55rem .7rem; color: var(--focus); text-underline-offset
 }
 .card > h2, .modal-content > h2 { margin-bottom: 1rem; }
 button, input, textarea { font: inherit; }
+/* Scrollbars stay usable but are not drawn. */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { width: 0; height: 0; display: none; }
 button, .download-btn {
     display: inline-flex; align-items: center; justify-content: center;
     min-height: 40px; padding: .4rem .9rem; border: 1px solid var(--outline);
-    border-radius: 12px; background: var(--raised); color: var(--ink);
+    border-radius: 8px; background: var(--raised); color: var(--ink);
     font-size: .94rem; font-weight: 600; line-height: 1.25;
     text-align: center; text-decoration: none; cursor: pointer;
 }
 button:not(:disabled):hover, .download-btn:hover { background: var(--hover); border-color: var(--focus); }
 button:not(:disabled):active, .download-btn:active { background: var(--selected); }
-button.btn-primary { background: var(--primary); color: var(--on-primary); border-color: transparent; border-radius: 24px; }
+button.btn-primary { background: var(--primary); color: var(--on-primary); border-color: transparent; border-radius: 10px; }
+button.icon-btn { width: 40px; min-width: 40px; padding: 0; border-radius: 8px; }
+button.icon-btn.send { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+button.icon-btn.send:disabled { background: var(--raised); color: var(--muted); }
+.icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#sponsor-sound .waves, #sponsor-sound .cross { display: none; }
+#sponsor-sound[aria-pressed=true] .waves { display: initial; }
+#sponsor-sound[aria-pressed=false] .cross { display: initial; }
+#sponsor-sound .speaker { fill: currentColor; stroke: none; }
 button.btn-primary:not(:disabled):hover { background: var(--ink); }
 button.btn-primary:not(:disabled):active { background: var(--muted); }
 button:disabled { opacity: .52; cursor: default; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 input:not([type=file]), textarea {
-    border: 1px solid var(--outline); border-radius: 12px; min-height: 40px; min-width: 0;
+    border: 1px solid var(--outline); border-radius: 8px; min-height: 40px; min-width: 0;
     background: var(--canvas); color: var(--ink); padding: .5rem .75rem;
 }
 ::placeholder { color: var(--muted); opacity: 1; }
 .empty-msg, .file-size, .progress-stats, .progress-percent, #file-page-status, #upload-queue-page,
 .chat-time, .chat-anon, #drop-area p { color: var(--muted); }
-.empty-msg { padding: 1rem; border: 1px dashed var(--line); border-radius: 12px; }
+.empty-msg { padding: 1rem; border: 1px dashed var(--line); border-radius: 8px; }
 .list-container, #file-pager, .progress-item { margin-bottom: .75rem; }
 .download-item, #queued-files li { justify-content: space-between; padding: .5rem 0; border-bottom: 1px solid var(--line); }
 .file-name, #queued-files li span, .progress-info > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -100,8 +111,9 @@ input:not([type=file]), textarea {
 .chat-username { color: var(--primary); font-weight: 650; overflow-wrap: anywhere; }
 .chat-msg-header { flex-wrap: wrap; margin-bottom: .2rem; font-size: .87rem; }
 .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-#chat-input-row { align-items: flex-end; }
-#chat-input { flex: 1; resize: vertical; max-height: 140px; }
+#chat-input-row { align-items: flex-end; margin-top: .5rem; }
+#chat-input { flex: 1; resize: none; max-height: 140px; }
+#chat-send-btn { flex: none; }
 .modal { padding: 0; width: min(25rem, calc(100% - 2rem)); border: none; border-radius: 16px; background: var(--surface); color: var(--ink); }
 .modal::backdrop { background: rgb(0 0 0 / .75); }
 .modal label { display: block; color: var(--muted); margin-bottom: .35rem; }

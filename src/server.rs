@@ -1,4 +1,7 @@
-use crate::share::{transfer_buffer, Draft, Room, Shared, TRANSFER_BUFFER};
+use crate::{
+    host_settings::Protocol,
+    share::{transfer_buffer, Draft, Room, Shared, TRANSFER_BUFFER},
+};
 use axum::{
     body::{Body, Bytes},
     extract::{DefaultBodyLimit, Multipart, Query, Request, State},
@@ -11,6 +14,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use axum_server::tls_rustls::RustlsConfig;
 use futures_util::{Stream, StreamExt};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::Deserialize;
@@ -483,6 +487,38 @@ pub struct Running {
     pub ca_fingerprint: String,
     pub handle: axum_server::Handle<SocketAddr>,
     pub task: tokio::task::JoinHandle<std::io::Result<()>>,
+    pub protocol: Protocol,
+}
+
+/// LAN addresses come from the operating system, or from Android's ConnectivityManager.
+/// Android needs its Java runtime, so a failure there is reported before anything binds.
+fn lan_addresses() -> anyhow::Result<Vec<IpAddr>> {
+    #[cfg(target_os = "android")]
+    let found = crate::android_host::lan_addresses()?;
+    #[cfg(not(target_os = "android"))]
+    let found = crate::lan::addresses();
+    Ok(found.into_iter().map(IpAddr::V4).collect())
+}
+
+/// Tells HTTP/2 and HTTP/1.1 clients that the same port also speaks HTTP/3.
+/// Browsers only honour `Alt-Svc` over HTTPS, so plain rooms skip it.
+fn with_alt_svc(mut response: Response, quic_port: Option<u16>) -> Response {
+    if let Some(port) = quic_port {
+        let value = format!("h3=\":{port}\"; ma=86400");
+        if let Ok(value) = value.parse() {
+            response.headers_mut().insert(header::ALT_SVC, value);
+        }
+    }
+    response
+}
+
+/// Wraps every response so the advertised HTTP/3 port is the one actually bound.
+fn advertise_quic(
+    quic_port: Option<u16>,
+    mut request: Request,
+    next: Next,
+) -> impl std::future::Future<Output = Response> + Send {
+    async move { with_alt_svc(next.run(request).await, quic_port) }
 }
 
 #[cfg(test)]
@@ -492,7 +528,8 @@ async fn transfer_comparison() -> anyhow::Result<()> {
     use std::io::Write;
     let dir = tempfile::tempdir()?;
     let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    let (tls, ca) = crate::tls::prepare(dir.path(), &[ip]).await?;
+    let identity = crate::tls::prepare(dir.path(), &[ip]).await?;
+    let (tls, ca) = (identity.tls.clone(), identity.ca.clone());
     let room = Room::new(dir.path())?;
     let baseline = room.clone();
     let app = routes(Api {
@@ -627,13 +664,86 @@ async fn transfer_comparison() -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn http3_serves_the_same_room_as_tcp() -> anyhow::Result<()> {
+    use crate::share::Room;
+    let dir = tempfile::tempdir()?;
+    let room = Room::new(dir.path())?;
+    room.publish("note.txt", room.staging()?)?;
+    let identity = crate::tls::prepare(dir.path(), &[IpAddr::V4(Ipv4Addr::LOCALHOST)]).await?;
+    let endpoint = crate::http3::Endpoint::bind(0)?;
+    let port = endpoint.local_port().expect("bound UDP port");
+    let router = routes(Api {
+        room: room.clone(),
+        password: "".into(),
+        token: "quic".into(),
+        https: true,
+        pem: identity.ca.clone().into(),
+        failures: Default::default(),
+    });
+    let server =
+        tokio::spawn(async move { crate::http3::serve(endpoint, &identity, router).await });
+    // A QUIC client that trusts only the room's own CA.
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(
+        rustls::pki_types::CertificateDer::pem_slice_iter(identity.ca.as_bytes())
+            .next()
+            .unwrap()?,
+    )?;
+    let mut client_crypto = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    client_crypto.alpn_protocols = vec![b"h3".to_vec()];
+    let mut client = quinn::ClientConfig::new(Arc::new(
+        quinn::crypto::rustls::QuicClientConfig::try_from(client_crypto)?,
+    ));
+    client.transport_config(Arc::new(quinn::TransportConfig::default()));
+    let mut socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+    socket.set_nonblocking(true)?;
+    let client_endpoint = quinn::Endpoint::new(
+        quinn::EndpointConfig::default(),
+        None,
+        socket,
+        Arc::new(quinn::TokioRuntime::new()),
+    )?;
+    client_endpoint.set_default_client_config(client);
+    let connection = client_endpoint
+        .connect(format!("127.0.0.1:{port}").parse()?, "127.0.0.1")?
+        .await?;
+    let (mut driver, mut send) = h3::client::new(h3_quinn::Connection::new(connection)).await?;
+    let request = axum::http::Request::builder()
+        .uri("https://127.0.0.1/api/files")
+        .body(())?;
+    let mut stream = send.send_request(request).await?;
+    let response = stream.recv_response().await?;
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.recv_data().await? {
+        body.extend_from_slice(&chunk);
+    }
+    assert_eq!(
+        serde_json::from_slice::<Vec<crate::share::Entry>>(&body)?[0].name,
+        "note.txt"
+    );
+    stream.finish().await?;
+    // The server closes first; a connection error here is expected.
+    let _ = driver.wait_idle().await;
+    client_endpoint.close(0u32.into(), b"");
+    server.abort();
+    Ok(())
+}
+
+#[cfg(test)]
 #[tokio::test]
 async fn secure_peers_require_matching_trust() -> anyhow::Result<()> {
     use crate::peer::Peer;
     let dir = tempfile::tempdir()?;
     let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    let (tls, ca) = crate::tls::prepare(&dir.path().join("host"), &[localhost]).await?;
-    let (_, other_ca) = crate::tls::prepare(&dir.path().join("other"), &[localhost]).await?;
+    let identity = crate::tls::prepare(&dir.path().join("host"), &[localhost]).await?;
+    let (tls, ca) = (identity.tls.clone(), identity.ca.clone());
+    let other_ca = crate::tls::prepare(&dir.path().join("other"), &[localhost])
+        .await?
+        .ca;
     let listener = TcpListener::bind((localhost, 0))?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
@@ -670,25 +780,22 @@ pub async fn start(
     port: u16,
     https: bool,
     password: String,
+    protocol: Protocol,
 ) -> anyhow::Result<Running> {
-    #[cfg(target_os = "android")]
-    let mut addresses: Vec<IpAddr> = crate::android_host::lan_addresses()?
-        .into_iter()
-        .map(IpAddr::V4)
-        .collect();
-    #[cfg(not(target_os = "android"))]
-    let mut addresses = crate::lan::addresses();
+    let addresses = lan_addresses()?;
     let foreground = crate::session::Session::new(true)?;
-    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))?;
-    listener.set_nonblocking(true)?;
-    let port = listener.local_addr()?.port();
-    if addresses.is_empty() {
-        addresses.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    }
-    let (tls, pem) = crate::tls::prepare(&dir, &addresses).await?;
-    let ca_fingerprint = crate::tls::fingerprint(&pem)?;
-    let public_ca: Arc<str> = pem.into();
-    let service = routes(Api {
+    let (tcp, quic) = bind(port, https, protocol)?;
+    let port = tcp.local_addr()?.port();
+    let addresses: Vec<IpAddr> = if addresses.is_empty() {
+        vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]
+    } else {
+        addresses
+    };
+    let identity = crate::tls::prepare(&dir, &addresses).await?;
+    let ca_fingerprint = crate::tls::fingerprint(&identity.ca)?;
+    let public_ca: Arc<str> = identity.ca.clone().into();
+    let quic_port = quic.as_ref().and_then(|endpoint| endpoint.local_port());
+    let router = routes(Api {
         room,
         password: password.into(),
         token: uuid::Uuid::new_v4().to_string(),
@@ -696,21 +803,38 @@ pub async fn start(
         pem: public_ca.clone(),
         failures: Default::default(),
     })
-    .into_make_service_with_connect_info::<SocketAddr>();
+    .layer(axum::middleware::from_fn(move |request, next| {
+        advertise_quic(quic_port, request, next)
+    }));
+    let service = router
+        .clone()
+        .into_make_service_with_connect_info::<SocketAddr>();
     let handle = axum_server::Handle::new();
     let control = handle.clone();
     let task = tokio::spawn(async move {
         let _foreground = foreground;
-        if https {
-            axum_server::from_tcp_rustls(listener, tls)?
-                .handle(control)
-                .serve(service)
-                .await
-        } else {
-            axum_server::from_tcp(listener)?
-                .handle(control)
-                .serve(service)
-                .await
+        let tcp = async {
+            if https {
+                axum_server::from_tcp_rustls(tcp, identity.tls)?
+                    .handle(control)
+                    .serve(service)
+                    .await
+            } else {
+                axum_server::from_tcp(tcp)?
+                    .handle(control)
+                    .serve(service)
+                    .await
+            }
+        };
+        match quic {
+            Some(endpoint) => {
+                // Both listeners share the port; the room ends when TCP shuts down.
+                tokio::select! {
+                    result = tcp => result,
+                    result = crate::http3::serve(endpoint, &identity, router) => result,
+                }
+            }
+            None => tcp.await,
         }
     });
     Ok(Running {
@@ -722,5 +846,25 @@ pub async fn start(
             .collect(),
         handle,
         task,
+        protocol,
     })
+}
+
+/// Binds the TCP listener and, for encrypted rooms that allow HTTP/3, the UDP
+/// listener on the same port. If UDP is taken, the room still serves over TCP.
+fn bind(
+    port: u16,
+    https: bool,
+    protocol: Protocol,
+) -> anyhow::Result<(TcpListener, Option<crate::http3::Endpoint>)> {
+    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    // A failed UDP bind is not fatal: the room keeps serving HTTP/1.1 and HTTP/2.
+    let quic = if https && protocol.quic() {
+        crate::http3::Endpoint::bind(port).ok()
+    } else {
+        None
+    };
+    Ok((listener, quic))
 }

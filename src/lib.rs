@@ -2,6 +2,7 @@
 mod android_host;
 mod documents;
 mod host_settings;
+mod http3;
 #[cfg(not(target_os = "android"))]
 mod lan;
 mod peer;

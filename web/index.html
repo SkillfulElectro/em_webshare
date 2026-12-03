@@ -47,8 +47,8 @@
                         <a href="https://t.me/mronoob" target="_blank" rel="noopener noreferrer">@mronoob · Telegram</a>
                     </div>
                     <div class="action-row">
-                        <button type="button" id="sponsor-sound" aria-pressed="false" disabled>Turn sound on</button>
-                        <button type="button" id="sponsor-refresh">Refresh sponsors</button>
+                        <button type="button" class="icon-btn" id="sponsor-sound" aria-pressed="false" aria-label="Turn sound on" title="Turn sound on"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="speaker" d="M4 9v6h4l5 4V5L8 9H4z"/><path class="waves" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/><path class="cross" d="M16 9.5l5 5m0-5l-5 5"/></svg></button>
+                        <button type="button" class="icon-btn" id="sponsor-refresh" aria-label="Refresh sponsors" title="Refresh sponsors"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
                         <span id="sponsor-status" role="status"></span>
                     </div>
                 </div>
@@ -70,7 +70,7 @@
                     </nav>
                     <!-- Download progress + incoming server uploads appear here -->
                     <div id="download-progress-container"></div>
-                    <button id="refresh-btn">Refresh list</button>
+                    <button id="refresh-btn" class="icon-btn" aria-label="Refresh list" title="Refresh list"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
                 </div>
             </section>
 
@@ -113,21 +113,20 @@
         </button>
         <div id="chat-body">
             <div id="chat-inner">
-                <!-- Username row -->
+                <!-- Name sits on top, like modern messengers -->
                 <div id="chat-user-row">
                     <input id="chat-username-input" type="text" aria-label="Your display name"
                            placeholder="Your display name (optional)"
                            maxlength="50" autocomplete="off" spellcheck="false"/>
                     <button id="chat-set-btn">Set name</button>
                 </div>
-                <!-- Messages -->
+                <!-- Messages fill the space; the composer stays at the bottom -->
                 <div id="chat-messages" role="log" aria-label="Messages" tabindex="0"></div>
-                <!-- Input -->
                 <div id="chat-input-row">
                     <textarea id="chat-input" rows="1" aria-label="Message"
                               placeholder="Type a message&hellip; (Shift+Enter for new line)"
                               autocomplete="off" spellcheck="true"></textarea>
-                    <button id="chat-send-btn" class="btn-primary" aria-label="Send message">Send</button>
+                    <button id="chat-send-btn" class="icon-btn send" aria-label="Send message" title="Send message"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11.5 21 3l-8.5 18-2.3-7.2L3 11.5z"/><path d="m10.2 13.8 4.3-4.3"/></svg></button>
                 </div>
             </div>
         </div>
