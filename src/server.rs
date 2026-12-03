@@ -419,62 +419,15 @@ pub async fn start(
     https: bool,
     password: String,
 ) -> anyhow::Result<Running> {
-    #[cfg(all(target_os = "android", feature = "ui"))]
-    let addresses: Vec<IpAddr> = crate::android_host::lan_addresses()?
+    #[cfg(target_os = "android")]
+    let mut addresses: Vec<IpAddr> = crate::android_host::lan_addresses()?
         .into_iter()
         .map(IpAddr::V4)
         .collect();
-    #[cfg(not(all(target_os = "android", feature = "ui")))]
-    let addresses = crate::lan::addresses();
-    listen(
-        room,
-        dir,
-        SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port),
-        https,
-        password,
-        addresses,
-        #[cfg(feature = "ui")]
-        Some(crate::session::Session::new(true)?),
-    )
-    .await
-}
-
-/// Start from a terminal without relying on a native application context.
-pub async fn start_on(
-    room: Shared,
-    dir: PathBuf,
-    bind: SocketAddrV4,
-    https: bool,
-    password: String,
-) -> anyhow::Result<Running> {
-    let addresses = if bind.ip().is_unspecified() {
-        crate::lan::addresses()
-    } else {
-        vec![IpAddr::V4(*bind.ip())]
-    };
-    listen(
-        room,
-        dir,
-        bind,
-        https,
-        password,
-        addresses,
-        #[cfg(feature = "ui")]
-        None,
-    )
-    .await
-}
-
-async fn listen(
-    room: Shared,
-    dir: PathBuf,
-    bind: SocketAddrV4,
-    https: bool,
-    password: String,
-    mut addresses: Vec<IpAddr>,
-    #[cfg(feature = "ui")] foreground: Option<crate::session::Session>,
-) -> anyhow::Result<Running> {
-    let listener = TcpListener::bind(bind)?;
+    #[cfg(not(target_os = "android"))]
+    let mut addresses = crate::lan::addresses();
+    let foreground = crate::session::Session::new(true)?;
+    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     if addresses.is_empty() {
@@ -495,7 +448,6 @@ async fn listen(
     let handle = axum_server::Handle::new();
     let control = handle.clone();
     let task = tokio::spawn(async move {
-        #[cfg(feature = "ui")]
         let _foreground = foreground;
         if https {
             axum_server::from_tcp_rustls(listener, tls)?

@@ -180,7 +180,7 @@ struct Catalog {
 }
 
 impl Room {
-    #[cfg(all(feature = "ui", not(target_os = "android")))]
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn is_private_path(&self, path: &std::path::Path) -> bool {
         let Some(data_dir) = self.dir.path().parent().and_then(|p| p.parent()) else {
             return false;

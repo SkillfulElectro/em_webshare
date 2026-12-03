@@ -56,12 +56,10 @@ fn write_ca(dir: &Path, replace: bool) -> Result<Authority> {
     Ok(pair)
 }
 
-#[cfg(any(feature = "ui", test))]
 pub fn public_ca(dir: &Path) -> Result<Option<String>> {
     Ok(read_ca(dir)?.map(|(certificate, _)| certificate))
 }
 
-#[cfg(any(feature = "ui", test))]
 pub fn generate_ca(dir: &Path, replace: bool) -> Result<String> {
     Ok(write_ca(dir, replace)?.0)
 }
