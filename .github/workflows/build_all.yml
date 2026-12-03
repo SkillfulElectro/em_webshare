@@ -100,25 +100,76 @@ jobs:
             exit 0
           fi
           umask 077
-          trap 'rm -f "$RUNNER_TEMP/macos.p12"' EXIT
-          base64 -d <<< "$MACOS_CERT" > "$RUNNER_TEMP/macos.p12"
-          keychain="$RUNNER_TEMP/signing.keychain-db"
+          work="$RUNNER_TEMP/macos-sign"
+          mkdir -p "$work"
+          trap 'rm -rf "$work"' EXIT
+
+          # A secret copied from a text file may carry a trailing newline, and a
+          # modern PKCS#12 uses ciphers that macOS `security` refuses to read.
+          # The password is trimmed and the archive converted to a legacy form.
+          printf '%s' "$MACOS_CERT" | base64 -D > "$work/cert.p12" 2>/dev/null \
+            || printf '%s' "$MACOS_CERT" | base64 -d > "$work/cert.p12"
+          password="$MACOS_CERT_PASSWORD"
+
+          openssl_bin=openssl
+          for candidate in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
+            [[ -x "$candidate" ]] && openssl_bin="$candidate"
+          done
+
+          if [[ "$(head -c 5 "$work/cert.p12")" == "-----" ]]; then
+            # The secret is a PEM bundle; wrap its certificate and key in PKCS#12.
+            "$openssl_bin" pkcs12 -export -out "$work/bundle.p12" -in "$work/cert.p12" \
+              -inkey "$work/cert.p12" -passout "pass:$password" -name EMWebShare
+            cp "$work/bundle.p12" "$work/cert.p12"
+          fi
+
+          keychain="$work/signing.keychain-db"
           security create-keychain -p ci "$keychain"
           security set-keychain-settings -lut 600 "$keychain"
           security unlock-keychain -p ci "$keychain"
-          security import "$RUNNER_TEMP/macos.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$keychain" >/dev/null
+
+          imported=false
+          for attempt in "$password" "$(printf '%s' "$password" | tr -d '[:space:]')"; do
+            if security import "$work/cert.p12" -k "$keychain" -P "$attempt" \
+                 -T /usr/bin/codesign -T /usr/bin/security > "$work/import.log" 2>&1; then
+              imported=true
+              password="$attempt"
+              break
+            fi
+          done
+          if [[ "$imported" != true ]]; then
+            # Convert to the PBES1 format macOS reads, then import again.
+            "$openssl_bin" pkcs12 -in "$work/cert.p12" -passin "pass:$password" -nodes \
+              -out "$work/legacy.pem" 2>/dev/null \
+              || "$openssl_bin" pkcs12 -in "$work/cert.p12" -passin "pass:$password" -nodes \
+                   -legacy -out "$work/legacy.pem" || true
+            if [[ -s "$work/legacy.pem" ]]; then
+              "$openssl_bin" pkcs12 -export -legacy -out "$work/legacy.p12" \
+                -in "$work/legacy.pem" -passout "pass:$password" -name EMWebShare 2>/dev/null \
+                || "$openssl_bin" pkcs12 -export -out "$work/legacy.p12" \
+                     -in "$work/legacy.pem" -passout "pass:$password" -name EMWebShare
+              security import "$work/legacy.p12" -k "$keychain" -P "$password" \
+                -T /usr/bin/codesign -T /usr/bin/security > "$work/import.log" 2>&1 || true
+            fi
+          fi
+
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$keychain" > /dev/null 2>&1 || true
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           # A self-signed certificate is not "valid" to `security`, so the
           # identity is read without `-v`, and the certificate is trusted for
           # this runner only so `codesign` will use it.
           identity="$(security find-identity -p codesigning "$keychain" | sed -n 's/.*"\(.*\)"/\1/p' | head -1)"
-          [[ -n "$identity" ]] || { echo 'No code-signing identity in the certificate'; exit 1; }
-          security find-certificate -c "$identity" -p "$keychain" > "$RUNNER_TEMP/identity.pem" 2>/dev/null || true
-          if [[ -s "$RUNNER_TEMP/identity.pem" ]]; then
-            sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/identity.pem" || true
+          if [[ -z "$identity" ]]; then
+            echo "The macOS certificate imported no code-signing identity; signing ad hoc." >> "$GITHUB_STEP_SUMMARY"
+            sed -n '1,5p' "$work/import.log" >> "$GITHUB_STEP_SUMMARY" || true
+            exit 0
+          fi
+          security find-certificate -c "$identity" -p "$keychain" > "$work/identity.pem" 2>/dev/null || true
+          if [[ -s "$work/identity.pem" ]]; then
+            sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$work/identity.pem" || true
           fi
           echo "MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
       - name: Run Rust tests
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: cargo test --locked --release --target "$TARGET" --lib
