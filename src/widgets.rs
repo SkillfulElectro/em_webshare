@@ -44,14 +44,8 @@ pub fn theme(ctx: &egui::Context) {
                 .text_styles
                 .insert(role, egui::FontId::proportional(size));
         }
-        // The main screens scroll without a visible bar: scrolling still works
-        // with touch, wheel and drag, but nothing is painted at the edge.
+        // Scroll bars stay visible so it is clear where a screen can scroll.
         style.spacing.scroll = egui::style::ScrollStyle::solid();
-        style.spacing.scroll.bar_width = 0.0_f32;
-        style.spacing.scroll.handle_min_length = 0.0_f32;
-        style.spacing.scroll.floating_width = 0.0_f32;
-        style.spacing.scroll.bar_inner_margin = 0.0_f32;
-        style.spacing.scroll.bar_outer_margin = 0.0_f32;
     });
 }
 
@@ -143,13 +137,13 @@ fn icon_button_on(
 /// Draws one of the symbols in `Icon` inside `rect` using plain line segments.
 fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Color32) {
     let c = rect.center();
-    let p = |x: f32, y: f32| c + egui::vec2(x, y);
+    // Icon shapes are drawn on a 40-point grid and scale to the button.
+    let k = rect.width() / 40.;
+    let v = |x: f32, y: f32| c + egui::vec2(x * k, y * k);
     match icon {
         Icon::Speaker(on) => {
             // A compact speaker cone with either two sound waves or a cross.
-            let k = rect.width() / 2. / 20.;
-            let v = |x: f32, y: f32| c + egui::vec2(x * k, y * k);
-            let body = egui::Shape::convex_polygon(
+            painter.add(egui::Shape::convex_polygon(
                 vec![
                     v(-13., -5.),
                     v(-7., -5.),
@@ -160,40 +154,30 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
                 ],
                 color,
                 egui::Stroke::NONE,
-            );
-            painter.add(body);
+            ));
+            let stroke = egui::Stroke::new(2.0_f32 * k, color);
             if on {
-                let k2 = |rad: f32, from: f32, to: f32, steps: usize| {
-                    (0..=steps)
+                for (radius, steps) in [(6., 10), (10.5, 12)] {
+                    let points = (0..=steps)
                         .map(|i| {
-                            let a = from + (to - from) * i as f32 / steps as f32;
-                            c + egui::vec2(3. * k + rad * k * a.cos(), rad * k * a.sin())
+                            let a = -0.75 + 1.5 * i as f32 / steps as f32;
+                            c + k * egui::vec2(3. + radius * a.cos(), radius * a.sin())
                         })
-                        .collect::<Vec<egui::Pos2>>()
-                };
-                let wave = |pts: Vec<egui::Pos2>| {
-                    painter.add(egui::Shape::line(
-                        pts,
-                        egui::Stroke::new(2.0_f32 * k, color),
-                    ))
-                };
-                wave(k2(5., -0.75, 0.75, 8));
-                wave(k2(9.5, -0.75, 0.75, 10));
+                        .collect::<Vec<egui::Pos2>>();
+                    painter.add(egui::Shape::line(points, stroke));
+                }
             } else {
-                let cross = egui::Stroke::new(2.0_f32 * k, color);
-                painter.add(egui::Shape::line(vec![v(4., -4.), v(11., 4.)], cross));
-                painter.add(egui::Shape::line(vec![v(11., -4.), v(4., 4.)], cross));
+                painter.add(egui::Shape::line(vec![v(4., -4.), v(11., 4.)], stroke));
+                painter.add(egui::Shape::line(vec![v(11., -4.), v(4., 4.)], stroke));
             }
         }
         Icon::Refresh => {
-            // A three-quarter ring with a straight arrowhead at its tip.
-            let k = rect.width() / 2. / 20.;
+            // A three-quarter ring with a solid arrowhead at its tip.
             let r = 8.5 * k;
-            let steps = 28;
             let (from, to) = (-2.35, 2.35);
-            let ring = (0..=steps)
+            let ring = (0..=28)
                 .map(|i| {
-                    let a = from + (to - from) * i as f32 / steps as f32;
+                    let a = from + (to - from) * i as f32 / 28.;
                     c + r * egui::vec2(a.cos(), a.sin())
                 })
                 .collect::<Vec<egui::Pos2>>();
@@ -202,8 +186,7 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
                 egui::Stroke::new(2.4_f32 * k, color),
             ));
             let tip = c + r * egui::vec2(to.cos(), to.sin());
-            // Tangent direction at the tip, pointing backwards along the arc.
-            let tangent = egui::vec2(-(to).sin(), (to).cos());
+            let tangent = egui::vec2(-to.sin(), to.cos());
             let normal = egui::vec2(to.cos(), to.sin());
             let head = vec![
                 tip + normal * 4.5 * k - tangent * 3.5 * k,
@@ -213,9 +196,9 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
             painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
         }
         Icon::Send => {
-            // A paper plane pointing right, with a fold line.
+            // A paper plane pointing right.
             painter.add(egui::Shape::convex_polygon(
-                vec![p(-10., -9.), p(11., 0.), p(-10., 9.), p(-6., 0.)],
+                vec![v(-10., -9.), v(11., 0.), v(-10., 9.), v(-6., 0.)],
                 color,
                 egui::Stroke::NONE,
             ));

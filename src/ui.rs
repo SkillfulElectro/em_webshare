@@ -545,8 +545,11 @@ impl eframe::App for Dashboard {
                                 }
                                 // The notice always occupies one line, so the
                                 // cards below it do not jump when it appears.
-                                ui.label(
-                                    RichText::new(&self.notice).color(widgets::WARNING).wrap(),
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&self.notice).color(widgets::WARNING),
+                                    )
+                                    .wrap(),
                                 );
                                 ui.separator();
                                 if self.updates.available.is_some()

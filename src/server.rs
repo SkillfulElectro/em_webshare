@@ -754,7 +754,7 @@ async fn http3_serves_the_same_room_as_tcp() -> anyhow::Result<()> {
     connection.close(0u32.into(), b"done");
     let _ = driver.wait_idle().await;
     client_endpoint.wait_idle().await;
-    server_endpoint.close(0u32.into(), b"test done");
+    server_endpoint.close();
     server.await??;
     Ok(())
 }
