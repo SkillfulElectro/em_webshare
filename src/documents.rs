@@ -75,9 +75,10 @@ pub fn pick(doc: std::sync::Arc<Documents>, selection: Selection) {
 pub fn save_certificate(name: &str, room: Shared) {
     let (tx, _rx) = std::sync::mpsc::channel();
     let doc = std::sync::Arc::new(Documents { room, notices: tx });
+    let name = name.to_owned();
     std::thread::spawn(move || {
         if let Some(path) = rfd::FileDialog::new()
-            .set_file_name(name)
+            .set_file_name(&name)
             .add_filter("Certificate", &["crt", "pem"])
             .save_file()
         {

@@ -5,7 +5,7 @@ use reqwest::{header, multipart, Client, Url};
 use serde::Deserialize;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio_util::bytes::Bytes;
+use tokio_util::bytes::{Buf, Bytes};
 
 #[derive(Clone)]
 pub struct Peer {

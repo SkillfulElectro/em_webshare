@@ -103,7 +103,7 @@ impl Client {
             .split(';')
             .next()
             .and_then(|part| part.trim().strip_prefix("h3="))
-            .and_then(|value| value.trim_matches('"'))
+            .map(|value| value.trim_matches('"'))
             .and_then(|authority| authority.rsplit(':').next())
             .and_then(|port| port.parse::<u16>().ok());
         let Some(port) = port else {
@@ -119,7 +119,7 @@ impl Client {
             .with_context(|| format!("Could not read the room address {host}"))?;
         let mut roots = rustls::RootCertStore::empty();
         if ca.trim().is_empty() {
-            roots.extend(rustls_native_certs::load_native_certs());
+            roots.extend(rustls_native_certs::load_native_certs().certs);
         } else {
             for cert in rustls::pki_types::pem::PemObject::pem_slice_iter(ca.as_bytes()) {
                 roots.add(cert?)?;
@@ -132,8 +132,8 @@ impl Client {
         .map_err(|_| anyhow::anyhow!("QUIC rejected the TLS version policy"))?
         .with_root_certificates(roots)
         .with_no_client_auth();
+        // The h3 ALPN makes rustls negotiate the QUIC transport parameters.
         tls.alpn_protocols = vec![b"h3".to_vec()];
-        tls.enable_quic();
         let mut transport = quinn::TransportConfig::default();
         // A large window keeps fast LAN transfers from stalling between frames.
         transport.receive_window((16 * 1024 * 1024u32).into());
@@ -175,7 +175,7 @@ impl Client {
         &self,
         request: axum::http::Request<()>,
     ) -> Result<h3::client::RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>> {
-        let sender = self
+        let mut sender = self
             .sender
             .lock()
             .await
