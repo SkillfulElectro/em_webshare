@@ -26,6 +26,8 @@ pub struct Connection {
     allow_plaintext: bool,
     peer: Option<Peer>,
     files: Vec<Entry>,
+    remote_page: usize,
+    local_page: usize,
     pending: Option<oneshot::Receiver<anyhow::Result<Event>>>,
     notice: String,
     messages: Vec<Message>,
@@ -194,25 +196,21 @@ impl Connection {
                     let p = peer.clone();
                     self.run(rt, async move { Ok(Event::Files(p.files().await?)) });
                 }
-                for file in &self.files.clone() {
-                    if ui.button(format!("Receive • {}", file.name)).clicked() {
-                        let (p, room, name) = (peer.clone(), room.clone(), file.name.clone());
-                        self.run(rt, async move {
-                            p.download(room, &name).await?;
-                            Ok(Event::Received)
-                        });
-                    }
+                if let Some(name) = select_file(ui, &self.files, &mut self.remote_page) {
+                    let (p, room) = (peer.clone(), room.clone());
+                    self.run(rt, async move {
+                        p.download(room, &name).await?;
+                        Ok(Event::Received)
+                    });
                 }
             });
             ui.collapsing("Send from Shared files", |ui| {
-                for file in room.snapshot().iter() {
-                    if ui.button(&*file.name).clicked() {
-                        let (p, room, name) = (peer.clone(), room.clone(), file.name.clone());
-                        self.run(rt, async move {
-                            p.upload(room, &name).await?;
-                            Ok(Event::Files(p.files().await?))
-                        });
-                    }
+                if let Some(name) = select_file(ui, &room.snapshot(), &mut self.local_page) {
+                    let (p, room) = (peer.clone(), room.clone());
+                    self.run(rt, async move {
+                        p.upload(room, &name).await?;
+                        Ok(Event::Files(p.files().await?))
+                    });
                 }
             });
             ui.label("Host chat");
@@ -241,4 +239,40 @@ impl Connection {
             });
         }
     }
+}
+
+fn select_file(ui: &mut egui::Ui, files: &[Entry], page: &mut usize) -> Option<String> {
+    const PAGE_SIZE: usize = 32;
+    if files.is_empty() {
+        *page = 0;
+        ui.weak("No shared files");
+        return None;
+    }
+    let pages = files.len().div_ceil(PAGE_SIZE);
+    *page = (*page).min(pages - 1);
+    if pages > 1 {
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(*page > 0, egui::Button::new("Previous"))
+                .clicked()
+            {
+                *page -= 1;
+            }
+            ui.label(format!("{} / {pages}", *page + 1));
+            if ui
+                .add_enabled(*page + 1 < pages, egui::Button::new("Next"))
+                .clicked()
+            {
+                *page += 1;
+            }
+        });
+    }
+    let start = *page * PAGE_SIZE;
+    let mut selected = None;
+    for file in &files[start..(start + PAGE_SIZE).min(files.len())] {
+        if ui.button(file.name.as_str()).clicked() {
+            selected = Some(file.name.clone());
+        }
+    }
+    selected
 }

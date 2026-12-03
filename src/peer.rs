@@ -118,7 +118,10 @@ impl Peer {
         let source = room.file(name).context("Local file was removed")?;
         let file = tokio::fs::File::from_std(source.reopen()?);
         let size = file.metadata().await?.len();
-        let part = multipart::Part::stream_with_length(file, size).file_name(name.to_owned());
+        let capacity = size.clamp(1, 128 * 1024) as usize;
+        let stream = tokio_util::io::ReaderStream::with_capacity(file, capacity);
+        let body = reqwest::Body::wrap_stream(stream);
+        let part = multipart::Part::stream_with_length(body, size).file_name(name.to_owned());
         self.client
             .post(self.origin.join("api/upload")?)
             .header(header::COOKIE, self.cookie.clone())
