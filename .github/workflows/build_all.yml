@@ -158,13 +158,17 @@ jobs:
           # A self-signed certificate is not "valid" to `security`, so the
           # identity is read without `-v`, and the certificate is trusted for
           # this runner only so `codesign` will use it.
-          identity="$(security find-identity -p codesigning "$keychain" | sed -n 's/.*"\(.*\)"/\1/p' | head -1)"
+          # An untrusted self-signed identity is listed with a
+          # "(CSSMERR_TP_NOT_TRUSTED)" suffix, so the SHA-1 hash is used to
+          # name the identity for `codesign` instead of the display name.
+          identity="$(security find-identity -p codesigning "$keychain" \
+            | grep -oE '[0-9A-F]{40}' | head -1)"
           if [[ -z "$identity" ]]; then
             echo "The macOS certificate imported no code-signing identity; signing ad hoc." >> "$GITHUB_STEP_SUMMARY"
             sed -n '1,5p' "$work/import.log" >> "$GITHUB_STEP_SUMMARY" || true
             exit 0
           fi
-          security find-certificate -c "$identity" -p "$keychain" > "$work/identity.pem" 2>/dev/null || true
+          security find-certificate -a -p "$keychain" > "$work/identity.pem" 2>/dev/null || true
           if [[ -s "$work/identity.pem" ]]; then
             sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$work/identity.pem" || true
           fi
