@@ -50,6 +50,18 @@ pub fn copy_text(text: &str) -> Result<()> {
     })
 }
 
+pub fn session_change(host: bool, delta: i32) -> Result<()> {
+    with_activity(|env, activity| {
+        env.call_method(
+            activity,
+            "changeSessionCount",
+            "(ZI)V",
+            &[JValue::Bool(host as u8), JValue::Int(delta)],
+        )?;
+        Ok(())
+    })
+}
+
 pub fn lan_addresses() -> Result<Vec<Ipv4Addr>> {
     with_activity(|env, activity| {
         let addresses = env

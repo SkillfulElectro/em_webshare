@@ -224,6 +224,16 @@ fn routes(api: Api) -> Router {
         ),
         ("/styles.css", "text/css", include_str!("../web/styles.css")),
         ("/theme.css", "text/css", include_str!("../web/theme.css")),
+        (
+            "/sponsor.js",
+            "text/javascript; charset=utf-8",
+            include_str!("../web/sponsor.js"),
+        ),
+        (
+            "/sponsor-policy",
+            "text/plain; charset=utf-8",
+            include_str!("../SPONSOR_POLICY.md"),
+        ),
     ] {
         app = app.route(
             path,
@@ -231,6 +241,15 @@ fn routes(api: Api) -> Router {
         );
     }
     app.route("/api/login", post(login).layer(DefaultBodyLimit::max(4096)))
+        .route(
+            "/sponsor.png",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("../branding/sponsor.png").as_slice(),
+                )
+            }),
+        )
         .route(
             "/icon.png",
             get(|| async {
@@ -414,6 +433,8 @@ pub async fn start(
         https,
         password,
         addresses,
+        #[cfg(feature = "ui")]
+        Some(crate::session::Session::new(true)?),
     )
     .await
 }
@@ -431,7 +452,17 @@ pub async fn start_on(
     } else {
         vec![IpAddr::V4(*bind.ip())]
     };
-    listen(room, dir, bind, https, password, addresses).await
+    listen(
+        room,
+        dir,
+        bind,
+        https,
+        password,
+        addresses,
+        #[cfg(feature = "ui")]
+        None,
+    )
+    .await
 }
 
 async fn listen(
@@ -441,6 +472,7 @@ async fn listen(
     https: bool,
     password: String,
     mut addresses: Vec<IpAddr>,
+    #[cfg(feature = "ui")] foreground: Option<crate::session::Session>,
 ) -> anyhow::Result<Running> {
     let listener = TcpListener::bind(bind)?;
     listener.set_nonblocking(true)?;
@@ -463,6 +495,8 @@ async fn listen(
     let handle = axum_server::Handle::new();
     let control = handle.clone();
     let task = tokio::spawn(async move {
+        #[cfg(feature = "ui")]
+        let _foreground = foreground;
         if https {
             axum_server::from_tcp_rustls(listener, tls)?
                 .handle(control)

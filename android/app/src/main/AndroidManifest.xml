@@ -1,8 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Network-connected devices: normal permission required for this FGS type on API 34+. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <application android:label="EMWebShare" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
+        <service android:name=".SharingService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="true" />
         <activity android:name=".ShareActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|density|uiMode">
             <meta-data android:name="android.app.lib_name" android:value="emwebshare" />
             <intent-filter>

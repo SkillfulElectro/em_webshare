@@ -35,6 +35,24 @@
         </header>
 
         <main>
+            <section class="card sponsor-card" aria-labelledby="sponsor-title">
+                <img id="sponsor-art" src="/sponsor.png" width="144" height="64" alt="">
+                <div class="sponsor-copy">
+                    <p class="eyebrow">Sponsor</p>
+                    <h2 id="sponsor-title">Sponsor EMWebShare</h2>
+                    <p id="sponsor-message">Support local file sharing and chat. Ask about a placement on Telegram.</p>
+                    <div class="action-row sponsor-links">
+                        <a id="sponsor-visit" hidden target="_blank" rel="noopener noreferrer">Visit sponsor</a>
+                        <a href="/sponsor-policy" target="_blank" rel="noopener noreferrer">Sponsor policy</a>
+                        <a href="https://t.me/mronoob" target="_blank" rel="noopener noreferrer">@mronoob · Telegram</a>
+                    </div>
+                    <div class="action-row">
+                        <button type="button" id="sponsor-sound" aria-pressed="false" disabled>Turn sound on</button>
+                        <button type="button" id="sponsor-refresh">Refresh sponsors</button>
+                        <span id="sponsor-status" role="status"></span>
+                    </div>
+                </div>
+            </section>
             <div class="combined-layout">
 
             <!-- DOWNLOAD PANEL -->
@@ -119,5 +137,6 @@
     <div id="notification-container" role="status"></div>
 
     <script src="scripts.js"></script>
+    <script src="sponsor.js"></script>
 </body>
 </html>

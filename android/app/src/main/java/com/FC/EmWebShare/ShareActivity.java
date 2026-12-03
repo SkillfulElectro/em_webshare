@@ -35,6 +35,47 @@ public final class ShareActivity extends NativeActivity {
     private static native void documentsFinished();
     private static native void safeInsetsChanged(int left, int top, int right, int bottom);
     private static final int FILES = 41, FOLDER = 42, SAVE = 43;
+    private int hosts, peers;
+    private boolean visible;
+
+    public void changeSessionCount(boolean host, int delta) {
+        runOnUiThread(() -> {
+            if (isDestroyed() || isFinishing()) return;
+            if (host) hosts += delta; else peers += delta;
+            syncSharingService();
+        });
+    }
+
+    private void syncSharingService() {
+        try {
+            SharingService.update(this, hosts > 0, peers, visible);
+        } catch (IllegalStateException | SecurityException unavailable) {
+            if (visible) toast("Android could not keep this session in the foreground");
+        }
+        if (visible && hosts + peers > 0 && Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                && !getPreferences(MODE_PRIVATE).getBoolean("notificationAsked", false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("notificationAsked", true).apply();
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 44);
+        }
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        visible = true;
+        syncSharingService();
+    }
+
+    @Override protected void onStop() {
+        visible = false;
+        super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        visible = false;
+        SharingService.update(this, false, 0, false);
+        super.onDestroy();
+    }
 
     @Override protected void onCreate(android.os.Bundle savedState) {
         super.onCreate(savedState);

@@ -10,7 +10,7 @@ use std::{
 use tokio::{runtime::Runtime, sync::oneshot};
 
 enum Event {
-    Connected(Peer, Vec<Entry>),
+    Connected(Peer, Vec<Entry>, crate::session::Session),
     Files(Vec<Entry>),
     History(History),
     Sent(String),
@@ -25,6 +25,7 @@ pub struct Connection {
     ca_fingerprint: String,
     allow_plaintext: bool,
     peer: Option<Peer>,
+    foreground: Option<crate::session::Session>,
     files: Vec<Entry>,
     remote_page: usize,
     local_page: usize,
@@ -107,8 +108,9 @@ impl Connection {
         };
         self.pending = None;
         match result {
-            Ok(Event::Connected(peer, files)) => {
+            Ok(Event::Connected(peer, files, foreground)) => {
                 self.peer = Some(peer);
+                self.foreground = Some(foreground);
                 self.files = files;
                 self.notice = "Connected".into();
                 self.password.clear();
@@ -186,9 +188,10 @@ impl Connection {
                     (self.address.clone(), self.password.clone(), self.ca.clone());
                 let allow_plaintext = self.allow_plaintext;
                 self.run(rt, async move {
+                    let foreground = crate::session::Session::new(false)?;
                     let peer = Peer::connect(&address, &password, &ca, allow_plaintext).await?;
                     let files = peer.files().await?;
-                    Ok(Event::Connected(peer, files))
+                    Ok(Event::Connected(peer, files, foreground))
                 });
             }
             return;

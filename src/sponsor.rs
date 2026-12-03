@@ -1,0 +1,384 @@
+//! Reviewed campaign data; no dependency on a running room, peer credentials or VPN.
+use anyhow::{ensure, Result};
+use eframe::egui;
+use reqwest::{Client, Url};
+use serde::Deserialize;
+use std::{
+    io::Cursor,
+    sync::mpsc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{runtime::Runtime, task::JoinHandle};
+
+const FEED: &str =
+    "https://raw.githubusercontent.com/SkillfulElectro/em_webshare/main/sponsors.json";
+const MEDIA: &str =
+    "https://raw.githubusercontent.com/SkillfulElectro/em_webshare/main/sponsor-media/";
+const POLICY: &str = "https://github.com/SkillfulElectro/em_webshare/blob/main/SPONSOR_POLICY.md";
+const CONTACT: &str = "https://t.me/mronoob";
+const ART: &[u8] = include_bytes!("../branding/sponsor.png");
+
+#[derive(Deserialize)]
+struct Feed {
+    sponsors: Vec<Campaign>,
+}
+
+#[derive(Deserialize)]
+struct Campaign {
+    id: String,
+    title: String,
+    destination_url: String,
+    #[serde(default)]
+    message: String,
+    enabled: Option<bool>,
+    starts_at: Option<u64>,
+    ends_at: Option<u64>,
+    icon_url: Option<String>,
+    audio_url: Option<String>,
+}
+
+fn selected(campaigns: &[Campaign], now: u64) -> Option<usize> {
+    let active = campaigns.iter().enumerate().filter(|(_, c)| c.active(now));
+    let count = active.clone().count();
+    if count == 0 {
+        return None;
+    }
+    active
+        .into_iter()
+        .nth(((now / 30) % count as u64) as usize)
+        .map(|(i, _)| i)
+}
+
+fn media_url(value: &str, ext: &str) -> bool {
+    value.strip_prefix(MEDIA).is_some_and(|file| {
+        (1..=128).contains(&file.len())
+            && file.strip_suffix(ext).is_some_and(|name| {
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
+    })
+}
+
+impl Campaign {
+    fn valid(&self) -> bool {
+        let text = |s: &str, max| s.len() <= max && !s.chars().any(char::is_control);
+        !self.id.is_empty()
+            && self.id.len() <= 64
+            && self
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            && !self.title.trim().is_empty()
+            && text(&self.title, 96)
+            && text(&self.message, 256)
+            && self.destination_url.starts_with("https://")
+            && text(&self.destination_url, 2048)
+            && Url::parse(&self.destination_url).is_ok_and(|u| {
+                u.host().is_some() && u.username().is_empty() && u.password().is_none()
+            })
+            && self.starts_at.zip(self.ends_at).is_none_or(|(a, b)| a <= b)
+    }
+
+    fn active(&self, now: u64) -> bool {
+        self.enabled != Some(false)
+            && self.starts_at.is_none_or(|t| t <= now)
+            && self.ends_at.is_none_or(|t| now <= t)
+    }
+}
+
+async fn bytes(url: &str, limit: usize) -> Result<Vec<u8>> {
+    let client = Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(12))
+        .build()?;
+    let mut response = client.get(url).send().await?;
+    ensure!(response.status().is_success(), "Download unavailable");
+    let mut buf = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        ensure!(chunk.len() <= limit - buf.len(), "Download is too large");
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
+async fn fetch_feed() -> Result<Vec<Campaign>> {
+    let feed: Feed = serde_json::from_slice(&bytes(FEED, 128 * 1024).await?)?;
+    ensure!(feed.sponsors.len() <= 32, "Too many campaigns");
+    Ok(feed.sponsors.into_iter().filter(Campaign::valid).collect())
+}
+
+fn image(data: &[u8]) -> Result<egui::ColorImage> {
+    ensure!(
+        data.len() >= 24 && data.starts_with(b"\x89PNG\r\n\x1a\n") && &data[12..16] == b"IHDR",
+        "Expected PNG"
+    );
+    let w = u32::from_be_bytes(data[16..20].try_into()?);
+    let h = u32::from_be_bytes(data[20..24].try_into()?);
+    ensure!(
+        (1..=1024).contains(&w) && (1..=512).contains(&h),
+        "Artwork exceeds size limit"
+    );
+    let icon = eframe::icon_data::from_png_bytes(data)?;
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [icon.width as usize, icon.height as usize],
+        &icon.rgba,
+    ))
+}
+
+struct Load<T> {
+    result: tokio::sync::oneshot::Receiver<Result<T>>,
+    task: JoinHandle<()>,
+}
+impl<T: Send + 'static> Load<T> {
+    fn start(
+        rt: &Runtime,
+        f: impl std::future::Future<Output = Result<T>> + Send + 'static,
+    ) -> Self {
+        let (tx, result) = tokio::sync::oneshot::channel();
+        let task = rt.spawn(async move {
+            let _ = tx.send(f.await);
+        });
+        Self { result, task }
+    }
+    fn poll(slot: &mut Option<Self>) -> Option<Result<T>> {
+        use tokio::sync::oneshot::error::TryRecvError;
+        let result = match slot.as_mut()?.result.try_recv() {
+            Ok(value) => value,
+            Err(TryRecvError::Empty) => return None,
+            Err(error) => Err(error.into()),
+        };
+        *slot = None;
+        Some(result)
+    }
+}
+impl<T> Drop for Load<T> {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+struct Playback {
+    // Disconnecting this sender stops the output thread even if the UI is destroyed.
+    _stop: mpsc::Sender<()>,
+    result: mpsc::Receiver<Result<()>>,
+}
+impl Playback {
+    fn start(mp3: Vec<u8>) -> Result<Self> {
+        let (stop, stopped) = mpsc::channel();
+        let (done, result) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("sponsor-audio".into())
+            .spawn(move || {
+                let play = || -> Result<()> {
+                    use rodio::Source;
+                    let (_stream, handle) = rodio::OutputStream::try_default()?;
+                    let sink = rodio::Sink::try_new(&handle)?;
+                    if stopped.try_recv() == Err(mpsc::TryRecvError::Disconnected) {
+                        return Ok(());
+                    }
+                    sink.set_volume(0.5);
+                    sink.append(
+                        rodio::Decoder::new_mp3(Cursor::new(mp3))?
+                            .take_duration(Duration::from_secs(30)),
+                    );
+                    while !sink.empty()
+                        && stopped.recv_timeout(Duration::from_millis(40))
+                            == Err(mpsc::RecvTimeoutError::Timeout)
+                    {}
+                    Ok(())
+                };
+                let _ = done.send(play());
+            })?;
+        Ok(Self {
+            _stop: stop,
+            result,
+        })
+    }
+}
+
+pub struct Sponsors {
+    fallback: egui::TextureHandle,
+    campaigns: Vec<Campaign>,
+    current: Option<usize>,
+    feed: Option<Load<Vec<Campaign>>>,
+    artwork: Option<Load<egui::ColorImage>>,
+    texture: Option<egui::TextureHandle>,
+    audio: Option<Load<Vec<u8>>>,
+    playing: Option<Playback>,
+    status: &'static str,
+}
+
+impl Sponsors {
+    pub fn new(ctx: &egui::Context, rt: &Runtime) -> Result<Self> {
+        Ok(Self {
+            fallback: ctx.load_texture("sponsor-default", image(ART)?, Default::default()),
+            campaigns: vec![],
+            current: None,
+            feed: Some(Load::start(rt, fetch_feed())),
+            artwork: None,
+            texture: None,
+            audio: None,
+            playing: None,
+            status: "",
+        })
+    }
+
+    pub fn mute(&mut self) {
+        self.audio = None;
+        self.playing = None;
+    }
+
+    fn update(&mut self, ctx: &egui::Context, rt: &Runtime) {
+        if let Some(result) = Load::poll(&mut self.feed) {
+            self.mute();
+            self.current = None;
+            self.artwork = None;
+            self.texture = None;
+            self.status = if result.is_err() {
+                "Sponsor list unavailable."
+            } else {
+                ""
+            };
+            self.campaigns = result.unwrap_or_default();
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let current = selected(&self.campaigns, now);
+        if current != self.current {
+            self.mute();
+            self.texture = None;
+            self.status = "";
+            self.current = current;
+            self.artwork = current
+                .and_then(|i| self.campaigns[i].icon_url.clone())
+                .filter(|url| media_url(url, ".png"))
+                .map(|url| Load::start(rt, async move { image(&bytes(&url, 1024 * 1024).await?) }));
+        }
+        if let Some(result) = Load::poll(&mut self.artwork) {
+            self.texture = result
+                .ok()
+                .map(|im| ctx.load_texture("sponsor-art", im, Default::default()));
+        }
+        if let Some(result) = Load::poll(&mut self.audio) {
+            match result.and_then(Playback::start) {
+                Ok(player) => self.playing = Some(player),
+                Err(_) => self.status = "Sponsor audio unavailable.",
+            }
+        }
+        if let Some(result) = self.playing.as_ref().and_then(|p| p.result.try_recv().ok()) {
+            self.playing = None;
+            if result.is_err() {
+                self.status = "Sponsor audio unavailable.";
+            }
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime) {
+        self.update(ui.ctx(), rt);
+        let campaign = self.current.map(|i| &self.campaigns[i]);
+        let texture = self.texture.as_ref().unwrap_or(&self.fallback);
+        ui.horizontal_wrapped(|ui| {
+            let size = texture.size_vec2();
+            ui.image((texture.id(), size * (115. / size.x).min(66. / size.y)));
+            ui.vertical(|ui| {
+                crate::widgets::section(
+                    ui,
+                    "Sponsor",
+                    campaign.map_or("Sponsor EMWebShare", |c| c.title.as_str()),
+                )
+            });
+        });
+        ui.label(campaign.map_or(
+            "Support local file sharing and chat. Ask about a placement on Telegram.",
+            |c| c.message.as_str(),
+        ));
+        let audio_url = campaign
+            .and_then(|c| c.audio_url.clone())
+            .filter(|url| media_url(url, ".mp3"));
+        ui.horizontal_wrapped(|ui| {
+            if let Some(c) = campaign {
+                ui.hyperlink_to("Visit sponsor", &c.destination_url);
+            }
+            ui.hyperlink_to("Sponsor policy", POLICY);
+            ui.hyperlink_to("@mronoob · Telegram", CONTACT);
+        });
+        ui.horizontal_wrapped(|ui| {
+            let on = self.playing.is_some() || self.audio.is_some();
+            let sound = egui::Button::new(if on {
+                "Turn sound off"
+            } else {
+                "Turn sound on"
+            });
+            if ui
+                .add_enabled(audio_url.is_some() && self.feed.is_none(), sound)
+                .on_disabled_hover_text("No audio available")
+                .clicked()
+            {
+                if on {
+                    self.mute();
+                } else if let Some(url) = audio_url {
+                    self.status = "";
+                    self.audio = Some(Load::start(rt, async move {
+                        bytes(&url, 2 * 1024 * 1024).await
+                    }));
+                }
+            }
+            if ui
+                .add_enabled(self.feed.is_none(), egui::Button::new("Refresh sponsors"))
+                .clicked()
+            {
+                self.mute();
+                self.feed = Some(Load::start(rt, fetch_feed()));
+            }
+            if self.feed.is_some() {
+                ui.spinner();
+            } else if !self.status.is_empty() {
+                ui.weak(self.status);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_feed_and_schedule_transitions() {
+        let empty: Feed = serde_json::from_str(r#"{"sponsors":[]}"#).unwrap();
+        assert_eq!(selected(&empty.sponsors, 10), None);
+        let feed: Feed = serde_json::from_str(r#"{"sponsors":[
+            {"id":"off","enabled":false,"title":"Off","destination_url":"https://example.org"},
+            {"id":"one","title":"One","destination_url":"https://example.org","starts_at":10,"ends_at":61},
+            {"id":"two","title":"Two","destination_url":"https://example.org","starts_at":10,"ends_at":70}
+        ]}"#).unwrap();
+        assert!(feed.sponsors.iter().all(Campaign::valid));
+        for (now, index) in [
+            (9, None),
+            (10, Some(1)),
+            (30, Some(2)),
+            (61, Some(1)),
+            (62, Some(2)),
+            (71, None),
+        ] {
+            assert_eq!(selected(&feed.sponsors, now), index);
+        }
+    }
+
+    #[test]
+    fn only_approved_assets_and_bounded_artwork() {
+        assert!(media_url(&format!("{MEDIA}voice-01.mp3"), ".mp3"));
+        for file in ["../voice.mp3", "a.mp3?x=1", "voice.png", "folder/x.mp3"] {
+            assert!(!media_url(&format!("{MEDIA}{file}"), ".mp3"));
+        }
+        assert!(image(ART).is_ok());
+        let mut header = ART[..24].to_owned();
+        header[16..20].copy_from_slice(&1025_u32.to_be_bytes());
+        assert!(image(&header).is_err());
+    }
+}

@@ -10,6 +10,8 @@ Share files and chat over a local network using the Rust terminal host or the eg
 
 The graphical app remembers the port, HTTPS switch and compact file view between launches. Room passwords are session-only. Under **Files → Host certificate**, copy the public CA certificate or its SHA-256 fingerprint. To replace the host’s CA, stop sharing, choose **Regenerate CA…**, and confirm. Peers that trusted the old CA need the new public certificate.
 
+The native Files page and the browser room show a sponsor card with refresh and optional sound (off by default). With no active sponsor or no internet, the bundled **Sponsor EMWebShare** artwork is shown. See the [sponsor policy](SPONSOR_POLICY.md) or contact [@mronoob on Telegram](https://t.me/mronoob).
+
 ## Terminal host (no display required)
 
 Extract the `EMWebShare-CLI-<platform>-<architecture>-v<version>.zip` for Linux x64, Windows x64, either macOS architecture, or your Android ABI. On Android, extract the executable into a terminal app’s **private home directory** (e.g. Termux), rather than shared Downloads, and run `chmod +x emwebshare-cli`. Android CLI downloads are standalone executables for Android 7.0+ rather than launcher APKs.
@@ -30,7 +32,7 @@ cargo build --locked --release --no-default-features --bin emwebshare-cli
 
 ## Desktop
 
-Install stable Rust and a native C build toolchain. For the **graphical app** on Ubuntu install `build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev`. The Linux file picker uses the desktop's XDG portal. Windows can build natively with MSVC; the published Windows binaries are cross-compiled on Linux with MinGW-w64. macOS needs Xcode Command Line Tools.
+Install stable Rust and a native C build toolchain. For the **graphical app** on Ubuntu install `build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev libasound2-dev`. The Linux file picker uses the desktop's XDG portal. Windows can build natively with MSVC; the published Windows binaries are cross-compiled on Linux with MinGW-w64. macOS needs Xcode Command Line Tools.
 
 Run `cargo run --release` on the host, or build for the matching Rust target:
 
@@ -56,6 +58,6 @@ In the native app, **Updates** shows the installed version, a manual check, and 
 ## Session behavior
 
 - Uploads stream to a private staging file. A completed upload is published atomically to the shared list; interrupted uploads are discarded. Files with the same display name get separate entries. Downloads support HTTP byte ranges.
-- Stopping the listener disconnects clients. Files and the most recent 500 messages remain available to the host until the app exits. Use **Save as** for a permanent copy. Android runs the host in the activity process, not a background service.
+- Stopping the listener disconnects clients. Files and the most recent 500 messages remain available to the host until the app exits. Use **Save as** for a permanent copy. The Android app runs a connected-device foreground service while hosting or holding a peer session. Its notification opens the app; stop sharing and disconnect the last peer to end it. On Android 13+, allow notifications to see it in the drawer. Switching apps keeps the session available; finishing the activity, removing the task or stopping the process ends it. The service does not restore rooms or passwords after a restart.
 - HTTPS uses a local CA stored in the host's application data directory. The browser can download its public certificate from `/cert.crt`; verify its provenance before installing it. Passwords travel in a login request, and subsequent requests use an HTTP-only session cookie. Plain HTTP is unencrypted.
 - Live downloads of unfinished uploads, same-port protocol redirection and the original Android power-lock controls are not part of this port.

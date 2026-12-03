@@ -10,7 +10,11 @@ mod peer;
 #[cfg(feature = "ui")]
 mod peer_ui;
 pub mod server;
+#[cfg(feature = "ui")]
+mod session;
 pub mod share;
+#[cfg(feature = "ui")]
+mod sponsor;
 mod tls;
 #[cfg(feature = "ui")]
 mod ui;

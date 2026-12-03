@@ -41,6 +41,7 @@ fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str, finger
 
 pub struct Dashboard {
     logo: egui::TextureHandle,
+    sponsors: crate::sponsor::Sponsors,
     peer: crate::peer_ui::Connections,
     page: usize,
     settings: HostSettings,
@@ -95,6 +96,7 @@ impl Dashboard {
         }
         Ok(Self {
             logo,
+            sponsors: crate::sponsor::Sponsors::new(&cc.egui_ctx, &runtime)?,
             peer: Default::default(),
             page: 0,
             settings,
@@ -472,6 +474,10 @@ impl eframe::App for Dashboard {
                                 if self.tab == 0 {
                                     card().show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
+                                        self.sponsors.show(ui, &self.runtime);
+                                    });
+                                    card().show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
                                         widgets::section(ui, "This device", "Host a room");
                                         self.connection(ui);
                                     });
@@ -556,6 +562,9 @@ impl eframe::App for Dashboard {
             if let Err(e) = self.settings.save(&self.dir) {
                 self.notice = format!("Could not save host settings: {e}");
             }
+        }
+        if self.tab != 0 || !ctx.input(|i| i.focused) {
+            self.sponsors.mute();
         }
         ctx.request_repaint_after(Duration::from_millis(400));
     }

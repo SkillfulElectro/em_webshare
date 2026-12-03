@@ -80,7 +80,7 @@ jobs:
         uses: actions/checkout@v6
       - name: Install Linux build dependencies
         if: matrix.target == 'x86_64-unknown-linux-gnu'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libgl1-mesa-dev libx11-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libgl1-mesa-dev libx11-dev libasound2-dev
       - name: Install Windows cross-toolchain
         if: matrix.target == 'x86_64-pc-windows-gnu'
         run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
@@ -127,7 +127,7 @@ jobs:
           if [[ "$ABI" == universal ]]; then
             targets=(-t arm64-v8a -t armeabi-v7a -t x86 -t x86_64)
           fi
-          cargo ndk --platform 24 "${targets[@]}" -o android/app/src/main/jniLibs build --locked --release --lib
+          cargo ndk --platform 24 --link-libcxx-shared "${targets[@]}" -o android/app/src/main/jniLibs build --locked --release --lib
       - name: Compile Android terminal CLI
         if: matrix.abi != '' && matrix.abi != 'universal'
         run: |
