@@ -19,7 +19,7 @@ pub fn fingerprint(pem: &str) -> Result<String> {
         .join(":"))
 }
 
-pub async fn prepare(dir: &Path, ip: IpAddr) -> Result<(RustlsConfig, String)> {
+pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<(RustlsConfig, String)> {
     fs::create_dir_all(dir)?;
     let root_path = dir.join("authority.json");
     let (pem, key): (String, String) = match fs::read(&root_path) {
@@ -44,8 +44,11 @@ pub async fn prepare(dir: &Path, ip: IpAddr) -> Result<(RustlsConfig, String)> {
     let root_key = KeyPair::from_pem(&key)?;
     let issuer = CertificateParams::from_ca_cert_pem(&pem)?.self_signed(&root_key)?;
     let leaf_key = KeyPair::generate()?;
-    let params =
-        CertificateParams::new(vec![ip.to_string(), "localhost".into(), "127.0.0.1".into()])?;
+    let mut names = vec!["localhost".to_owned(), "127.0.0.1".to_owned()];
+    names.extend(addresses.iter().map(ToString::to_string));
+    names.sort();
+    names.dedup();
+    let params = CertificateParams::new(names)?;
     let leaf = params.signed_by(&leaf_key, &issuer, &root_key)?;
     let _ = rustls::crypto::ring::default_provider().install_default();
     let config = RustlsConfig::from_pem(

@@ -16,7 +16,7 @@ use serde::Deserialize;
 use std::{
     collections::HashMap,
     convert::Infallible,
-    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -210,11 +210,6 @@ fn routes(api: Api) -> Router {
             include_str!("../web/scripts.js"),
         ),
         ("/styles.css", "text/css", include_str!("../web/styles.css")),
-        (
-            "/favicon.svg",
-            "image/svg+xml",
-            include_str!("../web/favicon.svg"),
-        ),
     ] {
         app = app.route(
             path,
@@ -222,6 +217,15 @@ fn routes(api: Api) -> Router {
         );
     }
     app.route("/api/login", post(login).layer(DefaultBodyLimit::max(4096)))
+        .route(
+            "/icon.png",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("../branding/emwebshare.png").as_slice(),
+                )
+            }),
+        )
         .route(
             "/cert.crt",
             get(|State(api): State<Api>| async move {
@@ -285,7 +289,7 @@ async fn native_peer_transfers_files_and_chat() -> anyhow::Result<()> {
 }
 
 pub struct Running {
-    pub url: String,
+    pub urls: Vec<String>,
     pub public_ca: Arc<str>,
     pub ca_fingerprint: String,
     pub handle: axum_server::Handle<SocketAddr>,
@@ -298,8 +302,8 @@ async fn secure_peers_require_matching_trust() -> anyhow::Result<()> {
     use crate::peer::Peer;
     let dir = tempfile::tempdir()?;
     let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    let (tls, ca) = crate::tls::prepare(&dir.path().join("host"), localhost).await?;
-    let (_, other_ca) = crate::tls::prepare(&dir.path().join("other"), localhost).await?;
+    let (tls, ca) = crate::tls::prepare(&dir.path().join("host"), &[localhost]).await?;
+    let (_, other_ca) = crate::tls::prepare(&dir.path().join("other"), &[localhost]).await?;
     let listener = TcpListener::bind((localhost, 0))?;
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
@@ -340,13 +344,19 @@ pub async fn start(
     let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
-    let ip = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
-        .and_then(|s| {
-            s.connect((Ipv4Addr::new(192, 0, 2, 1), 9))?;
-            Ok(s.local_addr()?.ip())
-        })
-        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let (tls, pem) = crate::tls::prepare(&dir, ip).await?;
+    #[cfg(all(target_os = "android", feature = "ui"))]
+    let mut addresses: Vec<IpAddr> = crate::android_host::lan_addresses()?
+        .into_iter()
+        .map(IpAddr::V4)
+        .collect();
+    #[cfg(not(target_os = "android"))]
+    let mut addresses = crate::lan::addresses();
+    #[cfg(all(target_os = "android", not(feature = "ui")))]
+    let mut addresses: Vec<IpAddr> = Vec::new();
+    if addresses.is_empty() {
+        addresses.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    }
+    let (tls, pem) = crate::tls::prepare(&dir, &addresses).await?;
     let ca_fingerprint = crate::tls::fingerprint(&pem)?;
     let public_ca: Arc<str> = pem.into();
     let service = routes(Api {
@@ -376,7 +386,10 @@ pub async fn start(
     Ok(Running {
         public_ca,
         ca_fingerprint,
-        url: format!("{}://{ip}:{port}", if https { "https" } else { "http" }),
+        urls: addresses
+            .iter()
+            .map(|ip| format!("{}://{ip}:{port}", if https { "https" } else { "http" }))
+            .collect(),
         handle,
         task,
     })

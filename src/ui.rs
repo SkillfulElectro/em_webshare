@@ -22,6 +22,7 @@ fn card() -> egui::Frame {
 }
 
 pub struct Dashboard {
+    logo: egui::TextureHandle,
     peer: crate::peer_ui::Connections,
     page: usize,
     compact: bool,
@@ -52,6 +53,14 @@ impl Dashboard {
         visuals.widgets.hovered.bg_fill = Color32::from_rgb(40, 79, 88);
         visuals.selection.bg_fill = Color32::from_rgb(30, 95, 83);
         cc.egui_ctx.set_visuals(visuals);
+        let icon = crate::icon();
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [icon.width as usize, icon.height as usize],
+            &icon.rgba,
+        );
+        let logo = cc
+            .egui_ctx
+            .load_texture("emwebshare-logo", image, Default::default());
         let (tx, notices) = mpsc::channel();
         let room = Room::new(&dir.join("sessions"))?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -63,6 +72,7 @@ impl Dashboard {
             updates.check(&runtime);
         }
         Ok(Self {
+            logo,
             peer: Default::default(),
             page: 0,
             compact: false,
@@ -87,19 +97,34 @@ impl Dashboard {
 
     fn connection(&mut self, ui: &mut egui::Ui) {
         if let Some(server) = &self.running {
-            ui.label(RichText::new("ON AIR").color(MINT).strong());
-            ui.horizontal_wrapped(|ui| {
-                ui.monospace(&server.url);
-                if ui.button("Copy address").clicked() {
-                    ui.ctx().copy_text(server.url.clone());
-                }
-            });
-            if server.url.starts_with("https://") {
+            ui.label(
+                RichText::new(if self.https {
+                    "Sharing • HTTPS"
+                } else {
+                    "Sharing • HTTP"
+                })
+                .color(MINT)
+                .strong(),
+            );
+            for url in &server.urls {
+                ui.push_id(url, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.monospace(url);
+                        if ui.button("Copy address").clicked() {
+                            self.notice = copy_text(ui, url);
+                        }
+                    })
+                });
+            }
+            if server.urls.iter().all(|url| url.contains("://127.0.0.1:")) {
+                ui.weak("No LAN address found. Connect to Wi-Fi or Ethernet, then restart sharing.");
+            }
+            if self.https {
                 ui.collapsing("Host certificate", |ui| {
                     ui.label("CA fingerprint (SHA-256)");
                     ui.monospace(&server.ca_fingerprint);
                     if ui.button("Copy public CA certificate").clicked() {
-                        ui.ctx().copy_text(server.public_ca.to_string());
+                        self.notice = copy_text(ui, &server.public_ca);
                     }
                 });
             }
@@ -216,13 +241,13 @@ impl Dashboard {
                         format!("{} B", f.size)
                     };
                     ui.weak(size);
-                    if ui.small_button("Save as…").clicked() {
+                    if ui.button("Save as…").clicked() {
                         documents::pick(
                             self.docs.clone(),
                             documents::Selection::Save(f.name.clone()),
                         );
                     }
-                    if ui.small_button("Remove").clicked() {
+                    if ui.button("Remove").clicked() {
                         self.docs.room.remove(&f.name);
                     }
                 });
@@ -295,31 +320,77 @@ impl eframe::App for Dashboard {
         for msg in self.notices.try_iter() {
             self.notice = msg;
         }
+        let narrow = ctx.screen_rect().width() < 560.;
+        let navigation = |ui: &mut egui::Ui, tab: &mut usize| {
+            ui.columns(4, |columns| {
+                for (column, (index, label)) in columns.iter_mut().zip([
+                    (0, "Files"),
+                    (1, "Chat"),
+                    (3, "Connect"),
+                    (2, "Updates"),
+                ]) {
+                    let active = *tab == index;
+                    let button = egui::Button::new(RichText::new(label).color(if active {
+                        Color32::BLACK
+                    } else {
+                        Color32::WHITE
+                    }))
+                    .fill(if active {
+                        MINT
+                    } else {
+                        Color32::from_rgb(28, 43, 55)
+                    });
+                    if column
+                        .add_sized(
+                            [column.available_width(), if narrow { 46. } else { 34. }],
+                            button,
+                        )
+                        .clicked()
+                    {
+                        *tab = index;
+                    }
+                }
+            });
+        };
+        if narrow {
+            egui::TopBottomPanel::bottom("mobile-navigation").show(ctx, |ui| {
+                ui.add_space(5.);
+                navigation(ui, &mut self.tab);
+                ui.add_space(5.);
+            });
+        }
         egui::CentralPanel::default().show(ctx, |ui| {
+            if narrow {
+                ui.spacing_mut().interact_size.y = 44.;
+                ui.spacing_mut().button_padding = egui::vec2(10., 6.);
+            }
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(10., 9.);
                 ui.add_space(12.);
-                ui.label(
-                    RichText::new("LOCAL NETWORK  /  TRANSFER STUDIO")
-                        .color(CYAN)
-                        .small()
-                        .strong(),
-                );
-                ui.heading(RichText::new("EMWebShare").size(34.).color(MINT));
-                card().show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(RichText::new("CONNECTION").small().color(CYAN).strong());
-                    self.connection(ui);
+                ui.horizontal(|ui| {
+                    ui.image((self.logo.id(), egui::vec2(48., 48.)));
+                    ui.vertical(|ui| {
+                        ui.heading(RichText::new("EMWebShare").size(if narrow {
+                            24.
+                        } else {
+                            30.
+                        }));
+                        ui.label(RichText::new("Local files & chat").small().color(CYAN));
+                    });
                 });
+                if !narrow {
+                    navigation(ui, &mut self.tab);
+                }
+                if !narrow || self.tab == 0 {
+                    card().show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(RichText::new("CONNECTION").small().color(CYAN).strong());
+                        self.connection(ui);
+                    });
+                }
                 if !self.notice.is_empty() {
                     ui.label(&self.notice);
                 }
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.tab, 0, "Shared files");
-                    ui.selectable_value(&mut self.tab, 1, "Room chat");
-                    ui.selectable_value(&mut self.tab, 3, "Connect");
-                    ui.selectable_value(&mut self.tab, 2, "Updates");
-                });
                 ui.separator();
                 if self.updates.available.is_some()
                     && self.tab != 2
@@ -363,7 +434,7 @@ impl eframe::App for Dashboard {
                         if let Some(url) = self.updates.release_url() {
                             ui.hyperlink_to("View release and downloads", url.clone());
                             if ui.small_button("Copy release link").clicked() {
-                                ui.ctx().copy_text(url);
+                                self.notice = copy_text(ui, &url);
                             }
                         }
                     });
@@ -371,6 +442,20 @@ impl eframe::App for Dashboard {
             });
         });
         ctx.request_repaint_after(Duration::from_millis(400));
+    }
+}
+
+fn copy_text(_ui: &egui::Ui, text: &str) -> String {
+    #[cfg(target_os = "android")]
+    {
+        crate::android_host::copy_text(text)
+            .map(|_| String::new())
+            .unwrap_or_else(|e| format!("Clipboard: {e}"))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        _ui.ctx().copy_text(text.to_owned());
+        "Copied to clipboard".into()
     }
 }
 

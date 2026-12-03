@@ -53,20 +53,15 @@ body {
 
 header { text-align: center; margin-bottom: 36px; }
 
-.glitch {
-    font-size: clamp(2rem, 8vw, 3.5rem);
-    font-weight: 900;
-    color: var(--cyber-green);
-    letter-spacing: 5px;
-    text-shadow:
-        0 0 14px rgba(0,255,65,.7),
-        0 0 28px rgba(0,255,65,.3);
-    animation: glow 2s infinite alternate;
+.brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    font-size: clamp(1.8rem, 7vw, 3rem);
+    letter-spacing: -0.04em;
 }
-@keyframes glow {
-    from { text-shadow: 0 0 14px rgba(0,255,65,.7), 0 0 28px rgba(0,255,65,.3); }
-    to   { text-shadow: 0 0 24px rgba(0,255,65,.9), 0 0 48px rgba(0,255,65,.5); }
-}
+.brand img { border-radius: 10px; }
 
 .subtitle {
     color: #777;

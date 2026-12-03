@@ -1,5 +1,9 @@
+#[cfg(all(target_os = "android", feature = "ui"))]
+mod android_host;
 #[cfg(feature = "ui")]
 mod documents;
+#[cfg(not(target_os = "android"))]
+mod lan;
 #[cfg(any(feature = "ui", test))]
 mod peer;
 #[cfg(feature = "ui")]
@@ -14,6 +18,12 @@ mod updates;
 
 #[cfg(feature = "ui")]
 use std::path::PathBuf;
+
+#[cfg(feature = "ui")]
+fn icon() -> eframe::egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../branding/emwebshare.png"))
+        .expect("bundled launcher icon is a PNG")
+}
 
 #[cfg(feature = "ui")]
 fn launch(dir: PathBuf, options: eframe::NativeOptions) -> eframe::Result<()> {
@@ -33,6 +43,7 @@ pub fn desktop() -> eframe::Result<()> {
         dir.data_local_dir().into(),
         eframe::NativeOptions {
             viewport: eframe::egui::ViewportBuilder::default()
+                .with_icon(icon())
                 .with_inner_size([780., 680.])
                 .with_min_inner_size([320., 420.]),
             ..Default::default()

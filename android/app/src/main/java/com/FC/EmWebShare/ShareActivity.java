@@ -2,14 +2,26 @@ package com.FC.EmWebShare;
 
 import android.app.NativeActivity;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
 import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.ArrayDeque;
 import java.util.HashSet;
 
@@ -18,6 +30,47 @@ public final class ShareActivity extends NativeActivity {
     private static native void documentResult(int descriptor, String name);
     private static native void documentsFinished();
     private static final int FILES = 41, FOLDER = 42, SAVE = 43;
+
+    public void copyShareText(String text) {
+        runOnUiThread(() -> {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            try {
+                clipboard.setPrimaryClip(ClipData.newPlainText("EMWebShare", text));
+                if (android.os.Build.VERSION.SDK_INT < 33) toast("Copied to clipboard");
+            } catch (RuntimeException error) { toast("Could not copy to clipboard"); }
+        });
+    }
+
+    private void toast(String message) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    private static void addAddress(LinkedHashSet<String> addresses, InetAddress ip) {
+        if (ip instanceof Inet4Address && !ip.isLoopbackAddress() && !ip.isAnyLocalAddress()) {
+            addresses.add(ip.getHostAddress());
+        }
+    }
+
+    public String lanAddresses() {
+        LinkedHashSet<String> addresses = new LinkedHashSet<>();
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        for (Network network : manager.getAllNetworks()) {
+            NetworkCapabilities caps = manager.getNetworkCapabilities(network);
+            if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) continue;
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) continue;
+            LinkProperties link = manager.getLinkProperties(network);
+            if (link != null) for (LinkAddress item : link.getLinkAddresses()) addAddress(addresses, item.getAddress());
+        }
+        // A tethering interface need not appear as a client network in ConnectivityManager.
+        try {
+            for (NetworkInterface iface : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!iface.getName().matches("(wlan|wifi|eth|ap|swlan|rndis)\\d+") || !iface.isUp()) continue;
+                for (InetAddress ip : Collections.list(iface.getInetAddresses())) addAddress(addresses, ip);
+            }
+        } catch (SocketException ignored) { /* Use the addresses supplied by ConnectivityManager. */ }
+        return android.text.TextUtils.join("\n", addresses);
+    }
 
     public void pickDocument(int kind, String name) {
         runOnUiThread(() -> {
