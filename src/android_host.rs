@@ -47,7 +47,9 @@ fn with_activity<T>(f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T>) 
     let mut env = vm()?
         .attach_current_thread()
         .context("Could not attach to Android's Java runtime")?;
-    env.with_local_frame(8, |env| {
+    // Address enumeration creates many local references (networks, capabilities,
+    // link properties), so the frame is sized for them rather than the default 8.
+    env.with_local_frame(64, |env| {
         let result = f(env, &activity);
         if env.exception_check()? {
             let message = exception_message(env);
@@ -59,19 +61,38 @@ fn with_activity<T>(f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T>) 
 }
 
 fn exception_message(env: &mut JNIEnv<'_>) -> String {
-    // The exception is pending; Exception::Describe is not safe here, so read its message.
+    // The exception is pending; Exception::Describe is not safe here, so read
+    // its class name and message. Clearing the pending exception first lets
+    // these calls run, then the original is reported by name and text.
     let thrown = env.exception_occurred().ok();
-    if let Some(exception) = thrown {
-        if let Ok(text) = env.call_method(&exception, "getMessage", "()Ljava/lang/String;", &[]) {
-            if let Ok(text) = text.l() {
-                if let Ok(text) = env.get_string(&JString::from(text)) {
-                    let text: String = text.into();
-                    return text;
+    let Some(exception) = thrown else {
+        return "no pending exception".into();
+    };
+    let _ = env.exception_clear();
+    let mut parts = Vec::new();
+    if let Ok(class) = env.get_object_class(&exception) {
+        // The class is a java.lang.Class object; getName() gives e.g. java.lang.SecurityException.
+        if let Ok(name) = env.call_method(&class, "getName", "()Ljava/lang/String;", &[]) {
+            if let Ok(name) = name.l() {
+                if let Ok(name) = env.get_string(&JString::from(name)) {
+                    parts.push(String::from(name));
                 }
             }
         }
     }
-    "no details".into()
+    if let Ok(text) = env.call_method(&exception, "getMessage", "()Ljava/lang/String;", &[]) {
+        if let Ok(text) = text.l() {
+            if let Ok(text) = env.get_string(&JString::from(text)) {
+                parts.push(String::from(text));
+            }
+        }
+    }
+    let _ = env.exception_clear();
+    if parts.is_empty() {
+        "no details".into()
+    } else {
+        parts.join(": ")
+    }
 }
 
 pub fn copy_text(text: &str) -> Result<()> {

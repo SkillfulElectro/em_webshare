@@ -399,10 +399,9 @@ impl Dashboard {
         let expired = self.history.len().saturating_sub(500);
         self.history.drain(..expired);
         widgets::section(ui, "Conversation", "Room chat");
-        // The conversation takes the remaining height so the composer stays at
-        // the bottom of the screen, the way modern messengers are laid out.
-        let composer = 132.;
-        let height = (ui.available_height() - composer).max(120.);
+        // The conversation fills the card; the composer lives in the panel
+        // below it, the way modern messengers are laid out.
+        let height = (ui.available_height() - 8.).max(120.);
         // The messages are borrowed rather than cloned on every frame.
         let history = &self.history;
         egui::ScrollArea::vertical()
@@ -418,6 +417,9 @@ impl Dashboard {
                     widgets::bubble(ui, msg);
                 }
             });
+    }
+
+    fn composer(&mut self, ui: &mut egui::Ui) {
         if widgets::composer(ui, &mut self.username, &mut self.message, true) {
             match self.docs.room.post(Draft {
                 username: self.username.clone(),
@@ -504,123 +506,143 @@ impl eframe::App for Dashboard {
                                 ui.add_space(5.);
                             });
                     }
+                    // On the chat tab the composer is pinned above the tab bar,
+                    // so it stays in reach while the conversation scrolls.
+                    if self.tab == 1 {
+                        let composer = egui::TopBottomPanel::bottom("chat-composer")
+                            .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
+                            .show_inside(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                card().show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    self.composer(ui)
+                                });
+                            });
+                        let _ = composer;
+                    }
                     egui::CentralPanel::default().show_inside(ui, |ui| {
                         if narrow {
                             ui.spacing_mut().interact_size.y = 48.;
                             ui.spacing_mut().button_padding = egui::vec2(10., 6.);
                         }
-                        egui::ScrollArea::vertical()
-                            .id_salt(("page", self.tab))
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing = egui::vec2(10., 9.);
-                                ui.add_space(12.);
-                                ui.horizontal(|ui| {
-                                    ui.image((self.logo.id(), egui::vec2(48., 48.)));
-                                    ui.vertical(|ui| {
-                                        ui.label(
-                                            RichText::new("Local workspace").small().color(FOCUS),
-                                        );
-                                        ui.heading(
-                                            RichText::new("EMWebShare").strong().size(if narrow {
-                                                24.
-                                            } else {
-                                                30.
-                                            }),
-                                        );
-                                    });
-                                });
-                                if !narrow {
-                                    navigation(ui, &mut self.tab);
-                                }
-                                if self.tab == 0 {
-                                    card().show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        self.sponsors.show(ui, &self.runtime);
-                                    });
-                                    card().show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        widgets::section(ui, "This device", "Host a room");
-                                        self.connection(ui);
-                                    });
-                                }
-                                // The notice always occupies one line, so the
-                                // cards below it do not jump when it appears.
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&self.notice).color(widgets::WARNING),
-                                    )
-                                    .wrap(),
-                                );
-                                ui.separator();
-                                if self.updates.available.is_some()
-                                    && self.tab != 2
-                                    && ui.button(&*self.updates.status).clicked()
-                                {
-                                    self.tab = 2;
-                                }
-                                if self.tab == 0 {
-                                    card().show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        self.files(ui);
-                                    });
-                                } else if self.tab == 1 {
-                                    card().show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        self.chat(ui);
-                                    });
-                                } else if self.tab == 3 {
-                                    card().show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        self.peer.show(ui, &self.runtime, &self.docs.room);
-                                    });
-                                } else {
-                                    card().show(ui, |ui| {
-                                        widgets::section(ui, "Preferences", "Release channel");
-                                        ui.monospace(format!(
-                                            "Installed  v{}",
-                                            crate::updates::VERSION
-                                        ));
-                                        let auto = switch(
-                                            ui,
-                                            &mut self.updates.prefs.automatic,
-                                            "Check on startup",
-                                        )
-                                        .changed();
-                                        let channel = switch(
-                                            ui,
-                                            &mut self.updates.prefs.previews,
-                                            "Include prereleases",
-                                        )
-                                        .changed();
-                                        if auto || channel {
-                                            if let Err(e) = self.updates.save() {
-                                                self.notice = e.to_string();
-                                            }
-                                        }
-                                        if channel
-                                            || ui
-                                                .add_enabled(
-                                                    !self.updates.checking()
-                                                        && option_env!("EMWS_REPOSITORY").is_some(),
-                                                    egui::Button::new("Check now"),
-                                                )
-                                                .clicked()
-                                        {
-                                            self.updates.check(&self.runtime);
-                                        }
-                                        ui.label(&self.updates.status);
-                                        if let Some(url) = self.updates.release_url() {
-                                            ui.hyperlink_to(
-                                                "View release and downloads",
-                                                url.clone(),
-                                            );
-                                            if ui.button("Copy release link").clicked() {
-                                                self.notice = copy_text(ui, &url);
-                                            }
-                                        }
-                                    });
-                                }
+                        if self.tab == 1 {
+                            // The chat tab does not scroll as a page: the card
+                            // fills the area and the conversation scrolls inside it.
+                            card().show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.set_min_height(ui.available_height());
+                                self.chat(ui);
                             });
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .id_salt(("page", self.tab))
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing = egui::vec2(10., 9.);
+                                    ui.add_space(12.);
+                                    ui.horizontal(|ui| {
+                                        ui.image((self.logo.id(), egui::vec2(48., 48.)));
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                RichText::new("Local workspace")
+                                                    .small()
+                                                    .color(FOCUS),
+                                            );
+                                            ui.heading(
+                                                RichText::new("EMWebShare")
+                                                    .strong()
+                                                    .size(if narrow { 24. } else { 30. }),
+                                            );
+                                        });
+                                    });
+                                    if !narrow {
+                                        navigation(ui, &mut self.tab);
+                                    }
+                                    if self.tab == 0 {
+                                        card().show(ui, |ui| {
+                                            ui.set_min_width(ui.available_width());
+                                            self.sponsors.show(ui, &self.runtime);
+                                        });
+                                        card().show(ui, |ui| {
+                                            ui.set_min_width(ui.available_width());
+                                            widgets::section(ui, "This device", "Host a room");
+                                            self.connection(ui);
+                                        });
+                                    }
+                                    // The notice always occupies one line, so the
+                                    // cards below it do not jump when it appears.
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&self.notice).color(widgets::WARNING),
+                                        )
+                                        .wrap(),
+                                    );
+                                    ui.separator();
+                                    if self.updates.available.is_some()
+                                        && self.tab != 2
+                                        && ui.button(&*self.updates.status).clicked()
+                                    {
+                                        self.tab = 2;
+                                    }
+                                    if self.tab == 0 {
+                                        card().show(ui, |ui| {
+                                            ui.set_min_width(ui.available_width());
+                                            self.files(ui);
+                                        });
+                                    } else if self.tab == 3 {
+                                        card().show(ui, |ui| {
+                                            ui.set_min_width(ui.available_width());
+                                            self.peer.show(ui, &self.runtime, &self.docs.room);
+                                        });
+                                    } else {
+                                        card().show(ui, |ui| {
+                                            widgets::section(ui, "Preferences", "Release channel");
+                                            ui.monospace(format!(
+                                                "Installed  v{}",
+                                                crate::updates::VERSION
+                                            ));
+                                            let auto = switch(
+                                                ui,
+                                                &mut self.updates.prefs.automatic,
+                                                "Check on startup",
+                                            )
+                                            .changed();
+                                            let channel = switch(
+                                                ui,
+                                                &mut self.updates.prefs.previews,
+                                                "Include prereleases",
+                                            )
+                                            .changed();
+                                            if auto || channel {
+                                                if let Err(e) = self.updates.save() {
+                                                    self.notice = e.to_string();
+                                                }
+                                            }
+                                            if channel
+                                                || ui
+                                                    .add_enabled(
+                                                        !self.updates.checking()
+                                                            && option_env!("EMWS_REPOSITORY")
+                                                                .is_some(),
+                                                        egui::Button::new("Check now"),
+                                                    )
+                                                    .clicked()
+                                            {
+                                                self.updates.check(&self.runtime);
+                                            }
+                                            ui.label(&self.updates.status);
+                                            if let Some(url) = self.updates.release_url() {
+                                                ui.hyperlink_to(
+                                                    "View release and downloads",
+                                                    url.clone(),
+                                                );
+                                                if ui.button("Copy release link").clicked() {
+                                                    self.notice = copy_text(ui, &url);
+                                                }
+                                            }
+                                        });
+                                    }
+                                });
+                        }
                     });
                 });
             });

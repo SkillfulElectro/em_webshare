@@ -196,11 +196,13 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
             painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
         }
         Icon::Send => {
-            // A paper plane pointing right.
-            painter.add(egui::Shape::convex_polygon(
-                vec![v(-10., -9.), v(11., 0.), v(-10., 9.), v(-6., 0.)],
-                color,
-                egui::Stroke::NONE,
+            // An upward arrow in a circle, the familiar messenger send mark.
+            painter.circle_stroke(c, 11. * k, egui::Stroke::new(2.0_f32 * k, color));
+            let stroke = egui::Stroke::new(2.2_f32 * k, color);
+            painter.add(egui::Shape::line(vec![v(0., 6.), v(0., -6.)], stroke));
+            painter.add(egui::Shape::line(
+                vec![v(-5., -1.), v(0., -6.), v(5., -1.)],
+                stroke,
             ));
         }
     }
@@ -232,28 +234,36 @@ pub fn spinner(ui: &mut egui::Ui, size: f32) {
 #[derive(Clone, Default)]
 struct Knob {
     value: f32,
-    target: bool,
+    target: Option<bool>,
     since: Option<f64>,
 }
 
-/// Eases the switch knob and asks for the next frame only while it moves.
+/// Eases the switch knob and asks for the next frame only while it moves. The
+/// first frame snaps to the target, so a freshly shown switch never slides.
 fn knob(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
     let now = ctx.input(|i| i.time);
     let (value, moving) = ctx.data_mut(|data| {
         let state = data.get_temp_mut_or_default::<Knob>(id);
-        if state.target != on || state.since.is_none() {
-            state.target = on;
+        let start = if state.target != Some(on) {
+            state.target = Some(on);
             state.since = Some(now);
-        }
+            state.value
+        } else {
+            state.value
+        };
         let since = state.since.unwrap_or(now);
         let t = ((now - since) as f32 / 0.12).clamp(0., 1.);
         let eased = 1. - (1. - t) * (1. - t);
-        state.value = if on { eased } else { 1. - eased };
-        if t >= 1. {
+        let goal = if on { 1. } else { 0. };
+        let from = if on { start } else { start };
+        let v = from + (goal - from) * eased;
+        state.value = v;
+        let moving = t < 1.;
+        if !moving {
             state.since = None;
-            state.value = if on { 1. } else { 0. };
+            state.value = goal;
         }
-        (state.value, t < 1.)
+        (state.value, moving)
     });
     if moving {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
@@ -275,7 +285,7 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
         (ui.available_width() - 48.).max(1.),
         egui::TextStyle::Button,
     );
-    let size = egui::vec2(text.size().x + 48., (text.size().y + 8.).max(48.));
+    let size = egui::vec2(text.size().x + 56., (text.size().y + 12.).max(52.));
     let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
     if response.clicked() {
         *on = !*on;
@@ -286,7 +296,7 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     });
     let mid = rect.center().y;
     let track =
-        egui::Rect::from_center_size(egui::pos2(rect.left() + 19., mid), egui::vec2(38., 22.));
+        egui::Rect::from_center_size(egui::pos2(rect.left() + 23., mid), egui::vec2(44., 26.));
     let visuals = ui.style().interact(&response);
     ui.painter()
         .rect_filled(track, 11., if *on { PRIMARY } else { OUTLINE });
@@ -302,11 +312,11 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     // uncapped immediate frames; `Dashboard` schedules the frames instead.
     let t = knob(ui.ctx(), response.id, *on);
     ui.painter().circle_filled(
-        egui::pos2(track.left() + 11. + 16. * t, mid),
-        8.,
+        egui::pos2(track.left() + 13. + 18. * t, mid),
+        10.,
         if *on { ON_PRIMARY } else { CANVAS },
     );
-    let pos = egui::pos2(track.right() + 10., mid - text.size().y / 2.);
+    let pos = egui::pos2(track.right() + 12., mid - text.size().y / 2.);
     ui.painter().galley(pos, text, visuals.text_color());
     response
 }

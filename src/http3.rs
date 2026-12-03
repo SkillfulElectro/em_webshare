@@ -98,6 +98,9 @@ pub async fn serve(
                 Err(_) => return,
             };
             let peer = connection.remote_address();
+            // Keep a handle on the transport so the connection can outlive h3's
+            // "no more requests" signal until the peer really closes it.
+            let transport = connection.clone();
             let mut h3 = match h3::server::Connection::<_, Bytes>::new(h3_quinn::Connection::new(
                 connection,
             ))
@@ -106,18 +109,33 @@ pub async fn serve(
                 Ok(h3) => h3,
                 Err(_) => return,
             };
+            // Each request runs on its own task. h3 ends the accept loop as soon
+            // as a request completes while the peer is idle, so the connection
+            // stays alive until the peer closes it or the transport fails.
+            let mut exchanges = tokio::task::JoinSet::new();
             loop {
-                match h3.accept().await {
-                    Ok(Some(resolver)) => {
-                        let service = service.clone();
-                        tokio::spawn(async move {
-                            let _ = exchange(peer, resolver.resolve_request().await, service).await;
-                        });
-                    }
-                    Ok(None) => break,
-                    Err(_) => break,
+                tokio::select! {
+                    accepted = h3.accept() => match accepted {
+                        Ok(Some(resolver)) => {
+                            let service = service.clone();
+                            exchanges.spawn(async move {
+                                let _ = exchange(peer, resolver.resolve_request().await, service).await;
+                            });
+                        }
+                        // h3 reports "no more requests" once a request completes
+                        // while the peer is idle. The transport stays open so
+                        // the client can finish reading, and the peer's close
+                        // ends the loop on the next poll.
+                        Ok(None) => {
+                            let _ = transport.closed().await;
+                            break;
+                        }
+                        Err(_) => break,
+                    },
+                    _ = exchanges.join_next(), if !exchanges.is_empty() => {}
                 }
             }
+            while exchanges.join_next().await.is_some() {}
         });
     }
     Ok(())
