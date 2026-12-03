@@ -841,10 +841,12 @@ pub async fn start(
     let tls = https.then(|| tcp_tls(&identity, protocol));
     let quic_identity = identity.clone();
     let quic_router = router.clone();
+    // `Running` keeps the endpoint for shutdown; the task serves from a clone.
+    let quic_server = quic.clone();
     let task = tokio::spawn(async move {
         let _foreground = foreground;
         let tcp_fut = async move { serve_tcp(tcp, tls, protocol, service, control).await };
-        let quic = quic.map(|endpoint| {
+        let quic = quic_server.map(|endpoint| {
             let identity = quic_identity.clone();
             let router = quic_router.clone();
             async move { crate::http3::serve(endpoint, &identity, router).await }
