@@ -139,11 +139,11 @@ impl Dashboard {
     fn connection(&mut self, ui: &mut egui::Ui) {
         if let Some(server) = &self.running {
             ui.label(
-                RichText::new(if self.settings.https {
-                    "Sharing • HTTPS"
-                } else {
-                    "Sharing • HTTP"
-                })
+                RichText::new(format!(
+                    "Sharing • {} • {}",
+                    if self.settings.https { "HTTPS" } else { "HTTP" },
+                    server.serving_label()
+                ))
                 .color(PRIMARY)
                 .strong(),
             );

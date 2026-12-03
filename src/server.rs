@@ -492,6 +492,18 @@ pub struct Running {
 }
 
 impl Running {
+    /// What this room actually serves, so Auto shows whether QUIC came up.
+    pub fn serving_label(&self) -> &'static str {
+        let h3 = self.quic.is_some();
+        match (self.protocol, h3) {
+            (Protocol::Auto, true) => "Auto · HTTP/3, HTTP/2, HTTP/1.1",
+            (Protocol::Auto, false) => "Auto · HTTP/2, HTTP/1.1",
+            (Protocol::Http3, _) => "HTTP/3, HTTP/2, HTTP/1.1",
+            (Protocol::Http2, _) => "HTTP/2",
+            (Protocol::Http1, _) => "HTTP/1.1",
+        }
+    }
+
     /// Stops both the TCP and QUIC listeners.
     pub fn shutdown(&self) {
         self.handle.shutdown();
