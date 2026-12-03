@@ -43,6 +43,11 @@
                     <div id="download-list" class="list-container">
                         <p class="empty-msg">No files shared yet.</p>
                     </div>
+                    <nav id="file-pager" aria-label="Shared file pages" hidden>
+                        <button type="button" id="files-prev" class="btn-secondary">Previous</button>
+                        <span id="file-page-status" aria-live="polite"></span>
+                        <button type="button" id="files-next" class="btn-secondary">Next</button>
+                    </nav>
                     <!-- Download progress + incoming server uploads appear here -->
                     <div id="download-progress-container"></div>
                     <button id="refresh-btn" class="btn-primary">REFRESH LIST</button>

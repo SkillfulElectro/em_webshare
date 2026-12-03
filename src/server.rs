@@ -164,10 +164,23 @@ async fn login(
 }
 
 fn routes(api: Api) -> Router {
+    #[derive(Default, Deserialize)]
+    struct PageQuery {
+        #[serde(default)]
+        page: usize,
+    }
     let protected = Router::new()
         .route(
             "/api/files",
             get(|State(api): State<Api>| async move { Json(api.room.snapshot()) }),
+        )
+        .route(
+            "/api/files/page",
+            get(
+                |State(api): State<Api>, Query(query): Query<PageQuery>| async move {
+                    Json(api.room.file_page(query.page))
+                },
+            ),
         )
         .route(
             "/api/upload",
@@ -242,6 +255,51 @@ fn routes(api: Api) -> Router {
             }),
         )
         .with_state(api)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn file_pages_are_bounded_and_follow_catalog_changes() -> anyhow::Result<()> {
+    use axum::body::to_bytes;
+    let dir = tempfile::tempdir()?;
+    let room = crate::share::Room::new(dir.path())?;
+    let app = routes(Api {
+        room: room.clone(),
+        password: "".into(),
+        token: "session".into(),
+        https: false,
+        pem: "".into(),
+        failures: Default::default(),
+    });
+    let fetch = |path: &'static str| {
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(Request::get(path).body(Body::empty())?).await?;
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = to_bytes(response.into_body(), 64 * 1024).await?;
+            Ok::<serde_json::Value, anyhow::Error>(serde_json::from_slice(&bytes)?)
+        }
+    };
+    let empty = fetch("/api/files/page").await?;
+    assert_eq!(
+        empty,
+        serde_json::json!({"total":0,"page":0,"pages":0,"files":[]})
+    );
+    for i in 0..65 {
+        room.publish(&format!("item-{i:02}"), room.staging()?)?;
+    }
+    let second = fetch("/api/files/page?page=1").await?;
+    assert_eq!(second["files"].as_array().unwrap().len(), 32);
+    assert_eq!(second["files"][0]["name"], "item-32");
+    let all = fetch("/api/files").await?;
+    assert_eq!(all.as_array().unwrap().len(), 65);
+    assert_eq!(
+        fetch("/api/files/page?page=999").await?["files"],
+        serde_json::json!([{"name":"item-64","size":0}])
+    );
+    room.remove("item-64");
+    assert_eq!(fetch("/api/files/page?page=2").await?["page"], 1);
+    Ok(())
 }
 
 #[cfg(test)]

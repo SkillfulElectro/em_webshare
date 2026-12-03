@@ -272,6 +272,10 @@ h2 {
 
 /* ===== DOWNLOAD FILE LIST ===== */
 .list-container { min-height: 60px; margin-bottom: 10px; }
+#file-pager:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+#file-pager button { min-height: 44px; }
+#file-pager button:disabled { opacity: .5; cursor: default; }
+#file-page-status { font-size: .85rem; }
 
 .download-item {
     display: flex;
@@ -306,6 +310,7 @@ h2 {
 .file-size.uploading { color: var(--cyber-orange); }
 
 .download-btn {
+    text-decoration: none;
     background: var(--cyber-blue);
     color: var(--dark-bg);
     border: none;

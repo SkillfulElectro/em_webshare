@@ -113,6 +113,14 @@ pub struct Entry {
     pub size: u64,
 }
 
+#[derive(Serialize)]
+pub struct FilePage {
+    pub files: Vec<Entry>,
+    pub page: usize,
+    pub pages: usize,
+    pub total: usize,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Message {
     pub username: String,
@@ -196,6 +204,31 @@ impl Room {
 
     pub fn list(&self) -> Vec<Entry> {
         self.snapshot().to_vec()
+    }
+    pub fn file_page(&self, requested: usize) -> FilePage {
+        const SIZE: usize = 32;
+        let catalog = self.files.read();
+        let total = catalog.entries.len();
+        let pages = total.div_ceil(SIZE);
+        let page = requested.min(pages.saturating_sub(1));
+        let start = page * SIZE;
+        let files = if let Some(snapshot) = catalog.snapshot.get() {
+            snapshot[start..].iter().take(SIZE).cloned().collect()
+        } else {
+            catalog
+                .entries
+                .values()
+                .skip(start)
+                .take(SIZE)
+                .map(|(entry, _)| entry.clone())
+                .collect()
+        };
+        FilePage {
+            files,
+            page,
+            pages,
+            total,
+        }
     }
     pub fn snapshot(&self) -> Arc<[Entry]> {
         let files = self.files.read();

@@ -127,31 +127,31 @@ function askPassword() { showPasswordModal(function () { loadFileList(false); })
 
 // ---------- File list ----------
 
-function renderFileList(files) {
-    var list = document.getElementById('download-list');
-    list.innerHTML = '';
-    if (!files || !files.length) {
-        list.innerHTML = '<p class="empty-msg">No files shared yet.</p>'; return;
+var currentFilePage = null, requestedFilePage = 0;
+
+function renderFileList(result) {
+    var previous = currentFilePage;
+    currentFilePage = result;
+    requestedFilePage = result.page;
+    if (!previous || previous.total !== result.total || previous.page !== result.page) {
+        document.getElementById('file-pager').hidden = result.pages <= 1;
+        document.getElementById('files-prev').disabled = result.page === 0;
+        document.getElementById('files-next').disabled = result.page + 1 >= result.pages;
+        document.getElementById('file-page-status').textContent = result.pages
+            ? (result.page + 1) + ' / ' + result.pages + ' · ' + result.total + ' files' : '';
     }
-    files.forEach(function (f) {
-        var div = document.createElement('div');
-        div.className = 'download-item';
-        div.innerHTML =
-            '<div class="file-info">' +
-                '<span class="file-name">' + escapeHtml(truncateFilename(f.name)) + '</span>' +
-                // Still arriving: the size is only what's landed so far, so it's
-                // shown as a label instead of a number that would look final.
-                // Downloading it still works — the server sends it as it grows.
-                (f.uploading
-                    ? '<span class="file-size uploading">uploading\u2026 (download follows it live)</span>'
-                    : '<span class="file-size">' + formatSize(f.size) + '</span>') +
-            '</div>' +
-            '<button class="download-btn" data-filename="' + escapeHtml(f.name) + '">&#11015;</button>';
-        list.appendChild(div);
-    });
-    list.querySelectorAll('.download-btn').forEach(function (btn) {
-        btn.addEventListener('click', function () { downloadFile(this.getAttribute('data-filename')); });
-    });
+    if (previous && previous.files.length === result.files.length && result.files.every(function (file, i) {
+        return file.name === previous.files[i].name && file.size === previous.files[i].size;
+    })) return;
+
+    document.getElementById('download-list').innerHTML = result.files.map(function (file) {
+        var name = escapeHtml(file.name);
+        return '<div class="download-item"><div class="file-info">' +
+            '<span class="file-name" title="' + name + '">' + name + '</span>' +
+            '<span class="file-size">' + formatSize(file.size) + '</span></div>' +
+            '<a class="download-btn" aria-label="Download ' + name + '" download="' + name +
+            '" href="/api/download?file=' + encodeURIComponent(file.name) + '">&#11015;</a></div>';
+    }).join('') || '<p class="empty-msg">No files shared yet.</p>';
 }
 
 var loadingFiles = false, refreshFilesAgain = false, fileRefreshTimer;
@@ -167,12 +167,14 @@ function scheduleFileRefresh() {
 function loadFileList(silent) {
     if (loadingFiles) { refreshFilesAgain = true; return; }
     loadingFiles = true;
-    fetch('/api/files')
+    var page = requestedFilePage;
+    fetch('/api/files/page?page=' + page)
         .then(function (r) {
             if (r.status === 401) { askPassword(); return Promise.reject('unauth'); }
+            if (!r.ok) throw new Error('Failed to load files');
             return r.json();
         })
-        .then(renderFileList)
+        .then(function (result) { if (page === requestedFilePage) renderFileList(result); })
         .catch(function (e) { if (e !== 'unauth' && !silent) showNotification('Failed to load files', true); })
         .finally(function () {
             loadingFiles = false;
@@ -181,23 +183,6 @@ function loadFileList(silent) {
 }
 
 function streamConnected() { return eventSource && eventSource.readyState === EventSource.OPEN; }
-
-// ---------- Download — plain native browser download ----------
-// No fetch, no Blob, no in-memory buffering: the browser streams the file
-// straight to disk itself, the same as clicking any ordinary download link.
-// Trade-off (deliberate, discussed and agreed on): there's no way to get a
-// custom progress bar or a "one at a time" queue out of this, because a
-// native download gives JS no events at all — not even a reliable
-// "finished" signal. That's the price of fixing the memory-usage problem.
-function downloadFile(filename) {
-    var url = '/api/download?file=' + encodeURIComponent(filename);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-}
 
 // Tracks the DOM node for each in-progress server-side (incoming) upload,
 // keyed by filename. This was previously used below without ever being
@@ -599,6 +584,14 @@ document.addEventListener('DOMContentLoaded', function () {
 
 
     document.getElementById('refresh-btn').onclick = function () { loadFileList(false); };
+    document.getElementById('files-prev').onclick = function () {
+        requestedFilePage = currentFilePage.page - 1;
+        loadFileList(false);
+    };
+    document.getElementById('files-next').onclick = function () {
+        requestedFilePage = currentFilePage.page + 1;
+        loadFileList(false);
+    };
     document.getElementById('browse-btn').onclick  = function () {
         document.getElementById('file-input').click();
     };

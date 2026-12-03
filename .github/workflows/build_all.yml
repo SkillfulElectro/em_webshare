@@ -118,7 +118,14 @@ jobs:
           cargo ndk --platform 24 "${targets[@]}" -o android/app/src/main/jniLibs build --locked --release --lib
       - name: Assemble release APK
         if: matrix.abi != ''
-        run: gradle -p android -PemwsAbi="$ABI" :app:assembleRelease
+        run: |
+          log="$RUNNER_TEMP/gradle-assemble.log"
+          for attempt in 1 2 3; do
+            if gradle --console=plain -p android -PemwsAbi="$ABI" :app:assembleRelease 2>&1 | tee "$log"; then break; fi
+            if [[ "$attempt" == 3 ]] || ! grep -Fq 'Received status code 429' "$log"; then exit 1; fi
+            sleep $((20 * attempt + RANDOM % 16))
+          done
+        shell: bash
       - name: Sign release APK
         if: matrix.abi != ''
         env:
