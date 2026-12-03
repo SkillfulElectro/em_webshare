@@ -17,20 +17,6 @@ const FRAME: Duration = Duration::from_millis(16);
 /// The conversation is checked for new messages a few times per second.
 const CHAT_POLL: Duration = Duration::from_millis(400);
 
-struct PublicCertificate {
-    pem: String,
-    fingerprint: String,
-}
-
-impl PublicCertificate {
-    fn new(pem: String) -> anyhow::Result<Self> {
-        Ok(Self {
-            fingerprint: crate::tls::fingerprint(&pem)?,
-            pem,
-        })
-    }
-}
-
 fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str, fingerprint: &str) {
     ui.label("Compare this SHA-256 fingerprint on the other device:");
     ui.add(egui::Label::new(RichText::new(fingerprint).monospace().color(FOCUS)).wrap());
@@ -79,7 +65,6 @@ pub struct Dashboard {
     peer: crate::peer_ui::Connections,
     page: usize,
     settings: HostSettings,
-    certificate: anyhow::Result<Option<PublicCertificate>>,
     confirm_rotation: bool,
     updates: crate::updates::Updates,
     docs: Arc<Documents>,
@@ -118,8 +103,6 @@ impl Dashboard {
                 format!("Could not read host settings: {e}"),
             ),
         };
-        let certificate =
-            crate::tls::public_ca(&dir).and_then(|ca| ca.map(PublicCertificate::new).transpose());
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -134,7 +117,6 @@ impl Dashboard {
             peer: Default::default(),
             page: 0,
             settings,
-            certificate,
             confirm_rotation: false,
             updates,
             docs: Arc::new(Documents { room, notices: tx }),
@@ -401,8 +383,10 @@ impl Dashboard {
             self.confirm_rotation = false;
             match crate::tls::generate_ca(&self.dir, true) {
                 Ok(pem) => {
-                    self.certificate = PublicCertificate::new(pem).map(Some);
-                    self.notice = "Certificate ready and selected".into();
+                    self.notice = match crate::tls::fingerprint(&pem) {
+                        Ok(_) => "Certificate ready and selected".into(),
+                        Err(e) => format!("The new certificate is unreadable: {e}"),
+                    }
                 }
                 Err(e) => self.notice = format!("Could not create certificate: {e}"),
             }
@@ -538,10 +522,6 @@ impl eframe::App for Dashboard {
             self.starting = None;
             match result {
                 Ok(s) => {
-                    self.certificate = Ok(Some(PublicCertificate {
-                        pem: s.public_ca.to_string(),
-                        fingerprint: s.ca_fingerprint.clone(),
-                    }));
                     self.running = Some(s);
                     self.notice.clear();
                 }
