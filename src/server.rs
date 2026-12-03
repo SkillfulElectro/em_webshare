@@ -717,9 +717,9 @@ async fn http3_serves_the_same_room_as_tcp() -> anyhow::Result<()> {
         quinn::crypto::rustls::QuicClientConfig::try_from(client_crypto)?,
     ));
     client.transport_config(Arc::new(quinn::TransportConfig::default()));
-    let mut socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0")?;
     socket.set_nonblocking(true)?;
-    let client_endpoint = quinn::Endpoint::new(
+    let mut client_endpoint = quinn::Endpoint::new(
         quinn::EndpointConfig::default(),
         None,
         socket,

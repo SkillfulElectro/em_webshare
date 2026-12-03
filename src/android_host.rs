@@ -27,12 +27,17 @@ pub fn safe_insets() -> [i32; 4] {
 }
 
 fn vm() -> Result<&'static JavaVM> {
-    VM.get_or_try_init(|| {
-        let raw = ndk_context::android_context().vm();
-        // SAFETY: the Android process keeps its JavaVM alive for the whole process lifetime.
-        unsafe { JavaVM::from_raw(raw.cast::<RawJavaVM>()) }
-            .context("Android did not provide a Java runtime")
-    })
+    // `OnceLock::get_or_try_init` is still unstable, so a failed initialisation
+    // is retried on the next call instead of being cached.
+    if let Some(vm) = VM.get() {
+        return Ok(vm);
+    }
+    let raw = ndk_context::android_context().vm();
+    // SAFETY: the Android process keeps its JavaVM alive for the whole process lifetime.
+    let vm = unsafe { JavaVM::from_raw(raw.cast::<RawJavaVM>()) }
+        .context("Android did not provide a Java runtime")?;
+    let _ = VM.set(vm);
+    Ok(VM.get().expect("the JavaVM was just stored"))
 }
 
 /// Runs `f` with an environment for the current thread and the live Activity.
