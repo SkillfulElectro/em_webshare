@@ -248,6 +248,7 @@ jobs:
       - name: Sign release archives with GPG
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_KEY_PASSPHRASE: ${{ secrets.GPG_KEY_PASSPHRASE }}
         run: |
           set -eu
           if [[ -z "${GPG_PRIVATE_KEY:-}" ]]; then
@@ -259,8 +260,10 @@ jobs:
           mkdir -p "$GNUPGHOME"
           printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
           # Only detached signatures are published; no key material ships.
+          pass=(--pinentry-mode loopback)
+          if [[ -n "${GPG_KEY_PASSPHRASE:-}" ]]; then pass+=(--passphrase "$GPG_KEY_PASSPHRASE"); fi
           for archive in dist/*.zip; do
-            gpg --batch --yes --pinentry-mode loopback --armor --detach-sign "$archive"
+            gpg --batch --yes "${pass[@]}" --armor --detach-sign "$archive"
           done
       - name: Publish tagged binaries
         shell: bash
