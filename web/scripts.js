@@ -184,30 +184,25 @@ function loadFileList(silent) {
 
 function streamConnected() { return eventSource && eventSource.readyState === EventSource.OPEN; }
 
-// Tracks the DOM node for each in-progress server-side (incoming) upload,
-// keyed by filename. This was previously used below without ever being
-// declared, so every call threw "serverUploadItems is not defined" —
-// silently swallowed by the SSE handler's try/catch — which meant the
-// "INCOMING" progress bar for uploads landing on the server never
-// actually rendered.
 var serverUploadItems = Object.create(null);
 
 function handleServerUploadProgress(data) {
     var fname = data.filename || '';
     if (!fname) return;
+    var key = data.id || fname;
     var container = document.getElementById('download-progress-container');
 
     if (data.done) {
-        var ex = serverUploadItems[fname];
+        var ex = serverUploadItems[key];
         if (ex) {
             ex.style.transition = 'opacity 0.3s'; ex.style.opacity = '0';
             setTimeout(function () { if (ex.parentNode) ex.parentNode.removeChild(ex); }, 300);
-            delete serverUploadItems[fname];
+            delete serverUploadItems[key];
         }
         return;
     }
 
-    var item = serverUploadItems[fname];
+    var item = serverUploadItems[key];
     if (!item) {
         var d = document.createElement('div');
         d.className = 'progress-item server-upload';
@@ -226,10 +221,9 @@ function handleServerUploadProgress(data) {
             '<div class="progress-stats"><span>-- / --</span><span>--</span></div>';
         container.appendChild(d);
         d._t0 = Date.now(); d._b0 = data.loaded || 0;
-        serverUploadItems[fname] = d;
+        item = serverUploadItems[key] = d;
     }
 
-    item = serverUploadItems[fname];
     var loaded = data.loaded || 0, total = data.total || 0;
     var p     = total > 0 ? Math.min(99, Math.round(loaded * 100 / total)) : 0;
     var speed = (Date.now() - item._t0) > 400
@@ -245,46 +239,86 @@ function handleServerUploadProgress(data) {
 // ---------- Upload queue ----------
 
 var uploadQueue = [];
-var activeUploadCount = 0;
-var MAX_CONCURRENT_UPLOADS = 1; // only one upload runs at a time; the rest wait their turn
+var uploadHead = 0, waitingPage = 0, uploading = false;
+var successfulUploads = 0, lastUploadedName = '';
+var WAITING_PAGE_SIZE = 12;
 
-function enqueueUpload(file, container) {
+function renderWaitingUploads() {
+    var count = uploadQueue.length - uploadHead;
+    var pages = Math.ceil(count / WAITING_PAGE_SIZE);
+    waitingPage = Math.max(0, Math.min(waitingPage, pages - 1));
+    document.getElementById('upload-waiting').hidden = count === 0;
+    var list = document.getElementById('queued-files');
+    if (!count) { list.replaceChildren(); return; }
+    document.getElementById('upload-queue-count').textContent = count + ' waiting';
+    document.getElementById('upload-queue-pager').hidden = pages <= 1;
+    document.getElementById('upload-queue-page').textContent = (waitingPage + 1) + ' / ' + pages;
+    document.getElementById('uploads-prev').disabled = waitingPage === 0;
+    document.getElementById('uploads-next').disabled = waitingPage + 1 >= pages;
+
+    var start = uploadHead + waitingPage * WAITING_PAGE_SIZE;
+    var rows = document.createDocumentFragment();
+    uploadQueue.slice(start, start + WAITING_PAGE_SIZE).forEach(function (file, i) {
+        var row = document.createElement('li');
+        var name = document.createElement('span');
+        name.textContent = name.title = file.name;
+        var cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'cancel-btn';
+        cancel.textContent = '×';
+        cancel.setAttribute('aria-label', 'Cancel ' + file.name);
+        cancel.onclick = function () {
+            uploadQueue.splice(start + i, 1);
+            renderWaitingUploads();
+        };
+        row.append(name, cancel);
+        rows.appendChild(row);
+    });
+    list.replaceChildren(rows);
+}
+
+function enqueueUploads(files) {
+    for (var i = 0; i < files.length; i++) uploadQueue.push(files[i]);
+    processUploadQueue();
+}
+
+function processUploadQueue() {
+    if (uploading || uploadHead === uploadQueue.length) {
+        renderWaitingUploads();
+        if (!uploading && successfulUploads > 0) {
+            showNotification(successfulUploads === 1 ? 'Uploaded: ' + truncateFilename(lastUploadedName) : successfulUploads + ' files uploaded');
+            successfulUploads = 0;
+            lastUploadedName = '';
+        }
+        return;
+    }
+    var file = uploadQueue[uploadHead];
+    uploadQueue[uploadHead++] = null;
+    // Release consumed slots without shifting every remaining file on each upload.
+    if (uploadHead === uploadQueue.length || (uploadHead >= 128 && uploadHead * 2 >= uploadQueue.length)) {
+        uploadQueue = uploadQueue.slice(uploadHead);
+        uploadHead = 0;
+    }
+    uploading = true;
+    renderWaitingUploads();
     var div = document.createElement('div');
     div.className = 'progress-item';
     div.innerHTML =
         '<div class="progress-info">' +
             '<span>&#11014;&nbsp;' + escapeHtml(truncateFilename(file.name)) + '</span>' +
-            '<span class="progress-percent">Queued</span>' +
+            '<span class="progress-percent">0%</span>' +
             '<button class="cancel-btn" title="Cancel upload">&#10005;</button>' +
         '</div>' +
         '<div class="progress-bar-container">' +
             '<div class="progress-bar-fill glow" style="width:0%"></div>' +
         '</div>' +
         '<div class="progress-stats"><span>--</span><span>--</span></div>';
-    container.appendChild(div);
-    uploadQueue.push({ file: file, div: div });
-    setTimeout(processQueue, 0);
-
-    div.querySelector('.cancel-btn').addEventListener('click', function () {
-        if (div._cancel) { div._cancel(); return; } // already in-flight
-        for (var i = 0; i < uploadQueue.length; i++) {
-            if (uploadQueue[i].div === div) { uploadQueue.splice(i, 1); break; }
-        }
-        div.style.transition = 'opacity 0.3s'; div.style.opacity = '0';
-        setTimeout(function () { if (div.parentNode) div.parentNode.removeChild(div); }, 300);
+    document.getElementById('upload-progress-container').replaceChildren(div);
+    uploadSingleFile(file, div, function () {
+        div.remove();
+        uploading = false;
+        processUploadQueue();
     });
-}
-
-function processQueue() {
-    while (activeUploadCount < MAX_CONCURRENT_UPLOADS && uploadQueue.length) {
-        var task = uploadQueue.shift();
-        activeUploadCount++;
-        task.div.querySelector('.progress-percent').textContent = '0%';
-        uploadSingleFile(task.file, task.div, function () {
-            activeUploadCount--;
-            setTimeout(processQueue, 0);
-        });
-    }
 }
 
 function uploadSingleFile(file, div, done) {
@@ -295,16 +329,14 @@ function uploadSingleFile(file, div, done) {
 
     function cleanup() {
         if (cleaned) return; cleaned = true;
-        div.style.transition = 'opacity 0.3s'; div.style.opacity = '0';
-        setTimeout(function () { if (div.parentNode) div.parentNode.removeChild(div); }, 300);
-        try { xhr.abort(); } catch (e) {}
         done();
     }
 
     var xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/upload', true);
     xhr.setRequestHeader('X-File-Size', String(file.size));
-    div._cancel = function () {
+    div.querySelector('.cancel-btn').onclick = function () {
+        xhr.abort();
         showNotification('Cancelled: ' + truncateFilename(file.name));
         cleanup();
     };
@@ -324,13 +356,9 @@ function uploadSingleFile(file, div, done) {
     xhr.onload  = function () {
         if (cleaned) return;
         if (xhr.status >= 200 && xhr.status < 300) {
-            showNotification('Uploaded: ' + truncateFilename(file.name));
+            successfulUploads++;
+            lastUploadedName = file.name;
         } else {
-            // Previously this branch didn't exist — onload fires for ANY
-            // completed response, including 4xx/5xx, so a rejected upload
-            // used to still show "Uploaded" with no file ever having been
-            // written. Surfacing the real status here so failures are
-            // actually visible instead of silently reported as success.
             showNotification('Upload failed (server said: ' + xhr.status + ')', true);
         }
         cleanup();
@@ -371,6 +399,8 @@ function connectSSE() {
 
     eventSource.onerror = function () {
         if (wasConnected) showNotification('Connection lost, reconnecting\u2026', true);
+        document.getElementById('download-progress-container').replaceChildren();
+        serverUploadItems = Object.create(null);
         eventSource.close();
         setTimeout(connectSSE, 3000);
     };
@@ -595,6 +625,13 @@ document.addEventListener('DOMContentLoaded', function () {
     document.getElementById('browse-btn').onclick  = function () {
         document.getElementById('file-input').click();
     };
+    document.getElementById('uploads-prev').onclick = function () { waitingPage--; renderWaitingUploads(); };
+    document.getElementById('uploads-next').onclick = function () { waitingPage++; renderWaitingUploads(); };
+    document.getElementById('clear-upload-queue').onclick = function () {
+        uploadQueue = [];
+        uploadHead = 0;
+        renderWaitingUploads();
+    };
 
     var folderInput = document.getElementById('folder-input');
     var folderButton = document.getElementById('folder-btn');
@@ -602,8 +639,7 @@ document.addEventListener('DOMContentLoaded', function () {
     folderButton.onclick = function () { folderInput.click(); };
     folderInput.onchange = document.getElementById('file-input').onchange = function () {
         if (!this.files.length) return;
-        var c = document.getElementById('upload-progress-container');
-        Array.from(this.files).forEach(function (f) { enqueueUpload(f, c); });
+        enqueueUploads(this.files);
         this.value = '';
     };
 
@@ -612,7 +648,6 @@ document.addEventListener('DOMContentLoaded', function () {
     drop.ondragleave = function ()  { drop.classList.remove('highlight'); };
     drop.ondrop      = function (e) {
         e.preventDefault(); drop.classList.remove('highlight');
-        var c = document.getElementById('upload-progress-container');
-        Array.from(e.dataTransfer.files).forEach(function (f) { enqueueUpload(f, c); });
+        enqueueUploads(e.dataTransfer.files);
     };
 });

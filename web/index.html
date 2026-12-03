@@ -66,6 +66,18 @@
                         <button id="folder-btn" class="btn-secondary" hidden>SELECT FOLDER</button>
                     </div>
                     <div id="upload-progress-container"></div>
+                    <section id="upload-waiting" aria-label="Waiting uploads" hidden>
+                        <div class="queue-heading">
+                            <span id="upload-queue-count"></span>
+                            <button type="button" id="clear-upload-queue" class="btn-secondary">Cancel waiting</button>
+                        </div>
+                        <ul id="queued-files"></ul>
+                        <nav id="upload-queue-pager" aria-label="Waiting upload pages" hidden>
+                            <button type="button" id="uploads-prev" class="btn-secondary">Previous</button>
+                            <span id="upload-queue-page"></span>
+                            <button type="button" id="uploads-next" class="btn-secondary">Next</button>
+                        </nav>
+                    </section>
                 </div>
             </section>
 

@@ -14,6 +14,7 @@ pub struct Incoming {
     name: String,
     loaded: u64,
     last_update: std::time::Instant,
+    progress_id: Option<uuid::Uuid>,
     total: u64,
 }
 
@@ -25,6 +26,7 @@ impl Incoming {
             total,
             loaded: 0,
             last_update: std::time::Instant::now(),
+            progress_id: None,
         }
     }
 
@@ -36,11 +38,12 @@ impl Incoming {
         }
     }
 
-    fn notify(&self, done: bool) {
-        if self.room.events.receiver_count() == 0 {
+    fn notify(&mut self, done: bool) {
+        if (done && self.progress_id.is_none()) || self.room.events.receiver_count() == 0 {
             return;
         }
-        let payload = serde_json::json!({"filename": self.name, "loaded": self.loaded, "total": self.total, "done": done});
+        let id = self.progress_id.get_or_insert_with(uuid::Uuid::new_v4);
+        let payload = serde_json::json!({"id": id.to_string(), "filename": self.name, "loaded": self.loaded, "total": self.total, "done": done});
         let _ = self
             .room
             .events
@@ -58,6 +61,33 @@ impl Drop for Incoming {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn progress_only_finishes_announced_transfers_and_distinguishes_namesakes() {
+        let parent = tempfile::tempdir().unwrap();
+        let room = Room::new(parent.path()).unwrap();
+        let mut rx = room.events.subscribe();
+        let upload = || Incoming::new(room.clone(), "photo.jpg".into(), 10);
+        drop(upload());
+        assert!(matches!(
+            rx.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+
+        let (mut a, mut b) = (upload(), upload());
+        a.notify(false);
+        b.notify(false);
+        drop(b);
+        drop(a);
+        let mut event =
+            || serde_json::from_str::<serde_json::Value>(&rx.try_recv().unwrap().1).unwrap();
+        let (a, b) = (event(), event());
+        assert_ne!(a["id"], b["id"]);
+        let end = event();
+        assert_eq!(end["done"], true);
+        assert_eq!(end["id"], b["id"]);
+        assert_eq!(event()["id"], a["id"]);
+    }
 
     #[test]
     fn collision_does_not_overwrite_or_escape_the_room() {

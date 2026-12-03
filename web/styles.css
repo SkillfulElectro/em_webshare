@@ -138,6 +138,19 @@ h2 {
     margin-bottom: 7px;
 }
 
+.queue-heading, #queued-files li, #upload-queue-pager:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+#queued-files { list-style: none; margin: 6px 0; }
+#queued-files li { border-bottom: 1px solid rgba(255,255,255,.08); }
+#queued-files span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#upload-waiting { font-size: .85rem; }
+#upload-waiting button { min-height: 36px; margin: 0; }
+#queued-files .cancel-btn { width: 36px; }
+
 /* small "INCOMING" label on server-side uploads */
 .progress-item.server-upload::before {
     content: '⬆  INCOMING';
