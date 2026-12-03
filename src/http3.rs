@@ -6,6 +6,7 @@ use axum::{
     extract::{ConnectInfo, Request},
 };
 use bytes::{Buf, Bytes};
+use futures_util::StreamExt;
 use h3::server::RequestStream;
 use std::{
     convert::Infallible,
@@ -15,6 +16,7 @@ use std::{
     sync::Arc,
     task::{Context, Poll},
 };
+use tokio_util::codec::{Decoder, Encoder};
 use tower::Service;
 
 /// A bound QUIC endpoint. Dropping it closes the listener.
@@ -131,7 +133,7 @@ async fn exchange<C, B>(
     request: Result<
         (
             Request<()>,
-            RequestStream<<C as h3::quic::Connection<B>>::BidiStream, B>,
+            RequestStream<<C as h3::quic::OpenStreams<B>>::BidiStream, B>,
         ),
         h3::error::StreamError,
     >,
@@ -157,19 +159,15 @@ where
         .await
         .unwrap_or_else(|never: Infallible| match never {});
     send.send_response(response.map(|_| ())).await?;
-    let mut body = std::pin::pin!(response.into_body());
-    while let Some(frame) = body.as_mut().frame().await {
+    let body = response.into_body();
+    let mut frames = std::pin::pin!(body.into_data_stream());
+    while let Some(frame) = frames.as_mut().next().await {
         match frame {
-            Ok(frame) if frame.is_data() => {
-                let Ok(data) = frame.into_data() else {
-                    send.stop_stream(h3::error::Code::H3_INTERNAL_ERROR);
-                    return Ok(());
-                };
+            Ok(data) => {
                 if !data.is_empty() {
                     send.send_data(data).await?;
                 }
             }
-            Ok(_) => (),
             Err(_) => {
                 send.stop_stream(h3::error::Code::H3_INTERNAL_ERROR);
                 return Ok(());

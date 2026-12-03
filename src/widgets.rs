@@ -44,10 +44,13 @@ pub fn theme(ctx: &egui::Context) {
                 .text_styles
                 .insert(role, egui::FontId::proportional(size));
         }
-        // Scrollbars stay functional but are not drawn.
+        // Scrollbars stay usable but are not drawn: the bar and its handle
+        // have no thickness, so nothing is painted while scrolling still works.
         style.spacing.scroll = egui::style::ScrollStyle::solid();
         style.spacing.scroll.bar_width = 0.;
-        style.spacing.scroll.handle_min_size = 0.;
+        style.spacing.scroll.handle_min_length = 0.;
+        style.spacing.scroll.bar_inner_margin = 0.;
+        style.spacing.scroll.bar_outer_margin = 0.;
     });
 }
 
@@ -98,28 +101,29 @@ fn icon_button_on(
     enabled: bool,
     fill: Option<Color32>,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(40., 40.), egui::Sense::click());
-    let response = if enabled {
-        response
-    } else {
-        // Disabled buttons still report their label, but never react.
-        let hovered = response.hovered();
-        response.add_enabled_new(false, |r| {
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, false, label))
-        })
+    let enabled = enabled && ui.is_enabled();
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(40., 40.),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let (tile, color) = match (enabled, fill) {
+        (true, Some(fill)) => (fill, ON_PRIMARY),
+        (true, None) => {
+            let visuals = ui.style().interact(&response);
+            (visuals.weak_bg_fill, visuals.text_color())
+        }
+        (false, _) => (
+            ui.visuals().widgets.noninteractive.bg_fill,
+            ui.visuals().widgets.noninteractive.text_color(),
+        ),
     };
-    if !enabled {
-        return response.on_hover_text(label);
-    }
-    let visuals = ui.style().interact(&response);
-    ui.painter()
-        .rect_filled(rect, 8., fill.unwrap_or(visuals.weak_bg_fill));
-    if response.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            8.,
-            fill.map(|_| HOVER).unwrap_or(visuals.weak_bg_fill),
-        );
+    ui.painter().rect_filled(rect, 8., tile);
+    if enabled && response.hovered() {
         ui.painter().rect_stroke(
             rect,
             8.,
@@ -127,78 +131,72 @@ fn icon_button_on(
             egui::StrokeKind::Inside,
         );
     }
-    let color = if fill.is_some() {
-        ON_PRIMARY
+    paint_icon(ui.painter(), rect, icon, color);
+    if enabled {
+        response.on_hover_text(label)
     } else {
-        visuals.text_color()
-    };
-    let center = rect.center();
+        response.on_disabled_hover_text(label)
+    }
+}
+
+/// Draws one of the symbols in `Icon` inside `rect` using plain line segments.
+fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Color32) {
     let stroke = egui::Stroke::new(2., color);
-    let painter = ui.painter();
+    let c = rect.center();
+    let p = |x: f32, y: f32| c + egui::vec2(x, y);
+    // A polyline around a centre, from one angle to another.
+    let arc = |center: egui::Pos2, radius: f32, from: f32, to: f32, steps: usize| {
+        let points = (0..=steps)
+            .map(|i| {
+                let angle = from + (to - from) * i as f32 / steps as f32;
+                center + egui::vec2(radius * angle.cos(), radius * angle.sin())
+            })
+            .collect::<Vec<egui::Pos2>>();
+        painter.add(egui::Shape::line(points, stroke));
+    };
+    let line = |points: Vec<egui::Pos2>| painter.add(egui::Shape::line(points, stroke));
     match icon {
         Icon::Speaker(on) => {
             // Speaker cone, with sound waves when on and a cross when off.
-            let body = vec![
-                center + egui::vec2(-9., -3.),
-                center + egui::vec2(-4., -3.),
-                center + egui::vec2(2., -9.),
-                center + egui::vec2(2., 9.),
-                center + egui::vec2(-4., 3.),
-                center + egui::vec2(-9., 3.),
-            ];
-            painter.add(egui::Shape::convex_polygon(body, color, egui::Stroke::NONE));
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    p(-10., -4.),
+                    p(-5., -4.),
+                    p(1., -10.),
+                    p(1., 10.),
+                    p(-5., 4.),
+                    p(-10., 4.),
+                ],
+                color,
+                egui::Stroke::NONE,
+            ));
             if on {
-                for radius in [5., 9.] {
-                    painter.add(egui::Shape::arc(
-                        center + egui::vec2(2., 0.),
-                        radius,
-                        -0.9..=0.9,
-                        stroke,
-                        Color32::TRANSPARENT,
-                    ));
-                }
+                arc(p(3., 0.), 5., -0.9, 0.9, 8);
+                arc(p(3., 0.), 9., -0.9, 0.9, 10);
             } else {
-                painter.add(egui::Shape::line(
-                    center + egui::vec2(6., -5.),
-                    center + egui::vec2(14., 5.),
-                    stroke,
-                ));
-                painter.add(egui::Shape::line(
-                    center + egui::vec2(14., -5.),
-                    center + egui::vec2(6., 5.),
-                    stroke,
-                ));
+                line(vec![p(6., -5.), p(14., 5.)]);
+                line(vec![p(14., -5.), p(6., 5.)]);
             }
         }
         Icon::Refresh => {
-            painter.add(egui::Shape::arc(
-                center,
-                8.5,
-                -0.4..=5.2,
-                stroke,
-                Color32::TRANSPARENT,
-            ));
-            // Arrow head at the open end of the arc.
-            let tip = center + egui::vec2(8.5 * 5.2f32.cos(), 8.5 * 5.2f32.sin());
-            painter.add(egui::Shape::line(tip, tip + egui::vec2(-1., -7.), stroke));
-            painter.add(egui::Shape::line(tip, tip + egui::vec2(6., 1.5), stroke));
+            // An almost complete circle with an arrow head at its open end.
+            arc(c, 8.5, -0.6, 5.2, 20);
+            let tip = c + egui::vec2(8.5 * 5.2f32.cos(), 8.5 * 5.2f32.sin());
+            line(vec![
+                tip + egui::vec2(-1., -7.),
+                tip,
+                tip + egui::vec2(6., 1.5),
+            ]);
         }
         Icon::Send => {
             // A paper plane pointing right.
-            let points = vec![
-                center + egui::vec2(-10., -8.),
-                center + egui::vec2(10., 0.),
-                center + egui::vec2(-10., 8.),
-                center + egui::vec2(-6., 0.),
-            ];
             painter.add(egui::Shape::convex_polygon(
-                points,
+                vec![p(-10., -8.), p(10., 0.), p(-10., 8.), p(-6., 0.)],
                 color,
                 egui::Stroke::NONE,
             ));
         }
     }
-    response.on_hover_text(label)
 }
 
 #[derive(Clone, Copy)]

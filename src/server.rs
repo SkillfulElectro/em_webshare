@@ -14,7 +14,6 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use axum_server::tls_rustls::RustlsConfig;
 use futures_util::{Stream, StreamExt};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::Deserialize;
@@ -683,16 +682,21 @@ async fn http3_serves_the_same_room_as_tcp() -> anyhow::Result<()> {
     });
     let server =
         tokio::spawn(async move { crate::http3::serve(endpoint, &identity, router).await });
-    // A QUIC client that trusts only the room's own CA.
+    // A QUIC client that trusts only the room's own CA. The chain ends with
+    // that CA, so it is taken from the identity instead of being parsed again.
+    let ca = identity
+        .chain
+        .last()
+        .expect("chain includes the CA")
+        .clone();
     let mut roots = rustls::RootCertStore::empty();
-    roots.add(
-        rustls::pki_types::CertificateDer::pem_slice_iter(identity.ca.as_bytes())
-            .next()
-            .unwrap()?,
-    )?;
-    let mut client_crypto = rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    roots.add(ca)?;
+    let mut client_crypto = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     client_crypto.alpn_protocols = vec![b"h3".to_vec()];
     let mut client = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(client_crypto)?,

@@ -1,6 +1,7 @@
 use crate::{
     peer::{History, Peer},
     share::{Entry, Message, Shared},
+    widgets,
 };
 use eframe::egui;
 use std::{

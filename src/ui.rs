@@ -3,7 +3,7 @@ use crate::{
     host_settings::{HostSettings, Protocol},
     server::{self, Running},
     share::{Draft, Room},
-    widgets::{self, card, switch, FOCUS, PRIMARY},
+    widgets::{self, card, switch, FOCUS, INK, MUTED, ON_PRIMARY, PRIMARY},
 };
 use eframe::egui::{self, RichText};
 use std::{
