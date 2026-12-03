@@ -245,10 +245,10 @@ jobs:
           export GNUPGHOME="$RUNNER_TEMP/gnupg"
           mkdir -p "$GNUPGHOME"
           printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          # Only detached signatures are published; no key material ships.
           for archive in dist/*.zip; do
             gpg --batch --yes --pinentry-mode loopback --armor --detach-sign "$archive"
           done
-          gpg --armor --export > dist/EMWebShare-signing-key.asc
       - name: Publish tagged binaries
         shell: bash
         run: |
@@ -269,7 +269,7 @@ jobs:
             gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/release-assets"
             for file in "${archives[@]}" "${signatures[@]}"; do grep -Fqx "${file##*/}" "$RUNNER_TEMP/release-assets"; done
           else
-            gh release create "$tag" "${archives[@]}" "${signatures[@]}" dist/EMWebShare-signing-key.asc \
+            gh release create "$tag" "${archives[@]}" "${signatures[@]}" \
               --target "$GITHUB_SHA" --title "EMWebShare $tag" --generate-notes "${flags[@]}"
           fi
           python3 .github/scripts/release.py update
