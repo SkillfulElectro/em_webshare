@@ -811,13 +811,8 @@ pub async fn start(
     let addresses = lan_addresses()?;
     let foreground = crate::session::Session::new(true)?;
     let (tcp, quic) = bind(port, https, protocol)?;
-    let port = match &tcp {
-        Some(listener) => listener.local_addr()?.port(),
-        None => quic
-            .as_ref()
-            .and_then(|endpoint| endpoint.local_port())
-            .context("HTTP/3 listener has no local port")?,
-    };
+    let tcp = tcp.context("TCP listener is missing")?;
+    let port = tcp.local_addr()?.port();
     let addresses: Vec<IpAddr> = if addresses.is_empty() {
         vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]
     } else {
@@ -846,31 +841,23 @@ pub async fn start(
     let tls = https.then(|| tcp_tls(&identity, protocol));
     let quic_identity = identity.clone();
     let quic_router = router.clone();
-    let quic_task = quic.clone();
     let task = tokio::spawn(async move {
         let _foreground = foreground;
-        let tcp = tcp.map(|listener| {
-            let tls = tls.clone();
-            let control = control.clone();
-            let service = service.clone();
-            async move { serve_tcp(listener, tls, protocol, service, control).await }
-        });
-        let quic = quic_task.map(|endpoint| {
+        let tcp_fut = async move { serve_tcp(tcp, tls, protocol, service, control).await };
+        let quic = quic.map(|endpoint| {
             let identity = quic_identity.clone();
             let router = quic_router.clone();
             async move { crate::http3::serve(endpoint, &identity, router).await }
         });
-        match (tcp, quic) {
-            (Some(tcp), Some(quic)) => {
-                // Both listeners share the port; the room ends when either stops.
+        match quic {
+            // Both listeners share the port; the room ends when either stops.
+            Some(quic) => {
                 tokio::select! {
-                    result = tcp => result,
+                    result = tcp_fut => result,
                     result = quic => result,
                 }
             }
-            (Some(tcp), None) => tcp.await,
-            (None, Some(quic)) => quic.await,
-            (None, None) => Ok(()),
+            None => tcp_fut.await,
         }
     });
     Ok(Running {
@@ -898,7 +885,8 @@ fn tcp_tls(
         Protocol::Auto => vec![b"h2".to_vec(), b"http/1.1".to_vec()],
         Protocol::Http1 => vec![b"http/1.1".to_vec()],
         Protocol::Http2 => vec![b"h2".to_vec()],
-        Protocol::Http3 => Vec::new(),
+        // HTTP/3 rooms still bootstrap over TCP; QUIC is discovered via Alt-Svc.
+        Protocol::Http3 => vec![b"h2".to_vec(), b"http/1.1".to_vec()],
     };
     axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(config))
 }
@@ -934,9 +922,6 @@ fn bind(
     https: bool,
     protocol: Protocol,
 ) -> anyhow::Result<(Option<TcpListener>, Option<crate::http3::Endpoint>)> {
-    if !protocol.tcp() {
-        return Ok((None, Some(crate::http3::Endpoint::bind(port)?)));
-    }
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port))?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();

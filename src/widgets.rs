@@ -142,56 +142,61 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
     let v = |x: f32, y: f32| c + egui::vec2(x * k, y * k);
     match icon {
         Icon::Speaker(on) => {
-            // A compact speaker cone with either two sound waves or a cross.
+            // Filled speaker with a short and a long arc when on, a thin
+            // diagonal slash when off, drawn from round-capped strokes.
+            let stroke = |width: f32| egui::Stroke::new(width * k, color);
+            let cap = |points: Vec<egui::Pos2>, width: f32| {
+                painter.add(egui::Shape::line(points, stroke(width)));
+            };
             painter.add(egui::Shape::convex_polygon(
                 vec![
-                    v(-13., -5.),
-                    v(-7., -5.),
-                    v(-1., -11.),
-                    v(-1., 11.),
-                    v(-7., 5.),
-                    v(-13., 5.),
+                    v(-14., -6.),
+                    v(-8., -6.),
+                    v(-2., -12.),
+                    v(-2., 12.),
+                    v(-8., 6.),
+                    v(-14., 6.),
                 ],
                 color,
                 egui::Stroke::NONE,
             ));
-            let stroke = egui::Stroke::new(2.0_f32 * k, color);
             if on {
-                for (radius, steps) in [(6., 10), (10.5, 12)] {
-                    let points = (0..=steps)
-                        .map(|i| {
-                            let a = -0.75 + 1.5 * i as f32 / steps as f32;
-                            c + k * egui::vec2(3. + radius * a.cos(), radius * a.sin())
-                        })
-                        .collect::<Vec<egui::Pos2>>();
-                    painter.add(egui::Shape::line(points, stroke));
+                for (radius, half, steps) in [(7., 0.7, 12), (12., 0.62, 16)] {
+                    cap(
+                        (0..=steps)
+                            .map(|i| {
+                                let a = -half + 2. * half * i as f32 / steps as f32;
+                                c + k * egui::vec2(3. + radius * a.cos(), radius * a.sin())
+                            })
+                            .collect(),
+                        2.6,
+                    );
                 }
             } else {
-                painter.add(egui::Shape::line(vec![v(4., -4.), v(11., 4.)], stroke));
-                painter.add(egui::Shape::line(vec![v(11., -4.), v(4., 4.)], stroke));
+                // Slash from lower-left to upper-right across the cone.
+                let line = egui::Shape::line(vec![v(2., 10.), v(14., -10.)], stroke(2.6));
+                painter.add(line);
             }
         }
         Icon::Refresh => {
-            // A three-quarter ring with a solid arrowhead at its tip.
-            let r = 8.5 * k;
-            let (from, to) = (-2.35, 2.35);
-            let ring = (0..=28)
+            // Circular arrow: an almost complete ring whose ends carry a
+            // solid triangular head, the standard reload glyph.
+            let r = 9.5 * k;
+            let (from, to) = (-0.9f32, 4.2f32);
+            let ring = (0..=40)
                 .map(|i| {
-                    let a = from + (to - from) * i as f32 / 28.;
+                    let a = from + (to - from) * i as f32 / 40.;
                     c + r * egui::vec2(a.cos(), a.sin())
                 })
                 .collect::<Vec<egui::Pos2>>();
-            painter.add(egui::Shape::line(
-                ring,
-                egui::Stroke::new(2.4_f32 * k, color),
-            ));
-            let tip = c + r * egui::vec2(to.cos(), to.sin());
-            let tangent = egui::vec2(-to.sin(), to.cos());
-            let normal = egui::vec2(to.cos(), to.sin());
+            painter.add(egui::Shape::line(ring, egui::Stroke::new(2.6 * k, color)));
+            let dir = egui::vec2(-(to).sin(), to.cos());
+            let out = egui::vec2(to.cos(), to.sin());
+            let tip = c + r * out;
             let head = vec![
-                tip + normal * 4.5 * k - tangent * 3.5 * k,
-                tip + tangent * 1.5 * k,
-                tip - normal * 4.5 * k - tangent * 3.5 * k,
+                tip + dir * 5.5 * k,
+                tip + out * 5.5 * k,
+                tip - out * 5.5 * k,
             ];
             painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
         }

@@ -24,12 +24,15 @@ impl Protocol {
         https || self != Self::Http3
     }
 
+    /// HTTP/3 and Auto both serve QUIC; only HTTP/3 makes a UDP failure fatal.
     pub fn quic(self) -> bool {
         self == Self::Auto || self == Self::Http3
     }
 
+    /// Every mode serves TCP: browsers only discover HTTP/3 through a response
+    /// that arrives over TCP first, so a TCP listener is always needed.
     pub fn tcp(self) -> bool {
-        self == Self::Auto || self == Self::Http1 || self == Self::Http2
+        true
     }
 }
 
@@ -106,7 +109,7 @@ fn http3_requires_encryption_and_fixed_modes_serve_one_transport() {
         assert!(protocol.available(false));
     }
     assert!(Protocol::Auto.quic() && Protocol::Auto.tcp());
-    assert!(Protocol::Http3.quic() && !Protocol::Http3.tcp());
+    assert!(Protocol::Http3.quic() && Protocol::Http3.tcp());
     for protocol in [Protocol::Http1, Protocol::Http2] {
         assert!(protocol.tcp() && !protocol.quic());
     }

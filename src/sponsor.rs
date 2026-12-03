@@ -209,6 +209,9 @@ pub struct Sponsors {
     texture: Option<egui::TextureHandle>,
     audio: Option<Load<Vec<u8>>>,
     playing: Option<Playback>,
+    /// Sound preference, off by default. When on, a sponsor clip plays if the
+    /// current campaign has one; otherwise the card simply stays silent.
+    sound: bool,
     status: &'static str,
 }
 
@@ -223,11 +226,23 @@ impl Sponsors {
             texture: None,
             audio: None,
             playing: None,
+            sound: false,
             status: "",
         })
     }
 
     pub fn mute(&mut self) {
+        self.sound = false;
+        self.stop();
+    }
+
+    /// Pauses the current clip; it restarts once the page is visible again.
+    pub fn pause(&mut self) {
+        self.stop();
+    }
+
+    /// Stops any clip without changing the sound preference.
+    fn stop(&mut self) {
         self.audio = None;
         self.playing = None;
     }
@@ -242,7 +257,7 @@ impl Sponsors {
 
     fn update(&mut self, ctx: &egui::Context, rt: &Runtime) {
         if let Some(result) = Load::poll(&mut self.feed) {
-            self.mute();
+            self.stop();
             self.current = None;
             self.artwork = None;
             self.texture = None;
@@ -259,7 +274,7 @@ impl Sponsors {
             .as_secs();
         let current = selected(&self.campaigns, now);
         if current != self.current {
-            self.mute();
+            self.stop();
             self.texture = None;
             self.status = "";
             self.current = current;
@@ -267,6 +282,22 @@ impl Sponsors {
                 .and_then(|i| self.campaigns[i].icon_url.clone())
                 .filter(|url| media_url(url, ".png"))
                 .map(|url| Load::start(rt, async move { image(&bytes(&url, 1024 * 1024).await?) }));
+        }
+        // Honour the sound preference for the current campaign: start a clip when
+        // one is available, and never keep playing when sound is off.
+        let audio_url = self
+            .current
+            .and_then(|i| self.campaigns.get(i))
+            .and_then(|c| c.audio_url.clone())
+            .filter(|url| media_url(url, ".mp3"));
+        if !self.sound {
+            self.stop();
+        } else if self.playing.is_none() && self.audio.is_none() {
+            if let Some(url) = audio_url {
+                self.audio = Some(Load::start(rt, async move {
+                    bytes(&url, 2 * 1024 * 1024).await
+                }));
+            }
         }
         if let Some(result) = Load::poll(&mut self.artwork) {
             self.texture = result
@@ -317,8 +348,9 @@ impl Sponsors {
             ui.hyperlink_to("@mronoob · Telegram", CONTACT);
         });
         ui.horizontal(|ui| {
-            let on = self.playing.is_some() || self.audio.is_some();
-            // The speaker is always available: without a clip it simply says so.
+            // The speaker is never gated: it flips the sound preference, and a
+            // clip plays whenever the current sponsor provides one.
+            let on = self.sound;
             if icon_button(
                 ui,
                 Icon::Speaker(on),
@@ -331,19 +363,15 @@ impl Sponsors {
             )
             .clicked()
             {
-                if on {
-                    self.mute();
-                } else if let Some(url) = audio_url.clone() {
-                    self.status = "";
-                    self.audio = Some(Load::start(rt, async move {
-                        bytes(&url, 2 * 1024 * 1024).await
-                    }));
-                } else {
-                    self.status = "This sponsor has no soundtrack";
+                self.sound = !self.sound;
+                if !self.sound {
+                    self.stop();
+                } else if audio_url.is_none() {
+                    self.status = "Sound is on; this sponsor has no soundtrack";
                 }
             }
-            if icon_button(ui, Icon::Refresh, "Refresh sponsors", self.feed.is_none()).clicked() {
-                self.mute();
+            if icon_button(ui, Icon::Refresh, "Refresh sponsors", true).clicked() {
+                self.stop();
                 self.feed = Some(Load::start(rt, fetch_feed()));
             }
             if self.feed.is_some() {

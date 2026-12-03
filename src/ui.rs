@@ -228,6 +228,13 @@ impl Dashboard {
                 let clicked = response.clicked();
                 if !available {
                     response.on_disabled_hover_text("HTTP/3 requires HTTPS");
+                } else if protocol == Protocol::Http3 {
+                    response.on_hover_text(
+                        "Require HTTP/3 over UDP; HTTP/2 and HTTP/1.1 still serve over TCP",
+                    );
+                } else if protocol == Protocol::Auto {
+                    response
+                        .on_hover_text("HTTP/3 when UDP is available, plus HTTP/2 and HTTP/1.1");
                 }
                 if clicked {
                     self.settings.protocol = protocol;
@@ -651,8 +658,9 @@ impl eframe::App for Dashboard {
                 self.notice = format!("Could not save host settings: {e}");
             }
         }
+        // Leaving the page or unfocusing pauses the clip; the sound preference stays.
         if self.tab != 0 || !ctx.input(|i| i.focused) {
-            self.sponsors.mute();
+            self.sponsors.pause();
         }
         // Repaint only when something is changing. Input and the text cursor
         // request their own frames, so an idle screen stays still instead of
