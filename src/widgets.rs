@@ -121,8 +121,11 @@ pub fn release_focus_on_outside_press(ctx: &egui::Context) {
     // good are treated as taps away.
     let press = ctx.input(|input| input.pointer.interact_pos());
     let landed_on_field = press.is_some_and(|pos| {
-        ctx.read_response(focused)
-            .is_some_and(|response| response.interact_rect.contains(pos))
+        ctx.read_response(focused).is_some_and(|response| {
+            // The field's long-press menu (cut/copy/paste) floats above the
+            // form; tapping one of its items must not close the field.
+            response.interact_rect.contains(pos) || ctx.layer_id_at(pos) != Some(response.layer_id)
+        })
     });
     if !landed_on_field {
         ctx.memory_mut(|memory| memory.surrender_focus(focused));
