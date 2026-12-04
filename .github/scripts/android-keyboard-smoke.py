@@ -188,8 +188,10 @@ def main(apk):
     tap_fraction(width, height, 0.5, 0.512, "address field")
     wait_for(lambda s: shown(s, True), "keyboard reopens on the same field")
 
-    # Tapping empty space must drop focus and close the keyboard.
-    adb("shell", "input", "tap", str(width // 2), str(height // 6))
+    # Tapping empty space must drop focus and close the keyboard. The left
+    # margin of the "Peers" label is plain text: nothing there opens or
+    # creates anything, unlike the tab bar or the room buttons.
+    adb("shell", "input", "tap", str(int(width * 0.03)), str(int(height * 0.56)))
     wait_for(lambda s: shown(s, False), "tapping outside closes the keyboard")
 
     # And the field must still work afterwards.
