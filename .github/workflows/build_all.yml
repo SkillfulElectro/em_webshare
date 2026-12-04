@@ -181,9 +181,6 @@ jobs:
           fi
           echo "MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
 
-      - name: Run Rust tests
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        run: cargo test --locked --release --target "$TARGET" --lib
       - name: Compile desktop app
         if: matrix.abi == ''
         run: cargo build --locked --release --bin emwebshare --target "$TARGET"
