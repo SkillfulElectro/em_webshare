@@ -414,6 +414,38 @@ fn tapping_away_or_switching_fields_moves_keyboard_focus() {
     frame(down);
     assert_eq!(frame(up).0, Some(second_id));
     assert!(!ctx.memory(|memory| memory.has_focus(first_id)));
+
+    // A drag starts on the field to scroll the form. It must not be treated as
+    // a tap away, or the keyboard would close mid-swipe.
+    let touch = |phase, pos| Event::Touch {
+        device_id: TouchDeviceId(0),
+        id: TouchId(0),
+        phase,
+        pos,
+        force: None,
+    };
+    let button = |pressed, pos| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let start = second_rect.center();
+    frame(vec![
+        touch(TouchPhase::Start, start),
+        Event::PointerMoved(start),
+        button(true, start),
+    ]);
+    let mut target = start;
+    for step in 1..=4 {
+        target.y = start.y - 20. * step as f32;
+        frame(vec![
+            touch(TouchPhase::Move, target),
+            Event::PointerMoved(target),
+        ]);
+    }
+    frame(vec![touch(TouchPhase::End, target), button(false, target)]);
+    assert!(ctx.memory(|memory| memory.has_focus(second_id)));
 }
 
 #[cfg(test)]
