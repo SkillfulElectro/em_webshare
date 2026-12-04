@@ -24,6 +24,38 @@ pub struct History {
     pub total: u64,
 }
 
+#[derive(Debug)]
+pub struct UnknownIssuer;
+
+impl std::fmt::Display for UnknownIssuer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "Host certificate not trusted. Paste the host’s public CA certificate and try again.",
+        )
+    }
+}
+
+impl std::error::Error for UnknownIssuer {}
+
+fn unknown_issuer(mut error: &(dyn std::error::Error + 'static)) -> bool {
+    loop {
+        if matches!(
+            error.downcast_ref::<rustls::Error>(),
+            Some(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer
+            ))
+        ) {
+            return true;
+        }
+        let next = error
+            .downcast_ref::<std::io::Error>()
+            .and_then(|error| error.get_ref().map(|inner| inner as &dyn std::error::Error))
+            .or_else(|| error.source());
+        let Some(next) = next else { return false };
+        error = next;
+    }
+}
+
 /// Reads the address of a room. A host shows a full address, but a bare host
 /// and port is also accepted: a missing scheme means plain HTTP, which the
 /// caller must still approve. Guessing HTTPS there would fail against a plain
@@ -84,7 +116,14 @@ impl Peer {
             .post(origin.join("api/login")?)
             .json(password)
             .send()
-            .await?
+            .await
+            .map_err(|error| {
+                if unknown_issuer(&error) {
+                    anyhow::Error::new(UnknownIssuer)
+                } else {
+                    error.into()
+                }
+            })?
             .error_for_status()?;
         let cookie = response
             .headers()

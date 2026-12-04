@@ -23,7 +23,7 @@ pub struct Connection {
     address: String,
     password: String,
     ca: String,
-    ca_fingerprint: String,
+    needs_ca: bool,
     allow_plaintext: bool,
     peer: Option<Peer>,
     foreground: Option<crate::session::Session>,
@@ -196,7 +196,10 @@ impl Connection {
                 self.last_poll = None;
             }
             Ok(Event::Received) => self.notice = "Received in Shared files".into(),
-            Err(e) => self.notice = format!("{e:#}"),
+            Err(e) => {
+                self.needs_ca = e.is::<crate::peer::UnknownIssuer>();
+                self.notice = format!("{e:#}");
+            }
         }
     }
 
@@ -218,38 +221,39 @@ impl Connection {
         }
         let Some(peer) = self.peer.clone() else {
             ui.label("Enter the address shown on the other device.");
-            ui.add(
+            if widgets::text_field(
+                ui,
                 egui::TextEdit::singleline(&mut self.address)
                     .hint_text("https://192.168.1.10:8000"),
-            );
-            ui.add(
+                false,
+            )
+            .changed()
+            {
+                self.allow_plaintext = false;
+            }
+            widgets::text_field(
+                ui,
                 egui::TextEdit::singleline(&mut self.password)
                     .password(true)
                     .hint_text("Host password (if set)"),
+                true,
             );
-            ui.collapsing("Trust a private HTTPS certificate", |ui| {
-                ui.label(
-                    "Paste the host’s public CA certificate after verifying it with the host.",
-                );
-                if ui.text_edit_multiline(&mut self.ca).changed() {
-                    self.ca_fingerprint =
-                        crate::tls::fingerprint(&self.ca).unwrap_or_else(|e| e.to_string());
-                }
-                if !self.ca.trim().is_empty() {
-                    ui.label("Compare this SHA-256 fingerprint with the host screen:");
-                    ui.monospace(&self.ca_fingerprint);
-                }
-            });
+            egui::CollapsingHeader::new("Host certificate")
+                .open(std::mem::take(&mut self.needs_ca).then_some(true))
+                .show(ui, |ui| {
+                    widgets::text_field(
+                        ui,
+                        egui::TextEdit::multiline(&mut self.ca)
+                            .hint_text("Public CA certificate (PEM)"),
+                        false,
+                    );
+                });
             // The approval is needed for any address that is not HTTPS,
             // including a bare host and port, which means plain HTTP.
             if self.address.trim().starts_with("https://") {
                 self.allow_plaintext = false;
             } else {
-                crate::widgets::switch(
-                    ui,
-                    &mut self.allow_plaintext,
-                    "Allow unencrypted HTTP for this connection",
-                );
+                crate::widgets::switch(ui, &mut self.allow_plaintext, "Allow plain HTTP");
             }
             if crate::widgets::primary(ui, "Connect", self.pending.is_none()).clicked() {
                 let (address, password, ca) =

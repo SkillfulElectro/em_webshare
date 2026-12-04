@@ -138,6 +138,18 @@ pub fn copy_text(text: &str) -> Result<()> {
     })
 }
 
+pub fn paste_text() -> Result<Option<String>> {
+    with_activity(|env, activity| {
+        let text = env
+            .call_method(activity, "pasteShareText", "()Ljava/lang/String;", &[])?
+            .l()?;
+        if text.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(env.get_string(&JString::from(text))?.into()))
+    })
+}
+
 /// The device model, used to name the host in the nearby-rooms list.
 pub fn device_name() -> String {
     with_activity(|env, activity| {

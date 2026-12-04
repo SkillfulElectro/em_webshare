@@ -503,7 +503,6 @@ async fn direct_upload_checks_size_before_publishing_and_preserves_ranges() -> a
 pub struct Running {
     pub urls: Vec<String>,
     pub public_ca: Arc<str>,
-    pub ca_fingerprint: String,
     pub handle: axum_server::Handle<SocketAddr>,
     pub task: tokio::task::JoinHandle<std::io::Result<()>>,
     pub protocol: Protocol,
@@ -990,7 +989,8 @@ async fn secure_peers_require_matching_trust() -> anyhow::Result<()> {
     let task =
         tokio::spawn(server.serve(routes(api).into_make_service_with_connect_info::<SocketAddr>()));
     assert!(Peer::connect(&url, "pass", &other_ca, false).await.is_err());
-    assert!(Peer::connect(&url, "pass", "", false).await.is_err());
+    assert!(matches!(Peer::connect(&url, "pass", "", false).await,
+        Err(error) if error.is::<crate::peer::UnknownIssuer>()));
     assert!(Peer::connect(&format!("http://{addr}"), "pass", &ca, true)
         .await
         .is_err());
@@ -1033,10 +1033,6 @@ pub async fn start(
         Some(crate::tls::prepare(&dir, &addresses).await?)
     } else {
         None
-    };
-    let ca_fingerprint = match &identity {
-        Some(identity) => crate::tls::fingerprint(&identity.ca)?,
-        None => String::new(),
     };
     let public_ca: Arc<str> = identity
         .as_ref()
@@ -1109,7 +1105,6 @@ pub async fn start(
     });
     Ok(Running {
         public_ca,
-        ca_fingerprint,
         urls: addresses
             .iter()
             .map(|ip| format!("{}://{ip}:{port}", if https { "https" } else { "http" }))

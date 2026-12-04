@@ -15,8 +15,7 @@ pub fn theme(ctx: &egui::Context) {
     visuals.error_fg_color = DANGER;
     visuals.selection.bg_fill = SELECTED;
     visuals.selection.stroke = egui::Stroke::new(2.0_f32, FOCUS);
-    // Text fields and buttons use a small radius so inputs look like fields,
-    // not pills, and tall scripts are not clipped.
+    // Keep buttons slightly rounded; text fields override this below.
     for (widget, fill, border, radius) in [
         (&mut visuals.widgets.noninteractive, SURFACE, LINE, 6),
         (&mut visuals.widgets.inactive, RAISED, OUTLINE, 6),
@@ -46,6 +45,96 @@ pub fn theme(ctx: &egui::Context) {
         }
         // Scroll bars stay visible so it is clear where a screen can scroll.
         style.spacing.scroll = egui::style::ScrollStyle::solid();
+    });
+}
+
+pub fn text_field(ui: &mut egui::Ui, field: egui::TextEdit<'_>, _password: bool) -> egui::Response {
+    ui.scope(|ui| {
+        #[cfg(target_os = "android")]
+        let id = ui.next_auto_id();
+        #[cfg(target_os = "android")]
+        let field = field.id(id);
+        let widgets = &mut ui.style_mut().visuals.widgets;
+        for state in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
+            &mut widgets.open,
+            &mut widgets.noninteractive,
+        ] {
+            state.corner_radius = egui::CornerRadius::ZERO;
+        }
+        #[cfg(target_os = "android")]
+        let editing_from_menu = ui
+            .ctx()
+            .data_mut(|data| data.remove_temp::<Option<egui::Event>>(id).flatten())
+            .filter(|_| ui.is_enabled())
+            .is_some_and(|event| {
+                ui.memory_mut(|memory| memory.request_focus(id));
+                ui.input_mut(|input| input.events.push(event));
+                true
+            });
+        let response = ui.add(field);
+        #[cfg(target_os = "android")]
+        if editing_from_menu {
+            // Keep the synthetic edit scoped to its target field.
+            ui.input_mut(|input| {
+                input.events.pop();
+            });
+        }
+        #[cfg(target_os = "android")]
+        if response.enabled() {
+            clipboard_menu(&response, _password);
+        }
+        response
+    })
+    .inner
+}
+
+#[cfg(target_os = "android")]
+fn clipboard_menu(field: &egui::Response, password: bool) {
+    // Long-press opens egui's context menu. Feed edits through TextEdit so it
+    // handles selections, undo, character limits and its normal change events.
+    field.context_menu(|ui| {
+        let mut event = None;
+        if !password {
+            let selected = egui::TextEdit::load_state(ui.ctx(), field.id)
+                .and_then(|state| state.cursor.char_range())
+                .is_some_and(|range| !range.is_empty());
+            if ui.add_enabled(selected, egui::Button::new("Cut")).clicked() {
+                event = Some(egui::Event::Cut);
+            }
+            if ui
+                .add_enabled(selected, egui::Button::new("Copy"))
+                .clicked()
+            {
+                event = Some(egui::Event::Copy);
+            }
+        }
+        if ui.button("Paste").clicked() {
+            match crate::android_host::paste_text() {
+                Ok(Some(text)) => event = Some(egui::Event::Paste(text)),
+                Ok(None) => (),
+                Err(e) => eprintln!("Could not read Android clipboard: {e}"),
+            }
+            ui.close_menu();
+        }
+        if ui.button("Select all").clicked() {
+            event = Some(egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            });
+        }
+        if let Some(event) = event {
+            field.request_focus();
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(field.id, Some(event)));
+            ui.ctx().request_repaint();
+            ui.close_menu();
+        }
     });
 }
 
@@ -343,20 +432,28 @@ pub fn bubble(ui: &mut egui::Ui, msg: &Message) {
 
 /// The name field sits above the message box, and the send control is an icon.
 pub fn composer(ui: &mut egui::Ui, username: &mut String, draft: &mut String, ready: bool) -> bool {
-    ui.add(
+    text_field(
+        ui,
         egui::TextEdit::singleline(username)
             .char_limit(50)
             .hint_text("Your display name (optional)"),
+        false,
     );
     let mut send = false;
     ui.horizontal(|ui| {
-        let field = ui.add_enabled(
-            ready,
-            egui::TextEdit::multiline(draft)
-                .desired_rows(1)
-                .desired_width((ui.available_width() - 48.).max(80.))
-                .hint_text("Write a message…"),
-        );
+        let field = ui
+            .add_enabled_ui(ready, |ui| {
+                let width = (ui.available_width() - 48.).max(80.);
+                text_field(
+                    ui,
+                    egui::TextEdit::multiline(draft)
+                        .desired_rows(1)
+                        .desired_width(width)
+                        .hint_text("Write a message…"),
+                    false,
+                )
+            })
+            .inner;
         // Enter sends on desktop; Shift+Enter inserts a newline.
         send = field.lost_focus()
             && ui.input(|i| i.key_pressed(egui::Key::Enter))

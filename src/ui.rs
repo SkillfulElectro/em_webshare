@@ -17,33 +17,14 @@ const FRAME: Duration = Duration::from_millis(16);
 /// The conversation is checked for new messages a few times per second.
 const CHAT_POLL: Duration = Duration::from_millis(400);
 
-fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str, fingerprint: &str) {
-    ui.label("Compare this SHA-256 fingerprint on the other device:");
-    ui.add(egui::Label::new(RichText::new(fingerprint).monospace().color(FOCUS)).wrap());
+fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
     ui.horizontal_wrapped(|ui| {
-        if ui.button("Copy fingerprint").clicked() {
-            *notice = copy_text(ui, fingerprint);
+        if ui.button("Save certificate…").clicked() {
+            *notice = export_certificate(pem);
         }
         if ui.button("Copy public CA certificate").clicked() {
             *notice = copy_text(ui, pem);
         }
-    });
-}
-
-/// How to install the host certificate so the browser stops warning.
-fn install_hint(ui: &mut egui::Ui) {
-    ui.collapsing("Install it so the browser stops warning", |ui| {
-        ui.weak(
-            "Install the public certificate as a trusted CA on the device that opens the room. \
-             Only install a certificate you exported from your own host.",
-        );
-        ui.label("Android: Settings → Security → Encryption & credentials → Install a certificate → CA certificate.");
-        ui.label("iPhone or iPad: open the file, allow the profile, then Settings → General → VPN & Device Management → install, and finally Settings → General → About → Certificate Trust Settings → enable full trust.");
-        ui.label("Windows: double-click the file → Install Certificate → Local Machine → Place all certificates in the following store → Trusted Root Certification Authorities.");
-        ui.label("macOS: open the file in Keychain Access, add it to the System keychain, then set it to Always Trust.");
-        ui.weak(
-            "Addresses are IP addresses, so the certificate is valid for those IPs only and must be re-exported if the host address changes.",
-        );
     });
 }
 
@@ -175,22 +156,7 @@ impl Dashboard {
             }
             if self.settings.https {
                 ui.collapsing("Host certificate", |ui| {
-                    certificate_actions(
-                        ui,
-                        &mut self.notice,
-                        &server.public_ca,
-                        &server.ca_fingerprint,
-                    );
-                    if ui
-                        .button("Save certificate…")
-                        .on_hover_text("Save the public certificate to install it on a device")
-                        .clicked()
-                    {
-                        self.notice = export_certificate(&server.public_ca);
-                    }
-                    ui.add_space(4.);
-                    install_hint(ui);
-                    ui.weak("Stop sharing to replace the certificate.");
+                    certificate_actions(ui, &mut self.notice, &server.public_ca);
                 });
             }
             if ui
@@ -208,9 +174,12 @@ impl Dashboard {
         ui.horizontal_wrapped(|ui| {
             ui.vertical(|ui| {
                 ui.colored_label(widgets::MUTED, "Port");
-                if ui
-                    .add(egui::TextEdit::singleline(&mut self.port).desired_width(64.))
-                    .changed()
+                if widgets::text_field(
+                    ui,
+                    egui::TextEdit::singleline(&mut self.port).desired_width(64.),
+                    false,
+                )
+                .changed()
                 {
                     if let Ok(port) = self.port.parse() {
                         self.settings.port = port;
@@ -219,11 +188,13 @@ impl Dashboard {
             });
             ui.vertical(|ui| {
                 ui.colored_label(widgets::MUTED, "Room password");
-                ui.add(
+                widgets::text_field(
+                    ui,
                     egui::TextEdit::singleline(&mut self.password)
                         .password(true)
                         .hint_text("Optional")
                         .desired_width(144.),
+                    true,
                 );
             });
         });
@@ -283,14 +254,6 @@ impl Dashboard {
         });
         if self.settings.https {
             ui.collapsing("Host certificate", |ui| self.manage_certificate(ui));
-        } else {
-            ui.colored_label(
-                widgets::WARNING,
-                "HTTP is unencrypted, including the room password.",
-            );
-            ui.weak(
-                "A plain room serves HTTP/1.1 only: browsers cannot use HTTP/2 or HTTP/3 without TLS. Open the address exactly as shown, starting with http://",
-            );
         }
         if widgets::primary(ui, "Start sharing", true).clicked() {
             let Ok(port) = self.port.parse() else {
@@ -328,10 +291,7 @@ impl Dashboard {
                 return;
             }
         };
-        if authorities.is_empty() {
-            ui.weak("A local certificate is created the first time you share, or you can create it now.");
-        } else {
-            ui.label("Every certificate peers have trusted is kept here. The room serves the selected one.");
+        if !authorities.is_empty() {
             let mut select = None;
             let mut remove = None;
             for (index, ca) in authorities.iter().enumerate() {
@@ -347,30 +307,14 @@ impl Dashboard {
                     }
                     ui.monospace(format!("…{short}"));
                 });
-                if index == active {
-                    ui.weak("Selected for the next room. Stop sharing to switch.");
-                    certificate_actions(ui, &mut self.notice, &ca.certificate, &fingerprint);
-                    install_hint(ui);
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button("Save certificate…")
-                        .on_hover_text("Save the public certificate to install it on a device")
+                certificate_actions(ui, &mut self.notice, &ca.certificate);
+                if authorities.len() > 1
+                    && ui
+                        .button(RichText::new("Remove").color(widgets::DANGER))
                         .clicked()
-                    {
-                        self.notice = export_certificate(&ca.certificate);
-                    }
-                    if ui.button("Copy certificate").clicked() {
-                        self.notice = copy_text(ui, &ca.certificate);
-                    }
-                    if authorities.len() > 1
-                        && ui
-                            .button(RichText::new("Remove").color(widgets::DANGER))
-                            .clicked()
-                    {
-                        remove = Some(index);
-                    }
-                });
+                {
+                    remove = Some(index);
+                }
                 ui.separator();
             }
             if let Some(index) = select {
@@ -387,9 +331,7 @@ impl Dashboard {
             }
         }
         let generate = if self.confirm_rotation {
-            ui.label(
-                "Create a new certificate? Peers must trust the new certificate before reconnecting.",
-            );
+            ui.label("Create a new certificate?");
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Keep current").clicked() {
                     self.confirm_rotation = false;
@@ -754,6 +696,17 @@ impl eframe::App for Dashboard {
                     });
                 });
             });
+        #[cfg(target_os = "android")]
+        ctx.output_mut(|output| {
+            output.commands.retain(|command| {
+                if let egui::output::OutputCommand::CopyText(text) = command {
+                    let _ = crate::android_host::copy_text(text);
+                    false
+                } else {
+                    true
+                }
+            });
+        });
         if before != self.settings {
             if let Err(e) = self.settings.save(&self.dir) {
                 self.notice = format!("Could not save host settings: {e}");

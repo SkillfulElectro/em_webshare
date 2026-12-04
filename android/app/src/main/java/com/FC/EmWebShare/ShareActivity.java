@@ -138,6 +138,14 @@ public final class ShareActivity extends NativeActivity {
         });
     }
 
+    public String pasteShareText() {
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return null;
+        CharSequence text = clip.getItemAt(0).getText();
+        return text == null ? null : text.toString();
+    }
+
     public String deviceName() {
         return Build.MODEL != null && !Build.MODEL.isEmpty() ? Build.MODEL : "Android";
     }

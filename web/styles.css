@@ -65,7 +65,7 @@ button.btn-primary:not(:disabled):active { background: var(--muted); }
 button:disabled { opacity: .52; cursor: default; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 input:not([type=file]), textarea {
-    border: 1px solid var(--outline); border-radius: 6px; min-height: 40px; min-width: 0;
+    border: 1px solid var(--outline); border-radius: 0; min-height: 40px; min-width: 0;
     background: var(--canvas); color: var(--ink); padding: .5rem .75rem;
 }
 ::placeholder { color: var(--muted); opacity: 1; }
