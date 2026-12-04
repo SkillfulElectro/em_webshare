@@ -313,7 +313,8 @@ mod tests {
         // The toast is shown, and not yet leaving.
         assert_eq!(toasts.live.as_ref().unwrap().phase, Phase::Hold);
         // Past its lifetime it is marked for leaving.
-        toasts.live.as_mut().unwrap().seen = Instant::now() - LIFETIME - Duration::from_secs(1);
+        let expired = Instant::now() - LIFETIME - Duration::from_secs(1);
+        toasts.live.as_mut().unwrap().seen = expired;
         let _ = frame();
         assert_eq!(toasts.live.as_ref().unwrap().phase, Phase::Out);
     }
