@@ -202,8 +202,15 @@ fn text_field_with_mode(
 fn reveal_keyboard_field(ui: &egui::Ui, rect: egui::Rect) {
     let clip = ui.clip_rect();
     if rect.bottom() > clip.bottom() || rect.top() < clip.top() {
-        ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
+        ui.scroll_to_rect(rect, None);
     }
+}
+
+pub fn form_scroll_area() -> egui::ScrollArea {
+    // Apply scroll-to-field requests before the next layout. egui 0.31
+    // advances animated offsets after positioning the content for that frame.
+    // This switch only affects programmatic scrolling, not touch momentum.
+    egui::ScrollArea::vertical().animated(!cfg!(any(target_os = "android", test)))
 }
 
 #[cfg(test)]
@@ -222,7 +229,7 @@ fn focused_field_is_revealed_when_the_keyboard_reduces_the_scroll_area() {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
+                    form_scroll_area().show(ui, |ui| {
                         ui.add_space(240.);
                         let field = ui.label("Password field");
                         field_visible = ui.clip_rect().contains_rect(field.rect);

@@ -632,7 +632,7 @@ impl eframe::App for Dashboard {
                                 self.chat(ui);
                             });
                         } else {
-                            egui::ScrollArea::vertical()
+                            widgets::form_scroll_area()
                                 .id_salt(("page", current_tab))
                                 .show(ui, |ui| {
                                     ui.spacing_mut().item_spacing = egui::vec2(10., 9.);
