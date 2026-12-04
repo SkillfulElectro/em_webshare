@@ -167,12 +167,17 @@ public final class ShareActivity extends NativeActivity {
                 // (password, multiline). restartInput is a no-op until Android
                 // is actually serving this view.
                 if (changed) keyboard.restartPending = true;
+            }
+            // Always make sure the view holds focus while a field is active:
+            // egui can hand the same field over again after a layout shift, and
+            // Android may have moved focus away in between.
+            if (activation != 0) {
                 // Both flags are needed: in touch mode Android ignores
                 // requestFocus() for a view that is only focusable outside it.
                 keyboard.setFocusable(true);
                 keyboard.setFocusableInTouchMode(true);
-                keyboard.requestFocus(View.FOCUS_DOWN);
-                keyboard.scheduleShow();
+                if (!keyboard.hasFocus()) keyboard.requestFocus(View.FOCUS_DOWN);
+                if (changed || reopen) keyboard.scheduleShow();
             }
         });
     }
