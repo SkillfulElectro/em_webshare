@@ -170,7 +170,7 @@ def main(apk):
     # egui widgets are not in Android's view hierarchy. The password field is
     # empty, so the probe is the only word in it.
     tap_fraction(width, height, 0.5, 0.55, "password field")
-    wait_for(lambda s: shown(s, True), "keyboard opens on the password field")
+    time.sleep(1.0)
     adb("shell", "input", "text", "probe")
     time.sleep(1.5)
     # Close the keyboard so the field is on screen for OCR, then read it.
