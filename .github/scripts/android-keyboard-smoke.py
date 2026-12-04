@@ -108,8 +108,8 @@ def wait_for(predicate, description, seconds=12):
                       r"mCurToken|mImeWindowVis|mCurMethodId|InputMethod")
     # `dumpsys input_method` can fail to print the client state on some
     # emulator images; keep the first part of the dump to see what it gave.
-    with open("keyboard-smoke.log", "a") as file:
-        file.write(f"\n== {description} ==\n{state[:6000]}\n")
+    with open("keyboard-smoke-ime.txt", "w") as file:
+        file.write(state)
     raise AssertionError(f"{description} never happened; see keyboard-smoke.log")
 
 
@@ -198,7 +198,7 @@ if __name__ == "__main__":
     try:
         main(sys.argv[1])
     except Exception:
-        with open("keyboard-smoke.log", "w") as file:
+        with open("keyboard-smoke.log", "a") as file:
             file.write("\n== logcat ==\n" + adb("logcat", "-d", "-t", "1500",
                            "AndroidRuntime:E", "InputMethodManager:V",
                            "InputMethodManagerService:V", "RustStdoutStderr:V",

@@ -100,4 +100,5 @@ jobs:
           path: |
             keyboard-smoke-*.png
             keyboard-smoke.log
+            keyboard-smoke-ime.txt
           if-no-files-found: ignore
