@@ -83,6 +83,7 @@ public final class ShareActivity extends NativeActivity {
 
     @Override protected void onStop() {
         visible = false;
+        keyboard.cancelShow();
         super.onStop();
     }
 
@@ -120,29 +121,68 @@ public final class ShareActivity extends NativeActivity {
             if (keyboard == null || isDestroyed() || isFinishing()) return;
             InputMethodManager manager = getSystemService(InputMethodManager.class);
             if (manager == null) return;
-            boolean changed = keyboard.field != field;
+            boolean changed = keyboard.field != field || keyboard.password != password
+                    || keyboard.multiline != multiline;
+            if (changed) keyboard.connectionVersion++;
             keyboard.field = field;
             keyboard.password = password;
             keyboard.multiline = multiline;
             if (field == 0) {
-                manager.hideSoftInputFromWindow(keyboard.getWindowToken(), 0);
-                keyboard.clearFocus();
+                keyboard.cancelShow();
+                if (keyboard.getWindowToken() != null) {
+                    manager.hideSoftInputFromWindow(keyboard.getWindowToken(), 0);
+                }
+                keyboard.setFocusable(false);
             } else if (changed || reopen) {
+                boolean alreadyFocused = keyboard.hasFocus();
+                keyboard.setFocusableInTouchMode(true);
                 keyboard.requestFocus();
-                if (changed) manager.restartInput(keyboard);
-                manager.showSoftInput(keyboard, InputMethodManager.SHOW_IMPLICIT);
+                if (changed && alreadyFocused && keyboard.hasWindowFocus()) {
+                    manager.restartInput(keyboard);
+                }
+                keyboard.scheduleShow();
             }
         });
     }
 
     private final class KeyboardView extends View {
         long field;
+        int connectionVersion;
         boolean password, multiline;
+        private boolean showPending;
+        private final Runnable showIme = this::showImeWhenFocused;
 
         KeyboardView() {
             super(ShareActivity.this);
-            setFocusableInTouchMode(true);
+            setFocusable(false);
             setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        void scheduleShow() {
+            showPending = true;
+            removeCallbacks(showIme);
+            post(showIme);
+        }
+
+        void cancelShow() {
+            showPending = false;
+            removeCallbacks(showIme);
+        }
+
+        @Override public void onWindowFocusChanged(boolean focused) {
+            super.onWindowFocusChanged(focused);
+            if (focused && showPending) scheduleShow();
+        }
+
+        private void showImeWhenFocused() {
+            if (!showPending || field == 0 || !visible || !hasWindowFocus()) return;
+            showPending = false;
+            if (!hasFocus() && !requestFocus()) return;
+            InputMethodManager manager = getSystemService(InputMethodManager.class);
+            if (manager != null && !manager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+                    && Build.VERSION.SDK_INT >= 30 && getWindowInsetsController() != null) {
+                getWindowInsetsController().show(WindowInsets.Type.ime());
+            }
         }
 
         @Override public boolean onCheckIsTextEditor() { return field != 0; }
@@ -150,6 +190,8 @@ public final class ShareActivity extends NativeActivity {
         @Override public InputConnection onCreateInputConnection(EditorInfo info) {
             long target = field;
             if (target == 0) return null;
+            int version = connectionVersion;
+            boolean passwordField = password;
             info.inputType = InputType.TYPE_CLASS_TEXT | (password
                     ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             if (multiline) info.inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
@@ -159,7 +201,9 @@ public final class ShareActivity extends NativeActivity {
                 private String preedit;
 
                 private boolean edit(int action, String text, int before, int after) {
-                    if (field == target) keyboardEdit(target, action, text, before, after);
+                    if (field == target && connectionVersion == version) {
+                        keyboardEdit(target, action, text, before, after);
+                    }
                     return true;
                 }
 
@@ -196,8 +240,8 @@ public final class ShareActivity extends NativeActivity {
                         return text == null || commitText(text, 1);
                     }
                     if (id == android.R.id.selectAll) return edit(6, null, 0, 0);
-                    if (id == android.R.id.copy) return password || edit(7, null, 0, 0);
-                    if (id == android.R.id.cut) return password || edit(8, null, 0, 0);
+                    if (id == android.R.id.copy) return passwordField || edit(7, null, 0, 0);
+                    if (id == android.R.id.cut) return passwordField || edit(8, null, 0, 0);
                     return super.performContextMenuAction(id);
                 }
 

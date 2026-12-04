@@ -61,8 +61,38 @@ pub fn multiline_field(ui: &mut egui::Ui, id: &str, field: egui::TextEdit<'_>) -
     text_field_with_mode(ui, id, field, false, true)
 }
 
-#[cfg(target_os = "android")]
-pub const KEYBOARD_FIELD: egui::Id = egui::Id::NULL;
+#[cfg(any(target_os = "android", test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct KeyboardField {
+    pub id: egui::Id,
+    pub password: bool,
+    pub multiline: bool,
+}
+
+#[cfg(any(target_os = "android", test))]
+const KEYBOARD_FIELD: egui::Id = egui::Id::NULL;
+
+#[cfg(any(target_os = "android", test))]
+pub fn take_keyboard_field(ctx: &egui::Context) -> Option<(KeyboardField, bool)> {
+    ctx.data_mut(|data| data.remove_temp::<Option<(KeyboardField, bool)>>(KEYBOARD_FIELD))
+        .flatten()
+}
+
+#[cfg(any(target_os = "android", test))]
+fn record_keyboard_field(response: &egui::Response, password: bool, multiline: bool) {
+    let ctx = &response.ctx;
+    let id = response.id;
+    if response.enabled() && ctx.memory(|memory| memory.has_focus(id)) {
+        // clicked() reads the context. Check it before taking the data lock.
+        let field = KeyboardField {
+            id,
+            password,
+            multiline,
+        };
+        let reopen = response.clicked();
+        ctx.data_mut(|data| data.insert_temp(KEYBOARD_FIELD, Some((field, reopen))));
+    }
+}
 
 fn text_field_with_mode(
     ui: &mut egui::Ui,
@@ -108,28 +138,89 @@ fn text_field_with_mode(
         let response = ui.add(field);
         #[cfg(target_os = "android")]
         ui.input_mut(|input| input.events.truncate(original_event_count));
+        #[cfg(any(target_os = "android", test))]
+        record_keyboard_field(&response, _password, _multiline);
         #[cfg(target_os = "android")]
         if response.enabled() {
-            if response.has_focus() {
-                ui.ctx().data_mut(|data| {
-                    data.insert_temp(
-                        KEYBOARD_FIELD,
-                        Some((
-                            crate::android_host::KeyboardField {
-                                id,
-                                password: _password,
-                                multiline: _multiline,
-                            },
-                            response.clicked(),
-                        )),
-                    );
-                });
-            }
             clipboard_menu(&response, _password);
         }
         response
     })
     .inner
+}
+
+#[cfg(test)]
+#[test]
+fn tapping_a_text_field_requests_the_keyboard_without_locking_the_ui() {
+    use egui::{Event, Modifiers, PointerButton, TouchDeviceId, TouchId, TouchPhase};
+
+    // A bounded wait makes a return of the context-lock deadlock fail CI
+    // instead of hanging the test runner.
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        let mut touch_input = crate::touch_input::TouchInput::default();
+        let mut frame = |mut events| {
+            touch_input.prepare(&mut events);
+            // The Android dashboard requests this next frame to clear the
+            // emulated pointer after touch-up.
+            let cleanup = touch_input.needs_cleanup();
+            let mut field = None;
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    if cleanup {
+                        ctx.request_repaint();
+                    }
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        field = Some(text_field(
+                            ui,
+                            "password",
+                            egui::TextEdit::singleline(&mut text).password(true),
+                            true,
+                        ));
+                    });
+                },
+            );
+            field.unwrap()
+        };
+        let first = frame(vec![]);
+        let pos = first.rect.center();
+        let touch = |phase| Event::Touch {
+            device_id: TouchDeviceId(0),
+            id: TouchId(0),
+            phase,
+            pos,
+            force: None,
+        };
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(vec![
+            touch(TouchPhase::Start),
+            Event::PointerMoved(pos),
+            button(true),
+        ]);
+        let clicked = frame(vec![
+            touch(TouchPhase::End),
+            button(false),
+            Event::PointerGone,
+        ]);
+        let _ = done.send((clicked.id, take_keyboard_field(&ctx)));
+    });
+    let (id, request) = result
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("text field frame did not finish");
+    let (field, reopen) = request.expect("tap did not set the keyboard target");
+    assert_eq!(field.id, id);
+    assert!(field.password && reopen);
 }
 
 #[cfg(target_os = "android")]

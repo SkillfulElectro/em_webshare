@@ -508,11 +508,7 @@ impl eframe::App for Dashboard {
             ctx.request_repaint();
         }
         #[cfg(target_os = "android")]
-        ctx.data_mut(|data| {
-            data.remove_temp::<Option<(crate::android_host::KeyboardField, bool)>>(
-                widgets::KEYBOARD_FIELD,
-            );
-        });
+        let _ = widgets::take_keyboard_field(ctx);
         let before = self.settings;
         self.updates.poll();
         self.peer.poll();
@@ -744,16 +740,9 @@ impl eframe::App for Dashboard {
         }
         #[cfg(target_os = "android")]
         {
-            let field = ctx
-                .data_mut(|data| {
-                    data.remove_temp::<Option<(crate::android_host::KeyboardField, bool)>>(
-                        widgets::KEYBOARD_FIELD,
-                    )
-                    .flatten()
-                })
-                .filter(|(field, _)| {
-                    current_tab == self.tab && ctx.memory(|memory| memory.has_focus(field.id))
-                });
+            let field = widgets::take_keyboard_field(ctx).filter(|(field, _)| {
+                current_tab == self.tab && ctx.memory(|memory| memory.has_focus(field.id))
+            });
             crate::android_host::keyboard_field(
                 field.map(|(field, _)| field),
                 field.is_some_and(|(_, reopen)| reopen),

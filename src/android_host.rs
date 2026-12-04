@@ -1,3 +1,4 @@
+use crate::widgets::KeyboardField;
 use anyhow::{Context, Result};
 use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 use jni::{
@@ -18,13 +19,6 @@ static KEYBOARD: Mutex<Keyboard> = parking_lot::const_mutex(Keyboard {
     field: None,
     events: Vec::new(),
 });
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct KeyboardField {
-    pub id: egui::Id,
-    pub password: bool,
-    pub multiline: bool,
-}
 
 struct Keyboard {
     field: Option<KeyboardField>,
