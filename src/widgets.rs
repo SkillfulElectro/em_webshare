@@ -107,16 +107,19 @@ pub fn release_focus_on_outside_press(ctx: &egui::Context) {
     // Call after laying out the frame. egui drops focus itself only when the
     // focused widget is actually laid out that frame; a field scrolled out of
     // view would otherwise keep the Android editor open forever.
-    if !ctx.input(|input| input.pointer.any_pressed()) {
+    // Only a completed tap counts. Reacting to the press-down would also fire
+    // at the start of a scroll drag, closing the keyboard mid-swipe.
+    let tap = ctx.input(|input| input.pointer.any_click());
+    if !tap {
         return;
     }
     let Some(focused) = ctx.memory(|memory| memory.focused()) else {
         return;
     };
-    // If this press focused another field, that field is the target and the
-    // keyboard must stay up. Only presses that left focus on the old field
-    // for good are treated as taps away.
-    let press = ctx.input(|input| input.pointer.press_origin());
+    // If the tap focused another field, that field is the target and the
+    // keyboard must stay up. Only taps that left focus on the old field for
+    // good are treated as taps away.
+    let press = ctx.input(|input| input.pointer.interact_pos());
     let landed_on_field = press.is_some_and(|pos| {
         ctx.read_response(focused)
             .is_some_and(|response| response.interact_rect.contains(pos))
