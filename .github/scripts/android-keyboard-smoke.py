@@ -73,9 +73,12 @@ def wait_for(predicate, description, seconds=12):
 
 
 def serving_our_editor(state):
-    return bool(re.search(r"mServedView=.*ShareActivity", state)) and \
-        "mCurrentTextBoxAttribute" in state and "null" not in \
-        re.search(r"mCurrentTextBoxAttribute=(\S+)", state).group(1)
+    # Android 12 prints the served view on the client, and the text-box
+    # attribute as a section header ("mCurrentTextBoxAttribute:") or as
+    # "mCurrentTextBoxAttribute: null" when no editor is active.
+    return bool(re.search(r"mServedView=\S*ShareActivity", state)) and \
+        "mCurrentTextBoxAttribute: null" not in state and \
+        "mCurrentTextBoxAttribute:" in state
 
 
 def shown(state, visible):
