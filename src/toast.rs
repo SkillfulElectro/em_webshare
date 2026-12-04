@@ -32,7 +32,7 @@ pub struct Toast {
     pub tone: Tone,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Phase {
     In,
     Hold,
