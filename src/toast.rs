@@ -310,6 +310,10 @@ mod tests {
             live
         }
         assert!(frame(&ctx, &mut toasts));
+        // Frame time is zero under test, so the fade is stepped by hand until
+        // the toast is fully in.
+        toasts.live.as_mut().unwrap().alpha = 1.;
+        let _ = frame(&ctx, &mut toasts);
         // The toast is shown, and not yet leaving.
         let phase = |toasts: &Toasts| toasts.live.as_ref().unwrap().phase;
         assert_eq!(phase(&toasts), Phase::Hold);
