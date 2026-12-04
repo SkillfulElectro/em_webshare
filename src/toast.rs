@@ -2,15 +2,15 @@ use eframe::egui::{self, Color32};
 use std::time::{Duration, Instant};
 
 /// How long a toast stays on screen when it is not tapped.
-const LIFETIME: Duration = Duration::from_millis(3200);
+const LIFETIME: Duration = Duration::from_millis(2600);
 /// Extra time while the pointer rests on a toast, so it can be read.
 const HOVER_GRACE: Duration = Duration::from_millis(2400);
 /// How long the slide in or out takes, in seconds.
-const SLIDE: f64 = 0.22;
+const SLIDE: f64 = 0.1;
 /// Longest a single toast may be.
 const MAX_CHARS: usize = 240;
 
-/// The tone of a toast. It picks the accent color; errors stay until dismissed.
+/// The tone of a toast. Errors stay until dismissed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
     Info,
@@ -20,15 +20,6 @@ pub enum Tone {
 }
 
 impl Tone {
-    fn accent(self) -> Color32 {
-        match self {
-            Self::Info => crate::widgets::FOCUS,
-            Self::Success => crate::widgets::PRIMARY,
-            Self::Warning => crate::widgets::WARNING,
-            Self::Error => crate::widgets::DANGER,
-        }
-    }
-
     fn sticky(self) -> bool {
         matches!(self, Tone::Error)
     }
@@ -120,7 +111,7 @@ impl Toasts {
     ///
     /// Returns `true` while something is on screen or queued, so the caller
     /// keeps repainting.
-    pub fn show(&mut self, ui: &mut egui::Ui, bottom: f32) -> bool {
+    pub fn show(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, bottom: f32) -> bool {
         if self.live.is_none() {
             let Some(toast) = self.queue.first().cloned() else {
                 return false;
@@ -141,26 +132,29 @@ impl Toasts {
         let galley = ui
             .painter()
             .layout(live.toast.text.clone(), font, Color32::WHITE, max_text);
-        let padding = egui::vec2(18., 12.);
+        let padding = egui::vec2(16., 11.);
         let height = galley.size().y + padding.y * 2.;
-        let width = (galley.size().x + padding.x * 2. + 22.).min(max_text + padding.x * 2. + 22.);
+        let width = galley.size().x + padding.x * 2.;
         let rest = egui::Rect::from_min_size(
-            egui::pos2(screen.center().x - width / 2., bottom - height - 14.),
+            egui::pos2(screen.center().x - width / 2., bottom - height - 12.),
             egui::vec2(width, height),
         );
-        let hovering = ui.rect_contains_pointer(rest);
+        // Allocating (rather than painting) keeps the layer the size of the
+        // toast, so the rest of the screen keeps receiving taps.
+        let response = ui.allocate_rect(rest, egui::Sense::click());
+        let hovering = response.hovered();
         if hovering && live.phase == Phase::Hold {
             live.seen = Instant::now();
         }
 
         let target = if live.phase == Phase::Out { 0. } else { 1. };
         let step = (ui.input(|i| i.stable_dt) as f64 / SLIDE).min(1.) as f32;
-        live.alpha += (target - live.alpha) * step.min(1.);
+        live.alpha += (target - live.alpha) * step;
         if live.alpha > 0.995 {
             live.alpha = 1.;
         }
         let rect = egui::Rect::from_min_size(
-            rest.min + egui::vec2(0., (1. - live.alpha) * 32.),
+            rest.min + egui::vec2(0., (1. - live.alpha) * 20.),
             rest.size(),
         );
         let alpha = live.alpha;
@@ -170,43 +164,22 @@ impl Toasts {
         };
 
         let painter = ui.painter_at(screen);
-        // A soft shadow separates the toast from the page behind it.
-        let shadow = egui::Rect::from_min_size(
-            rect.min + egui::vec2(0., 5.),
-            rect.size() + egui::vec2(0., 6.),
+        painter.rect_filled(
+            rect,
+            14.,
+            fade(if hovering {
+                crate::widgets::HOVER
+            } else {
+                crate::widgets::RAISED
+            }),
         );
-        painter.rect_filled(shadow, 16., Color32::from_black_alpha((alpha * 70.) as u8));
-        painter.rect_filled(rect, 16., fade(crate::widgets::RAISED));
         painter.rect_stroke(
             rect,
-            16.,
+            14.,
             egui::Stroke::new(1., fade(crate::widgets::LINE)),
             egui::StrokeKind::Inside,
         );
-        let bar = egui::Rect::from_min_size(
-            rect.min + egui::vec2(0., 12.),
-            egui::vec2(4., rect.height() - 24.),
-        );
-        painter.rect_filled(bar, 2., fade(live.toast.tone.accent()));
-        let text = egui::Rect::from_min_max(rect.min + padding, rect.max - padding);
-        painter.galley(text.min, galley.clone(), fade(Color32::WHITE));
-
-        // A close affordance, so every toast can be dismissed by tap.
-        let close = egui::Rect::from_center_size(
-            egui::pos2(rect.right() - 19., rect.center().y),
-            egui::vec2(26., 26.),
-        );
-        let response = ui.interact(close, ui.id().with("toast-close"), egui::Sense::click());
-        let cross = fade(crate::widgets::MUTED);
-        let c = close.center();
-        painter.line_segment(
-            [c - egui::vec2(4., 4.), c + egui::vec2(4., 4.)],
-            egui::Stroke::new(1.6, cross),
-        );
-        painter.line_segment(
-            [c + egui::vec2(-4., 4.), c + egui::vec2(4., -4.)],
-            egui::Stroke::new(1.6, cross),
-        );
+        painter.galley(rect.min + padding, galley, fade(Color32::WHITE));
 
         let expired = !live.toast.tone.sticky()
             && live.seen.elapsed()
@@ -219,13 +192,30 @@ impl Toasts {
         if live.phase == Phase::In && live.alpha >= 1. {
             live.phase = Phase::Hold;
         }
-        if live.phase == Phase::Hold && (expired || response.clicked()) {
+        if response.clicked() {
+            // Keep the message for later: put it on the clipboard.
+            copy(ctx, &live.toast.text);
+            live.phase = Phase::Out;
+        }
+        if live.phase == Phase::Hold && expired {
             live.phase = Phase::Out;
         }
         if live.phase == Phase::Out && live.alpha <= 0.01 {
             self.live = None;
         }
         !self.is_empty()
+    }
+}
+
+/// Put `text` on the system clipboard on every platform.
+fn copy(ctx: &egui::Context, text: &str) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = crate::android_host::copy_text(text);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        ctx.copy_text(text.to_owned());
     }
 }
 
@@ -314,7 +304,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        live = toasts.show(ui, 600.);
+                        live = toasts.show(ctx, ui, 600.);
                     });
                 },
             );
@@ -335,7 +325,7 @@ mod tests {
         let mut shown = false;
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                shown = toasts.show(ui, 600.);
+                shown = toasts.show(ctx, ui, 600.);
             });
         });
         assert!(shown);
@@ -347,7 +337,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        shown = toasts.show(ui, 600.);
+                        shown = toasts.show(ctx, ui, 600.);
                     });
                 },
             );

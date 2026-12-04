@@ -740,10 +740,8 @@ impl eframe::App for Dashboard {
                 .fixed_pos(egui::pos2(area.left(), area.top()))
                 .show(ctx, |ui| {
                     ui.set_clip_rect(area);
-                    ui.set_max_size(area.size());
-                    ui.set_min_size(area.size());
                     let bottom = area.bottom() - if narrow { 62. } else { 56. };
-                    self.toasts.show(ui, bottom);
+                    self.toasts.show(ctx, ui, bottom);
                 });
         }
         #[cfg(target_os = "android")]
