@@ -291,7 +291,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut toasts = Toasts::default();
         toasts.success("Sent");
-        let mut frame = || {
+        fn frame(ctx: &egui::Context, toasts: &mut Toasts) -> bool {
             let mut live = false;
             let _ = ctx.run(
                 egui::RawInput {
@@ -308,8 +308,8 @@ mod tests {
                 },
             );
             live
-        };
-        assert!(frame());
+        }
+        assert!(frame(&ctx, &mut toasts));
         // The toast is shown, and not yet leaving.
         let phase = |toasts: &Toasts| toasts.live.as_ref().unwrap().phase;
         assert_eq!(phase(&toasts), Phase::Hold);
@@ -318,7 +318,7 @@ mod tests {
         if let Some(live) = toasts.live.as_mut() {
             live.seen = expired;
         }
-        let _ = frame();
+        let _ = frame(&ctx, &mut toasts);
         assert_eq!(phase(&toasts), Phase::Out);
     }
 
