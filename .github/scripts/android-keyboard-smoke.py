@@ -60,9 +60,33 @@ def tap_text(pattern, below=0, tries=10):
             y = int(word["top"]) + int(word["height"]) // 2
             print(f"tap {word['text']!r} at {x},{y}", flush=True)
             adb("shell", "input", "tap", str(x), str(y))
-            return
+            return True
         time.sleep(0.5)
-    raise AssertionError(f"no {pattern!r} on screen: {[w['text'] for w in found]}\n")
+    print(f"no {pattern!r} on screen: {[w['text'] for w in found]}", flush=True)
+    return False
+
+
+def tap_below(pattern, offset, tries=10):
+    """Tap below a label that OCR can read reliably, such as the sentence above
+    the address field. Hint text is too faint to depend on."""
+    for _ in range(tries):
+        found = words()
+        for word in found:
+            if not re.search(pattern, word["text"], re.I):
+                continue
+            x = int(word["left"]) + int(word["width"]) // 2
+            y = int(word["top"]) + int(word["height"]) + offset
+            print(f"tap below {word['text']!r} at {x},{y}", flush=True)
+            adb("shell", "input", "tap", str(x), str(y))
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def tap_fraction(width, height, fx, fy, name):
+    x, y = int(width * fx), int(height * fy)
+    print(f"tap {name} at {x},{y}", flush=True)
+    adb("shell", "input", "tap", str(x), str(y))
 
 
 def input_state():
@@ -106,10 +130,18 @@ def main(apk):
     width, height = screen_size()
     print(f"screen {width}x{height}", flush=True)
 
-    # The navigation bar sits at the bottom; "Connect" is the third tab.
-    tap_text(r"^connect$", below=height // 2)
-    # The address field shows a hint such as https://192.168.1.10:8000.
-    tap_text(r"192[.:]168|https")
+    # The tab bar sits at the bottom: Files, Chat, Connect, Updates, so
+    # Connect is the third of four circles. OCR cannot be used here because it
+    # splits each short label across lines.
+    tap_fraction(width, height, 0.61, 0.93, "Connect tab")
+    time.sleep(1.5)
+    screenshot("connect")
+
+    # The form opens with "Enter the address shown on the other device." and the
+    # address field sits directly below it. The hint text inside the field is
+    # too faint for OCR to be a dependable target.
+    if not tap_below(r"enter the address|address shown|other device", 55):
+        raise AssertionError("no address instruction on the Connect page")
     state = wait_for(lambda s: shown(s, True), "keyboard opens on first tap")
     wait_for(serving_our_editor, "Android serves the egui editor")
 
@@ -134,7 +166,7 @@ def main(apk):
     wait_for(lambda s: shown(s, False), "Back closes the keyboard")
 
     # The reported regression: tapping again must reopen the keyboard.
-    tap_text(r"192[.:]168|https")
+    tap_below(r"enter the address|address shown|other device", 55)
     wait_for(lambda s: shown(s, True), "keyboard reopens on the same field")
 
     # Tapping empty space must drop focus and close the keyboard.
@@ -142,7 +174,7 @@ def main(apk):
     wait_for(lambda s: shown(s, False), "tapping outside closes the keyboard")
 
     # And the field must still work afterwards.
-    tap_text(r"192[.:]168|https")
+    tap_below(r"enter the address|address shown|other device", 55)
     wait_for(lambda s: shown(s, True), "keyboard opens after an outside tap")
     print("Android 12 keyboard and focus checks passed", flush=True)
 
