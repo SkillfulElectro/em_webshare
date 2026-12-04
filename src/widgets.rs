@@ -135,7 +135,9 @@ pub fn release_focus_on_outside_press(ctx: &egui::Context) {
     });
     if on_focused_field {
         ctx.memory_mut(|memory| memory.request_focus(focused));
-    } else {
+    } else if !ctx.input(|input| input.pointer.any_pressed()) {
+        // The tap press is still down: egui has not moved focus yet. Wait for
+        // the release so a tap on another field is read as a switch, not a loss.
         ctx.memory_mut(|memory| memory.surrender_focus(focused));
     }
     ctx.request_repaint();
