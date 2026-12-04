@@ -551,18 +551,16 @@ impl eframe::App for Dashboard {
             .show(ctx, |outer| {
                 outer.scope_builder(egui::UiBuilder::new().max_rect(safe), |ui| {
                     ui.set_clip_rect(safe);
-                    if narrow {
-                        egui::TopBottomPanel::bottom("mobile-navigation")
-                            .exact_height(60.)
-                            .show_inside(ui, |ui| {
-                                ui.add_space(5.);
-                                navigation(ui, &mut self.tab);
-                                ui.add_space(5.);
-                            });
-                    } else {
-                        egui::TopBottomPanel::top("desktop-navigation")
-                            .exact_height(48.)
-                            .show_inside(ui, |ui| navigation(ui, &mut self.tab));
+                    egui::TopBottomPanel::bottom("navigation")
+                        .exact_height(if narrow { 60. } else { 48. })
+                        .show_inside(ui, |ui| {
+                            ui.add_space(5.);
+                            navigation(ui, &mut self.tab);
+                        });
+                    if current_tab == 3 {
+                        egui::TopBottomPanel::bottom("nearby-peers")
+                            .exact_height(42.)
+                            .show_inside(ui, |ui| self.peer.show_nearby(ui));
                     }
                     // On the chat tab the composer is pinned above the tab bar,
                     // so it stays in reach while the conversation scrolls.

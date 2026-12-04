@@ -27,7 +27,7 @@ axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
 eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "android-native-activity"] }
 parking_lot = "0.12"
 percent-encoding = "2"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["serde", "v4"] }
 rcgen = { version = "0.13", features = ["x509-parser"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 webpki-roots = "1"

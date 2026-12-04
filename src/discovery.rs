@@ -14,7 +14,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -31,11 +31,36 @@ const KIND: &str = "emwebshare-room-v1";
 #[derive(Serialize, Deserialize)]
 struct Beacon {
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instance: Option<uuid::Uuid>,
     name: String,
     address: String,
     https: bool,
     /// Set when the room offers HTTP/3, so a peer knows QUIC is available.
     quic: bool,
+}
+
+fn instance_id() -> uuid::Uuid {
+    static INSTANCE: OnceLock<uuid::Uuid> = OnceLock::new();
+    *INSTANCE.get_or_init(uuid::Uuid::new_v4)
+}
+
+impl Beacon {
+    fn into_remote_host(self) -> Option<Host> {
+        if self.kind != KIND || self.instance == Some(instance_id()) {
+            return None;
+        }
+        let address = crate::peer::parse_address(&self.address).ok()?;
+        if self.https != (address.scheme() == "https") || (self.quic && !self.https) {
+            return None;
+        }
+        Some(Host {
+            name: self.name,
+            address: address.as_str().trim_end_matches('/').into(),
+            https: self.https,
+            quic: self.quic,
+        })
+    }
 }
 
 /// One nearby host as shown on the Connect tab.
@@ -64,29 +89,22 @@ impl Discovery {
         // A short timeout keeps the thread interruptible at shutdown.
         socket.set_read_timeout(Some(Duration::from_millis(500)))?;
         let discovery = Self::default();
-        let hosts = discovery.hosts.clone();
+        let hosts = Arc::downgrade(&discovery.hosts);
         thread::Builder::new()
             .name("emws-discovery".into())
             .spawn(move || {
                 let mut buffer = [0u8; 1024];
-                // The listener lives as long as the app: it only reads small
-                // datagrams and sleeps between them.
-                loop {
+                while hosts.strong_count() > 0 {
                     let Ok((len, _)) = socket.recv_from(&mut buffer) else {
                         continue;
                     };
                     let Ok(beacon) = serde_json::from_slice::<Beacon>(&buffer[..len]) else {
                         continue;
                     };
-                    if beacon.kind != KIND {
+                    let Some(host) = beacon.into_remote_host() else {
                         continue;
-                    }
-                    let host = Host {
-                        name: beacon.name,
-                        address: beacon.address,
-                        https: beacon.https,
-                        quic: beacon.quic,
                     };
+                    let Some(hosts) = hosts.upgrade() else { break };
                     hosts
                         .lock()
                         .insert(host.address.clone(), (host, Instant::now()));
@@ -115,6 +133,7 @@ impl Announce {
     pub fn start(name: &str, address: &str, https: bool, quic: bool) -> io::Result<Self> {
         let beacon = Beacon {
             kind: KIND.into(),
+            instance: Some(instance_id()),
             name: name.into(),
             address: address.into(),
             https,
@@ -139,7 +158,7 @@ impl Announce {
                 while !running.load(Ordering::Relaxed) {
                     thread::sleep(Duration::from_millis(250));
                     waited += Duration::from_millis(250);
-                    if waited < EVERY {
+                    if waited < EVERY || running.load(Ordering::Relaxed) {
                         continue;
                     }
                     waited = Duration::ZERO;
@@ -185,6 +204,7 @@ mod tests {
     fn a_beacon_round_trips_without_secrets() {
         let beacon = Beacon {
             kind: KIND.into(),
+            instance: Some(instance_id()),
             name: "Phone".into(),
             address: "http://192.168.1.10:8000".into(),
             https: false,
@@ -195,6 +215,31 @@ mod tests {
         assert_eq!(back.address, beacon.address);
         assert!(!back.https && !back.quic);
         assert!(!json.contains("password"));
+    }
+
+    #[test]
+    fn discovers_other_instances_and_older_versions_but_not_itself() {
+        let beacon = |instance| Beacon {
+            kind: KIND.into(),
+            instance,
+            name: "Same device model".into(),
+            address: "https://192.0.2.10:8000".into(),
+            https: true,
+            quic: true,
+        };
+        assert!(beacon(Some(instance_id())).into_remote_host().is_none());
+        assert!(beacon(Some(uuid::Uuid::new_v4()))
+            .into_remote_host()
+            .is_some());
+        let mut older = beacon(None);
+        let wire = serde_json::to_string(&older).unwrap();
+        assert!(!wire.contains("instance"));
+        assert!(serde_json::from_str::<Beacon>(&wire)
+            .unwrap()
+            .into_remote_host()
+            .is_some());
+        older.address = "http://192.0.2.10:8000".into();
+        assert!(older.into_remote_host().is_none());
     }
 
     #[test]

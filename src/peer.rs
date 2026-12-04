@@ -60,7 +60,7 @@ fn unknown_issuer(mut error: &(dyn std::error::Error + 'static)) -> bool {
 /// and port is also accepted: a missing scheme means plain HTTP, which the
 /// caller must still approve. Guessing HTTPS there would fail against a plain
 /// room with a protocol error instead of a clear message.
-fn parse_address(input: &str) -> Result<Url> {
+pub(crate) fn parse_address(input: &str) -> Result<Url> {
     let typed = input.trim();
     ensure!(!typed.is_empty(), "Enter the host address and port");
     let with_scheme = if typed.contains("://") {

@@ -17,7 +17,6 @@ use tokio::{runtime::Runtime, sync::oneshot};
 enum Event {
     Connected(Peer, Vec<Entry>, crate::session::Session, SavedRoom),
     Files(Vec<Entry>),
-    History(History),
     Sent(String),
     Received,
 }
@@ -58,6 +57,7 @@ pub struct Connection {
     remote_page: usize,
     local_page: usize,
     pending: Option<oneshot::Receiver<anyhow::Result<Event>>>,
+    pending_history: Option<oneshot::Receiver<anyhow::Result<History>>>,
     notice: String,
     messages: Vec<Message>,
     draft: String,
@@ -187,63 +187,73 @@ impl Connections {
                 ui.ctx().request_repaint();
             }
         }
-        // A beacon supplies only the address, including the advertised scheme.
-        // Each selection starts a separate draft with no credentials or trust.
-        if self.sessions[self.active].peer.is_none() {
-            let hosts = self
-                .discovery
-                .as_ref()
-                .map(|d| d.hosts())
-                .unwrap_or_default();
-            if !hosts.is_empty() {
-                ui.label("Nearby hosts");
-                let mut chosen = None;
-                for host in hosts {
-                    ui.horizontal_wrapped(|ui| {
-                        let label = format!(
-                            "{} · {} · {}{}",
-                            host.name,
-                            host.address,
-                            if host.https { "HTTPS" } else { "HTTP" },
-                            if host.quic { " · HTTP/3" } else { "" }
-                        );
-                        if ui
-                            .add_enabled(
-                                self.sessions[self.active].pending.is_none(),
-                                egui::Button::new(label),
-                            )
-                            .on_hover_text("Start a new connection profile for this host")
-                            .clicked()
-                        {
-                            chosen = Some(host.address.clone());
+    }
+
+    pub fn show_nearby(&mut self, ui: &mut egui::Ui) {
+        let hosts = self
+            .discovery
+            .as_ref()
+            .map(|d| d.hosts())
+            .unwrap_or_default();
+        let mut chosen = None;
+        ui.horizontal(|ui| {
+            ui.label("Nearby peers");
+            if hosts.is_empty() {
+                ui.weak(if self.discovery.is_some() {
+                    "No rooms found"
+                } else {
+                    "Discovery unavailable"
+                });
+                return;
+            }
+            egui::ScrollArea::horizontal()
+                .id_salt("nearby-peer-list")
+                .max_height(38.)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for host in hosts {
+                            ui.push_id(&host.address, |ui| {
+                                let label = format!(
+                                    "{} · {}{}",
+                                    host.name,
+                                    host.address,
+                                    if host.quic { " · HTTP/3" } else { "" }
+                                );
+                                if ui.button(label).clicked() {
+                                    chosen = Some(host.address.clone());
+                                }
+                            });
                         }
                     });
-                }
-                if let Some(address) = chosen {
-                    self.active = self.sessions.len();
-                    self.sessions.push(Connection {
-                        address,
-                        ..Connection::default()
-                    });
-                    ui.ctx().request_repaint();
-                }
-            }
+                });
+        });
+        if let Some(address) = chosen {
+            // Beacons supply an address, not credentials or permission to connect.
+            self.active = self.sessions.len();
+            self.sessions.push(Connection {
+                address,
+                ..Connection::default()
+            });
         }
     }
 
-    /// Returns the next repaint deadline needed by the visible peer UI. A
-    /// pending request shows a spinner, so it animates; an idle connection only
-    /// needs its three-second history check.
+    /// Keep discovery fresh even while a peer session is connected.
     pub fn repaint_after(&self, visible: bool) -> Option<Duration> {
         if !visible {
             return None;
         }
-        let session = self.sessions.get(self.active)?;
-        if session.peer.is_none() {
-            return self.discovery.as_ref().map(|_| Duration::from_secs(1));
-        }
-        let elapsed = session.last_poll.map_or(Duration::ZERO, |t| t.elapsed());
-        Some(Duration::from_secs(3).saturating_sub(elapsed))
+        let discovery = self.discovery.as_ref().map(|_| Duration::from_secs(1));
+        let history = self
+            .sessions
+            .get(self.active)
+            .filter(|session| session.peer.is_some())
+            .filter(|session| session.pending_history.is_none())
+            .map(|session| match session.last_poll {
+                Some(last) => Duration::from_secs(3).saturating_sub(last.elapsed()),
+                None => Duration::ZERO,
+            });
+        discovery.into_iter().chain(history).min()
     }
 
     pub fn busy(&self) -> bool {
@@ -267,6 +277,23 @@ impl Connection {
     }
 
     fn poll(&mut self) -> Option<SavedRoom> {
+        if let Some(rx) = self.pending_history.as_mut() {
+            match rx.try_recv() {
+                Ok(Ok(history)) => {
+                    self.pending_history = None;
+                    self.cursor = history.total;
+                    self.messages.extend(history.messages);
+                    self.messages
+                        .drain(..self.messages.len().saturating_sub(500));
+                }
+                Ok(Err(error)) => {
+                    self.pending_history = None;
+                    self.notice = format!("{error:#}");
+                }
+                Err(oneshot::error::TryRecvError::Closed) => self.pending_history = None,
+                Err(oneshot::error::TryRecvError::Empty) => (),
+            }
+        }
         let rx = self.pending.as_mut()?;
         let result = match rx.try_recv() {
             Ok(r) => r,
@@ -286,12 +313,6 @@ impl Connection {
                 return Some(saved);
             }
             Ok(Event::Files(files)) => self.files = files,
-            Ok(Event::History(history)) => {
-                self.cursor = history.total;
-                self.messages.extend(history.messages);
-                self.messages
-                    .drain(..self.messages.len().saturating_sub(500));
-            }
             Ok(Event::Sent(sent)) => {
                 if self.draft == sent {
                     self.draft.clear();
@@ -456,15 +477,19 @@ impl Connection {
                 Ok(Event::Sent(msg))
             });
         }
-        if self.pending.is_none()
+        if self.pending_history.is_none()
             && self
                 .last_poll
                 .is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
         {
             self.last_poll = Some(Instant::now());
             let cursor = self.cursor;
-            self.run(rt, async move {
-                Ok(Event::History(peer.history(cursor).await?))
+            let (tx, rx) = oneshot::channel();
+            self.pending_history = Some(rx);
+            let ctx = ui.ctx().clone();
+            rt.spawn(async move {
+                let _ = tx.send(peer.history(cursor).await);
+                ctx.request_repaint();
             });
         }
     }
