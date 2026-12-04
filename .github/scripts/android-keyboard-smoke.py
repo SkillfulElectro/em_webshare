@@ -199,8 +199,8 @@ if __name__ == "__main__":
         main(sys.argv[1])
     except Exception:
         with open("keyboard-smoke.log", "a") as file:
-            file.write("\n== logcat ==\n" + adb("logcat", "-d", "-t", "1500",
-                           "AndroidRuntime:E", "InputMethodManager:V",
-                           "InputMethodManagerService:V", "RustStdoutStderr:V",
-                           "EmWebShare:V", "*:S", check=False).decode(errors="replace"))
+            pid = adb("shell", "pidof", PACKAGE, check=False).decode().strip()
+            file.write(f"\n== logcat (pid {pid}) ==\n" + adb(
+                "logcat", "-d", "--pid=" + (pid or "0"), "-t", "2000",
+                check=False).decode(errors="replace"))
         raise
