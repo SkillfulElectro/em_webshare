@@ -206,7 +206,10 @@ def main(apk):
     # the next field. The password field sits directly below the address one.
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda s: shown(s, False), "Back closes the keyboard again")
-    tap_fraction(width, height, 0.5, 0.55, "password field")
+    # The layout shifts once the certificate box expands, so find the field by
+    # its own hint text rather than a fixed position.
+    if not tap_below(r"password", -14):
+        raise AssertionError("no password field on the Connect page")
     wait_for(lambda s: shown(s, True), "keyboard opens on the next field")
     adb("shell", "input", "text", "secret123")
     time.sleep(1.5)
