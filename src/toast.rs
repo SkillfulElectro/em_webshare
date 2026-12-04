@@ -140,7 +140,7 @@ impl Toasts {
         let max_text = (screen.width() - 64.).clamp(160., 420.);
         let galley = ui
             .painter()
-            .layout(live.toast.text.clone(), font, max_text, Color32::WHITE);
+            .layout(live.toast.text.clone(), font, Color32::WHITE, max_text);
         let padding = egui::vec2(18., 12.);
         let height = galley.size().y + padding.y * 2.;
         let width = (galley.size().x + padding.x * 2. + 22.).min(max_text + padding.x * 2. + 22.);
