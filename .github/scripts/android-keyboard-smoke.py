@@ -147,7 +147,7 @@ def main(apk):
     # Connect is the third of four circles. OCR cannot be used here because it
     # splits each short label across lines.
     # The tab bar reads Files, Chat, Connect, Updates.
-    tap_fraction(width, height, 0.375, 0.9, "Connect tab")
+    tap_fraction(width, height, 0.5, 0.952, "Connect tab")
     time.sleep(1.5)
     screenshot("connect")
 
