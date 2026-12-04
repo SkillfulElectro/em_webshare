@@ -197,6 +197,28 @@ def main(apk):
     # And the field must still work afterwards.
     tap_fraction(width, height, 0.5, 0.512, "address field")
     wait_for(lambda s: shown(s, True), "keyboard opens after an outside tap")
+    # The reported case: type in one field, close the keyboard, then type in
+    # the next field. The password field sits directly below the address one.
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    wait_for(lambda s: shown(s, False), "Back closes the keyboard again")
+    tap_fraction(width, height, 0.5, 0.55, "password field")
+    wait_for(lambda s: shown(s, True), "keyboard opens on the next field")
+    adb("shell", "input", "text", "secret123")
+    time.sleep(1.5)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1.5)
+    final = screenshot("second")
+    tsv = subprocess.run(
+        ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
+        input=final, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        check=True, timeout=30,
+    ).stdout.decode()
+    text = " ".join(row["text"] for row in csv.DictReader(io.StringIO(tsv), delimiter="\t")).lower()
+    if text.count("keyboardprobe") != 1:
+        raise AssertionError(f"first field lost its text: {text!r}")
+    if "secret123" in text:
+        raise AssertionError(f"password was shown as plain text: {text!r}")
+    print("second field opens after closing the keyboard; password masked", flush=True)
     print("Android 12 keyboard and focus checks passed", flush=True)
 
 
