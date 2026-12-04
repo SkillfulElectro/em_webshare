@@ -151,6 +151,12 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_keyboardEdit(
         7 if !field.password => Event::Copy,
         8 if !field.password => Event::Cut,
         9 => key(Key::Enter, Modifiers::NONE),
+        11 => key(Key::ArrowLeft, Modifiers::NONE),
+        12 => key(Key::ArrowRight, Modifiers::NONE),
+        13 => key(Key::ArrowUp, Modifiers::NONE),
+        14 => key(Key::ArrowDown, Modifiers::NONE),
+        15 => key(Key::Home, Modifiers::NONE),
+        16 => key(Key::End, Modifiers::NONE),
         _ => return,
     };
     keyboard.events.push(event);

@@ -51,7 +51,9 @@ public final class ShareActivity extends NativeActivity {
     private static final int FILES = 41, FOLDER = 42, SAVE = 43;
     private static final int INSERT_TEXT = 0, START_COMPOSITION = 1, UPDATE_COMPOSITION = 2,
             COMMIT_COMPOSITION = 3, DELETE_TEXT = 5, SELECT_ALL = 6, COPY_TEXT = 7,
-            CUT_TEXT = 8, ENTER = 9, PASTE_TEXT = 10;
+            CUT_TEXT = 8, ENTER = 9, PASTE_TEXT = 10,
+            MOVE_LEFT = 11, MOVE_RIGHT = 12, MOVE_UP = 13, MOVE_DOWN = 14,
+            MOVE_START = 15, MOVE_END = 16;
     private int hosts, peers;
     private boolean visible;
     private KeyboardView keyboard;
@@ -219,7 +221,13 @@ public final class ShareActivity extends NativeActivity {
                     || (key == KeyEvent.KEYCODE_INSERT && event.isShiftPressed())
                     || key == KeyEvent.KEYCODE_DEL
                     || key == KeyEvent.KEYCODE_FORWARD_DEL
-                    || key == KeyEvent.KEYCODE_ENTER) {
+                    || key == KeyEvent.KEYCODE_ENTER
+                    || key == KeyEvent.KEYCODE_DPAD_LEFT
+                    || key == KeyEvent.KEYCODE_DPAD_RIGHT
+                    || key == KeyEvent.KEYCODE_DPAD_UP
+                    || key == KeyEvent.KEYCODE_DPAD_DOWN
+                    || key == KeyEvent.KEYCODE_MOVE_HOME
+                    || key == KeyEvent.KEYCODE_MOVE_END) {
                 return true;
             }
             int codePoint = event.getUnicodeChar();
@@ -243,6 +251,27 @@ public final class ShareActivity extends NativeActivity {
                 return true;
             }
             if (event.getAction() == KeyEvent.ACTION_UP) return true;
+            switch (key) {
+                // A focused view would otherwise consume caret movement.
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    keyboardEdit(activation, MOVE_LEFT, null, 0, 0);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    keyboardEdit(activation, MOVE_RIGHT, null, 0, 0);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    keyboardEdit(activation, MOVE_UP, null, 0, 0);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    keyboardEdit(activation, MOVE_DOWN, null, 0, 0);
+                    return true;
+                case KeyEvent.KEYCODE_MOVE_HOME:
+                    keyboardEdit(activation, MOVE_START, null, 0, 0);
+                    return true;
+                case KeyEvent.KEYCODE_MOVE_END:
+                    keyboardEdit(activation, MOVE_END, null, 0, 0);
+                    return true;
+            }
             if (event.getAction() == KeyEvent.ACTION_MULTIPLE) {
                 if (event.getCharacters() != null) {
                     keyboardEdit(activation, INSERT_TEXT, event.getCharacters(), 0, 0);
