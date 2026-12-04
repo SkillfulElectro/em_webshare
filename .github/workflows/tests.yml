@@ -1,4 +1,4 @@
-name: Tests (Linux)
+name: Tests
 
 on:
   push:
@@ -19,16 +19,32 @@ env:
 
 jobs:
   test:
-    name: Linux tests
-    runs-on: ubuntu-latest
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux tests
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - label: macOS tests
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - label: Windows tests
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
     steps:
       - name: Check out source
         uses: actions/checkout@v6
-      - name: Install build dependencies
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libgl1-mesa-dev libx11-dev libasound2-dev
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Check formatting
         run: cargo fmt --check
+        shell: bash
       - name: Run tests
         run: cargo test --locked --lib
+        shell: bash
