@@ -22,10 +22,10 @@ pub enum Tone {
 impl Tone {
     fn accent(self) -> Color32 {
         match self {
-            Self::Info => crate::FOCUS,
-            Self::Success => crate::PRIMARY,
-            Self::Warning => crate::WARNING,
-            Self::Error => crate::DANGER,
+            Self::Info => crate::widgets::FOCUS,
+            Self::Success => crate::widgets::PRIMARY,
+            Self::Warning => crate::widgets::WARNING,
+            Self::Error => crate::widgets::DANGER,
         }
     }
 
@@ -138,10 +138,9 @@ impl Toasts {
         let live = self.live.as_mut().unwrap();
         let font = egui::FontId::proportional(14.5);
         let max_text = (screen.width() - 64.).clamp(160., 420.);
-        let galley = ui.painter().layout_job(egui::text::LayoutJob {
-            wrap_width: max_text,
-            ..egui::text::LayoutJob::simple(live.toast.text.clone(), font, Color32::WHITE)
-        });
+        let galley = ui
+            .painter()
+            .layout(live.toast.text.clone(), font, max_text, Color32::WHITE);
         let padding = egui::vec2(18., 12.);
         let height = galley.size().y + padding.y * 2.;
         let width = (galley.size().x + padding.x * 2. + 22.).min(max_text + padding.x * 2. + 22.);
@@ -177,18 +176,18 @@ impl Toasts {
             rect.size() + egui::vec2(0., 6.),
         );
         painter.rect_filled(shadow, 16., Color32::from_black_alpha((alpha * 70.) as u8));
-        painter.rect_filled(rect, 16., fade(crate::RAISED));
+        painter.rect_filled(rect, 16., fade(crate::widgets::RAISED));
         painter.rect_stroke(
             rect,
             16.,
-            egui::Stroke::new(1., fade(crate::LINE)),
+            egui::Stroke::new(1., fade(crate::widgets::LINE)),
             egui::StrokeKind::Inside,
         );
         let bar = egui::Rect::from_min_size(
             rect.min + egui::vec2(0., 12.),
             egui::vec2(4., rect.height() - 24.),
         );
-        painter.rect_filled(bar, 2., fade(live.toast.accent()));
+        painter.rect_filled(bar, 2., fade(live.toast.tone.accent()));
         let text = egui::Rect::from_min_max(rect.min + padding, rect.max - padding);
         painter.galley(text.min, galley.clone(), fade(Color32::WHITE));
 
@@ -198,7 +197,7 @@ impl Toasts {
             egui::vec2(26., 26.),
         );
         let response = ui.interact(close, ui.id().with("toast-close"), egui::Sense::click());
-        let cross = fade(crate::MUTED);
+        let cross = fade(crate::widgets::MUTED);
         let c = close.center();
         painter.line_segment(
             [c - egui::vec2(4., 4.), c + egui::vec2(4., 4.)],
