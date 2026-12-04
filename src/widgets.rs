@@ -104,17 +104,18 @@ fn record_keyboard_field(response: &egui::Response, password: bool, multiline: b
 
 #[cfg(any(target_os = "android", test))]
 pub fn release_focus_on_outside_press(ctx: &egui::Context) {
+    // Call after laying out the frame. egui drops focus itself only when the
+    // focused widget is actually laid out that frame; a field scrolled out of
+    // view would otherwise keep the Android editor open forever.
     if !ctx.input(|input| input.pointer.any_pressed()) {
         return;
     }
     let Some(focused) = ctx.memory(|memory| memory.focused()) else {
         return;
     };
-    // egui only drops focus while the focused widget is being laid out, and a
-    // widget inside a scrolled form may not be reached at all. Android keeps
-    // showing the old editor in that case, so close it here instead. The press
-    // position is compared with the field's rect from the last pass, because
-    // hover state is not reliable on the frame a touch begins.
+    // If this press focused another field, that field is the target and the
+    // keyboard must stay up. Only presses that left focus on the old field
+    // for good are treated as taps away.
     let press = ctx.input(|input| input.pointer.press_origin());
     let landed_on_field = press.is_some_and(|pos| {
         ctx.read_response(focused)
@@ -122,6 +123,7 @@ pub fn release_focus_on_outside_press(ctx: &egui::Context) {
     });
     if !landed_on_field {
         ctx.memory_mut(|memory| memory.surrender_focus(focused));
+        ctx.request_repaint();
     }
 }
 
@@ -332,7 +334,6 @@ fn tapping_away_or_switching_fields_moves_keyboard_focus() {
                 if cleanup {
                     ctx.request_repaint();
                 }
-                release_focus_on_outside_press(ctx);
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let a =
                         text_field(ui, "focus-a", egui::TextEdit::singleline(&mut first), false);
@@ -344,9 +345,12 @@ fn tapping_away_or_switching_fields_moves_keyboard_focus() {
                     );
                     rects = vec![(a.id, a.rect), (b.id, b.rect)];
                 });
+                release_focus_on_outside_press(ctx);
             },
         );
-        let target = take_keyboard_field(&ctx).map(|(field, _)| field.id);
+        let target = take_keyboard_field(&ctx)
+            .filter(|(field, _)| ctx.memory(|memory| memory.has_focus(field.id)))
+            .map(|(field, _)| field.id);
         (target, rects)
     };
     let gesture = |pos: egui::Pos2| {

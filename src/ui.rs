@@ -513,8 +513,6 @@ impl eframe::App for Dashboard {
         }
         #[cfg(target_os = "android")]
         let _ = widgets::take_keyboard_field(ctx);
-        #[cfg(target_os = "android")]
-        widgets::release_focus_on_outside_press(ctx);
         let before = self.settings;
         self.updates.poll();
         self.peer.poll();
@@ -755,6 +753,9 @@ impl eframe::App for Dashboard {
         }
         #[cfg(target_os = "android")]
         {
+            // Runs after layout: by now a press has already moved focus to the
+            // field under the finger, so this only drops focus on a tap away.
+            widgets::release_focus_on_outside_press(ctx);
             let field = widgets::take_keyboard_field(ctx).filter(|(field, _)| {
                 current_tab == self.tab && ctx.memory(|memory| memory.has_focus(field.id))
             });
