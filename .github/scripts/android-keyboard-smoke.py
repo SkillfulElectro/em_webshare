@@ -103,6 +103,22 @@ def main(apk):
     state = wait_for(lambda s: shown(s, True), "keyboard opens on first tap")
     wait_for(serving_our_editor, "Android serves the egui editor")
 
+    # Typing must reach egui exactly once. OCR reads the painted field because
+    # egui widgets are not in Android's view hierarchy.
+    adb("shell", "input", "text", "keyboardprobe")
+    time.sleep(1.5)
+    typed = screenshot("typed")
+    tsv = subprocess.run(
+        ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
+        input=typed, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        check=True, timeout=30,
+    ).stdout.decode()
+    text = " ".join(row["text"] for row in csv.DictReader(io.StringIO(tsv), delimiter="\t"))
+    occurrences = text.lower().count("keyboardprobe")
+    if occurrences != 1:
+        raise AssertionError(f"expected one typed copy on screen, found {occurrences}: {text!r}")
+    print("typing reaches the field once", flush=True)
+
     # Back closes the keyboard but keeps the app alive.
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda s: shown(s, False), "Back closes the keyboard")
