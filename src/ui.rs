@@ -97,7 +97,6 @@ impl Dashboard {
             .egui_ctx
             .load_texture("emwebshare-logo", image, Default::default());
         let (tx, notices) = mpsc::channel();
-        let username = settings.username.clone();
         let room = Room::new(&dir.join("sessions"))?;
         let (settings, notice) = match HostSettings::load(&dir) {
             Ok(settings) => (settings, String::new()),
@@ -106,6 +105,7 @@ impl Dashboard {
                 format!("Could not read host settings: {e}"),
             ),
         };
+        let username = settings.username.clone();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
