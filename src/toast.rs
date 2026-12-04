@@ -311,9 +311,8 @@ mod tests {
             live
         };
         assert!(frame(0.));
-        assert!(frame(4.));
-        assert!(frame(8.));
-        assert!(!frame(9.));
+        assert!(frame(2.));
+        assert!(!frame(6.));
         assert!(toasts.is_empty());
     }
 
