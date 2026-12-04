@@ -82,10 +82,8 @@ impl Connections {
             self.sessions.remove(self.active);
             self.active = self.active.min(self.sessions.len() - 1);
         }
-        // Nearby rooms come from beacons on the local network. Picking one
-        // fills the address and the matching HTTPS approval; the room password,
-        // if any, is still typed. Transfers use HTTP/3 automatically when the
-        // host offers it, which the beacon shows.
+        // A beacon supplies only the address, including the advertised scheme.
+        // Each selection starts a separate draft with no credentials or trust.
         if self.sessions[self.active].peer.is_none() {
             let hosts = self
                 .discovery
@@ -94,7 +92,7 @@ impl Connections {
                 .unwrap_or_default();
             if !hosts.is_empty() {
                 ui.label("Nearby hosts");
-                let mut chosen: Option<crate::discovery::Host> = None;
+                let mut chosen = None;
                 for host in hosts {
                     ui.horizontal_wrapped(|ui| {
                         let label = format!(
@@ -109,19 +107,20 @@ impl Connections {
                                 self.sessions[self.active].pending.is_none(),
                                 egui::Button::new(label),
                             )
-                            .on_hover_text("Use this host's address")
+                            .on_hover_text("Start a new connection profile for this host")
                             .clicked()
                         {
-                            chosen = Some(host);
+                            chosen = Some(host.address.clone());
                         }
                     });
                 }
-                if let Some(host) = chosen {
-                    let session = &mut self.sessions[self.active];
-                    session.address = host.address;
-                    // A plain room still needs the explicit approval, and a
-                    // nearby host counts as that choice.
-                    session.allow_plaintext = !host.https;
+                if let Some(address) = chosen {
+                    self.active = self.sessions.len();
+                    self.sessions.push(Connection {
+                        address,
+                        ..Connection::default()
+                    });
+                    ui.ctx().request_repaint();
                 }
             }
         }
@@ -143,7 +142,9 @@ impl Connections {
         if session.pending.is_some() {
             return Some(Self::FRAME);
         }
-        session.peer.as_ref()?;
+        if session.peer.is_none() {
+            return self.discovery.as_ref().map(|_| Duration::from_secs(1));
+        }
         let elapsed = session.last_poll.map_or(Duration::ZERO, |t| t.elapsed());
         Some(Duration::from_secs(3).saturating_sub(elapsed))
     }

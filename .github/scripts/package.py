@@ -61,6 +61,7 @@ def mac_bundle(root, executable, version):
             text=True,
         )
         signed = result.returncode == 0
+        identity = None
     if not signed:
         raise SystemExit(result.stderr.strip() or 'codesign failed')
     verify = subprocess.run(
@@ -76,6 +77,8 @@ def mac_bundle(root, executable, version):
             check=True,
             capture_output=True,
         )
+    print('Verified macOS signature (configured identity).' if identity
+          else 'Verified macOS signature (ad hoc).')
 
 
 def main():
@@ -98,6 +101,9 @@ def main():
             archive.write(binary.with_suffix('.exe'), 'EMWebShare.exe')
         else:
             archive.write(binary, 'emwebshare')
+            signature = binary.with_suffix('.asc')
+            if signature.is_file():
+                archive.write(signature, 'emwebshare.asc')
             archive.write('branding/emwebshare.png', 'emwebshare.png')
     print(output)
 

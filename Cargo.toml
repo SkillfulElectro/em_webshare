@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 rodio = { version = "0.20.1", default-features = false, features = ["mp3", "cpal-shared-stdcxx"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json", "multipart", "stream"] }
 semver = { version = "1", features = ["serde"] }
 if-addrs = "0.15"
 walkdir = "2"
@@ -30,7 +30,7 @@ percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 rcgen = { version = "0.13", features = ["x509-parser"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
-rustls-native-certs = "0.8"
+webpki-roots = "1"
 ring = "0.17"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

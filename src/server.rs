@@ -562,9 +562,8 @@ fn lan_addresses() -> anyhow::Result<Vec<IpAddr>> {
 /// got. Browsers only learn about HTTP/3 through `Alt-Svc`, and remembering one
 /// for its `ma` lifetime is why a plain room (and an HTTPS room whose selected
 /// version is not HTTP/3) sends `clear`: otherwise a browser that saw an older
-/// HTTPS room keeps trying TLS on a port that now serves plain HTTP, which
-/// shows up as an HTTP address "redirecting" to HTTPS. Native peers instead
-/// read `x-emws-quic`, so app-to-app transfers always use HTTP/3 even when
+/// HTTPS room can keep trying an obsolete alternative. Native peers instead
+/// read `x-emws-quic`, so app-to-app transfers can use HTTP/3 even when
 /// browsers are pinned to another version.
 fn with_alt_svc(
     mut response: Response,
@@ -857,6 +856,7 @@ async fn http3_serves_the_same_room_as_tcp() -> anyhow::Result<()> {
         .uri("https://127.0.0.1/api/files")
         .body(())?;
     let mut stream = send.send_request(request).await?;
+    stream.finish().await?;
     let response = stream.recv_response().await?;
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     let mut body = Vec::new();
@@ -868,15 +868,99 @@ async fn http3_serves_the_same_room_as_tcp() -> anyhow::Result<()> {
         serde_json::from_slice::<Vec<crate::share::Entry>>(&body)?[0].name,
         "note.txt"
     );
-    // The response is complete. The server closes an idle HTTP/3 connection
-    // right after a request finishes, so the client does not wait for a
-    // stream-finish acknowledgement.
+    // The response is complete; close the client before stopping the listener.
     connection.close(0u32.into(), b"done");
     let _ = driver.wait_idle().await;
     client_endpoint.wait_idle().await;
     server_endpoint.close();
     let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
     Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_peer_streams_quic_in_tcp_pinned_rooms() -> anyhow::Result<()> {
+    tokio::time::timeout(Duration::from_secs(40), async {
+        use crate::peer::Peer;
+        use std::io::Write;
+
+        let dir = tempfile::tempdir()?;
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let identity = crate::tls::prepare(&dir.path().join("host"), &[ip]).await?;
+        let other = crate::tls::prepare(&dir.path().join("other"), &[ip]).await?;
+        let data: Vec<u8> = (0..1_500_013u32).map(|i| ((i * 33) >> 7) as u8).collect();
+
+        for (protocol, mismatched_quic) in [
+            (Protocol::Http1, false),
+            (Protocol::Http2, false),
+            (Protocol::Http2, true),
+        ] {
+            let (tcp, endpoint) = bind(0, true, protocol)?;
+            let tcp = tcp.context("TCP listener missing")?;
+            let endpoint = endpoint.context("QUIC listener missing")?;
+            let port = tcp.local_addr()?.port();
+            assert_eq!(endpoint.local_port(), Some(port));
+            let url = format!("https://{ip}:{port}");
+            let room = Room::new(dir.path())?;
+            let local = Room::new(dir.path())?;
+            let router = routes(Api {
+                room: room.clone(),
+                password: "pass".into(),
+                token: "native-test".into(),
+                https: true,
+                pem: identity.ca.clone().into(),
+                failures: Default::default(),
+            })
+            .layer(axum::middleware::from_fn(move |request, next| {
+                advertise_quic(Some(port), true, false, request, next)
+            }));
+            let tcp_task = tokio::spawn(serve_tcp(
+                tcp,
+                Some(tcp_tls(&identity, protocol)),
+                protocol,
+                router.clone().into_make_service_with_connect_info(),
+                axum_server::Handle::new(),
+            ));
+            let udp_task = tokio::spawn({
+                let endpoint = endpoint.clone();
+                let identity = if mismatched_quic {
+                    other.clone()
+                } else {
+                    identity.clone()
+                };
+                async move { crate::http3::serve(endpoint, &identity, router).await }
+            });
+
+            assert!(Peer::connect(&url, "pass", &other.ca, false).await.is_err());
+            let peer = Peer::connect(&url, "pass", &identity.ca, false).await?;
+            assert_eq!(
+                peer.transport(),
+                if mismatched_quic {
+                    "HTTPS · TCP"
+                } else {
+                    "HTTP/3 · QUIC"
+                }
+            );
+            for name in ["first file +.bin", "second #é.bin"] {
+                let mut file = local.staging()?;
+                file.write_all(&data)?;
+                local.publish(name, file)?;
+                peer.upload(local.clone(), name).await?;
+                assert!(std::fs::read(room.file(name).context("Missing upload")?.path())? == data);
+                local.remove(name);
+                peer.download(local.clone(), name).await?;
+                assert!(
+                    std::fs::read(local.file(name).context("Missing download")?.path())? == data
+                );
+            }
+            drop(peer);
+            endpoint.close();
+            udp_task.await??;
+            tcp_task.abort();
+        }
+        anyhow::Ok(())
+    })
+    .await?
 }
 
 #[cfg(test)]
@@ -1099,7 +1183,7 @@ fn bind(
     let port = listener.local_addr()?.port();
     // Every HTTPS room binds QUIC, even when browsers are pinned to HTTP/2 or
     // HTTP/1.1: an EMWebShare peer is not a browser, it speaks HTTP/3 directly,
-    // so app-to-app transfers always take the QUIC path. Only an explicit
+    // so app-to-app transfers can prefer QUIC. Only an explicit
     // HTTP/3 room treats a UDP bind failure as fatal; the others keep serving
     // their HTTP version over TCP.
     let quic = if https {

@@ -20,8 +20,7 @@ use std::{
 use tokio_util::bytes::{Buf, Bytes};
 use tower::Service;
 
-/// HTTP/3 buffers a whole message in `Bytes`, matching the h3 client and the
-/// file chunks the rest of the app uses.
+/// HTTP/3 streams body chunks as `Bytes`.
 type H3Stream = RequestStream<h3_quinn::BidiStream<Bytes>, Bytes>;
 type H3Send = RequestStream<h3_quinn::SendStream<Bytes>, Bytes>;
 type H3Recv = RequestStream<h3_quinn::RecvStream, Bytes>;
@@ -110,7 +109,7 @@ impl Drop for Connection {
 impl Client {
     /// Connects to the HTTP/3 port named by the host. The certificate is
     /// checked with the same roots the TCP connection used: the host's CA when
-    /// one was pinned, otherwise the system store.
+    /// one was pinned, otherwise the bundled public roots.
     pub async fn connect(origin: &reqwest::Url, ca: &str, port: u16) -> Result<Self> {
         // The UDP port is named separately, so the host is the room's address.
         // It may be a name rather than a literal, so it is resolved the same way
@@ -126,9 +125,7 @@ impl Client {
             .with_context(|| format!("The room address {host} did not resolve"))?;
         let mut roots = rustls::RootCertStore::empty();
         if ca.trim().is_empty() {
-            // `extend` takes trust anchors, so the DER certificates go through
-            // the parser instead of straight into the store.
-            let _ = roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         } else {
             for cert in CertificateDer::pem_slice_iter(ca.as_bytes()) {
                 roots.add(cert?)?;
@@ -144,6 +141,7 @@ impl Client {
         // The h3 ALPN makes rustls negotiate the QUIC transport parameters.
         tls.alpn_protocols = vec![b"h3".to_vec()];
         let mut transport = quinn::TransportConfig::default();
+        transport.keep_alive_interval(Some(std::time::Duration::from_secs(20)));
         // A large window keeps fast LAN transfers from stalling between frames.
         transport.receive_window((16 * 1024 * 1024u32).into());
         let mut config = quinn::ClientConfig::new(Arc::new(
@@ -226,9 +224,7 @@ pub async fn serve(
                 Ok(h3) => h3,
                 Err(_) => return,
             };
-            // Each request runs on its own task. h3 ends the accept loop as soon
-            // as a request completes while the peer is idle, so the connection
-            // stays alive until the peer closes it or the transport fails.
+            // Each request runs on its own task while h3 accepts new streams.
             let mut exchanges = tokio::task::JoinSet::new();
             loop {
                 tokio::select! {
@@ -239,10 +235,8 @@ pub async fn serve(
                                 let _ = exchange(peer, resolver.resolve_request().await, service).await;
                             });
                         }
-                        // h3 reports "no more requests" once a request completes
-                        // while the peer is idle. The transport stays open so
-                        // the client can finish reading, and the peer's close
-                        // ends the loop on the next poll.
+                        // GOAWAY ends acceptance. Keep the transport alive so
+                        // the client can finish reading any buffered response.
                         Ok(None) => {
                             let _ = transport.closed().await;
                             break;

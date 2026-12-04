@@ -1,6 +1,5 @@
 use crate::share::{transfer_buffer, Entry, Message, Shared};
 use anyhow::{ensure, Context, Result};
-use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use reqwest::{header, multipart, Client, Url};
 use serde::Deserialize;
 use std::time::Duration;
@@ -108,7 +107,8 @@ impl Peer {
             .headers()
             .get("x-emws-quic")
             .and_then(|v| v.to_str().ok())
-            .and_then(|port| port.parse::<u16>().ok());
+            .and_then(|port| port.parse::<u16>().ok())
+            .filter(|&port| origin.port_or_known_default() == Some(port));
         let quic = match quic_port {
             // A failed QUIC handshake leaves the TCP session perfectly usable,
             // so app-to-app traffic falls back instead of failing to connect.
@@ -232,10 +232,11 @@ impl Peer {
         name: &str,
         size: u64,
     ) -> Result<()> {
-        let path = utf8_percent_encode(name, NON_ALPHANUMERIC).to_string();
+        let mut url = self.origin.join("api/upload")?;
+        url.query_pairs_mut().append_pair("file", name);
         let request = axum::http::Request::builder()
             .method("PUT")
-            .uri(format!("/api/upload?file={path}"))
+            .uri(url.as_str())
             .header(header::COOKIE, self.cookie.clone())
             .header("x-file-size", size)
             .header(header::CONTENT_LENGTH, size)
@@ -275,13 +276,15 @@ impl Peer {
         room: Shared,
         name: &str,
     ) -> Result<()> {
-        let path = utf8_percent_encode(name, NON_ALPHANUMERIC).to_string();
+        let mut url = self.origin.join("api/download")?;
+        url.query_pairs_mut().append_pair("file", name);
         let request = axum::http::Request::builder()
             .method("GET")
-            .uri(format!("/api/download?file={path}"))
+            .uri(url.as_str())
             .header(header::COOKIE, self.cookie.clone())
             .body(())?;
         let mut stream = quic.open_stream(request).await?;
+        stream.finish().await?;
         let response = stream.recv_response().await?;
         ensure!(
             response.status().is_success(),
@@ -298,9 +301,20 @@ impl Peer {
             transfer_buffer(size),
             tokio::fs::File::from_std(file.reopen()?),
         );
-        while let Some(chunk) = stream.recv_data().await? {
-            dest.write_all(chunk.chunk()).await?;
+        let mut received = 0u64;
+        while let Some(mut chunk) = stream.recv_data().await? {
+            while chunk.has_remaining() {
+                let data = chunk.chunk();
+                dest.write_all(data).await?;
+                let len = data.len();
+                received += len as u64;
+                chunk.advance(len);
+            }
         }
+        ensure!(
+            size.is_none_or(|size| size == received),
+            "Incomplete HTTP/3 download"
+        );
         dest.flush().await?;
         drop(dest);
         room.publish(name, file)

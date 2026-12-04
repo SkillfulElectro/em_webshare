@@ -187,6 +187,12 @@ jobs:
       - name: Compile desktop app
         if: matrix.abi == ''
         run: cargo build --locked --release --bin emwebshare --target "$TARGET"
+      - name: Sign and verify Linux executable
+        if: matrix.target == 'x86_64-unknown-linux-gnu' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_KEY_PASSPHRASE: ${{ secrets.GPG_KEY_PASSPHRASE }}
+        run: bash .github/scripts/gpg-sign.sh "target/$TARGET/release/emwebshare"
       - name: Sign Windows executable
         if: matrix.target == 'x86_64-pc-windows-gnu'
         env:
@@ -199,7 +205,7 @@ jobs:
             exit 0
           fi
           umask 077
-          trap 'rm -f "$RUNNER_TEMP/win.pfx"' EXIT
+          trap 'rm -f "$RUNNER_TEMP/win.pfx" "$RUNNER_TEMP/win-signers.pem"' EXIT
           sudo apt-get update && sudo apt-get install -y osslsigncode
           base64 -d <<< "$WIN_CERT" > "$RUNNER_TEMP/win.pfx"
           binary="target/$TARGET/release/emwebshare.exe"
@@ -211,9 +217,11 @@ jobs:
           # A timestamp proves when the file was signed; a self-signed
           # certificate may be refused by the timestamp service, so retry
           # without one rather than failing the build.
-          sign -ts http://timestamp.digicert.com || sign
+          sign -ts http://timestamp.digicert.com || { rm -f "$binary.signed"; sign; }
           mv "$binary.signed" "$binary"
-          osslsigncode verify "$binary" || echo "Signed with a self-signed certificate; verification needs the matching public certificate."
+          openssl pkcs12 -in "$RUNNER_TEMP/win.pfx" -passin env:WIN_CERT_PASSWORD -nokeys -out "$RUNNER_TEMP/win-signers.pem" || \
+            openssl pkcs12 -legacy -in "$RUNNER_TEMP/win.pfx" -passin env:WIN_CERT_PASSWORD -nokeys -out "$RUNNER_TEMP/win-signers.pem"
+          osslsigncode verify -CAfile "$RUNNER_TEMP/win-signers.pem" -in "$binary"
       - name: Set up Java 17
         uses: actions/setup-java@v5
         if: matrix.abi != ''
@@ -266,6 +274,7 @@ jobs:
             # Every build is signed with the repository key so releases and
             # development builds share one signature.
             base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/signing.jks"
+            echo "Signing with the configured Android keystore."
           else
             export STORE_PASSWORD="$(openssl rand -hex 24)"
             export KEY_PASSWORD="$STORE_PASSWORD" KEY_ALIAS=emws-ci
@@ -311,22 +320,7 @@ jobs:
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_KEY_PASSPHRASE: ${{ secrets.GPG_KEY_PASSPHRASE }}
-        run: |
-          set -eu
-          if [[ -z "${GPG_PRIVATE_KEY:-}" ]]; then
-            echo "No GPG key configured; archives are published unsigned." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          umask 077
-          export GNUPGHOME="$RUNNER_TEMP/gnupg"
-          mkdir -p "$GNUPGHOME"
-          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
-          # Only detached signatures are published; no key material ships.
-          pass=(--pinentry-mode loopback)
-          if [[ -n "${GPG_KEY_PASSPHRASE:-}" ]]; then pass+=(--passphrase "$GPG_KEY_PASSPHRASE"); fi
-          for archive in dist/*.zip; do
-            gpg --batch --yes "${pass[@]}" --armor --detach-sign "$archive"
-          done
+        run: bash .github/scripts/gpg-sign.sh dist/*.zip
       - name: Publish tagged binaries
         shell: bash
         run: |
@@ -335,6 +329,8 @@ jobs:
           signatures=(dist/*.zip.asc)
           packages=(Linux-x64 Windows-x64 macOS-arm64 macOS-x64 Android-{arm64-v8a,armeabi-v7a,x86,x86_64,universal})
           [[ ${#archives[@]} == ${#packages[@]} ]] || { echo 'Expected nine app ZIPs'; exit 1; }
+          [[ ${#signatures[@]} == ${#packages[@]} ]] || { echo 'Expected nine detached signatures'; exit 1; }
+          for archive in "${archives[@]}"; do test -s "$archive.asc"; done
           for package in "${packages[@]}"; do unzip -tq "dist/EMWebShare-$package-v$RELEASE_VERSION.zip"; done
           tag="v$RELEASE_VERSION"
           flags=()
