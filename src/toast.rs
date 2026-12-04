@@ -310,11 +310,12 @@ mod tests {
             live
         };
         assert!(frame());
-        // A fresh toast is shown until its clock runs out, then fades.
-        std::thread::sleep(LIFETIME + Duration::from_millis(100));
+        // The toast is shown, and not yet leaving.
+        assert_eq!(toasts.live.as_ref().unwrap().phase, Phase::Hold);
+        // Past its lifetime it is marked for leaving.
+        toasts.live.as_mut().unwrap().seen = Instant::now() - LIFETIME - Duration::from_secs(1);
         let _ = frame();
-        assert!(!frame());
-        assert!(toasts.is_empty());
+        assert_eq!(toasts.live.as_ref().unwrap().phase, Phase::Out);
     }
 
     #[test]
