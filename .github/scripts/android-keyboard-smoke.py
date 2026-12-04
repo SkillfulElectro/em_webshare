@@ -13,7 +13,16 @@ import sys
 import time
 
 PACKAGE = "com.FC.EmWebShare"
-WIDTH, HEIGHT = 1080, 2220
+
+
+def screen_size():
+    """Use the emulator's own display size; a forced size can differ from the
+    AVD and put taps in the wrong place."""
+    out = adb("shell", "wm", "size").decode()
+    match = re.search(r"(\d+)x(\d+)", out.splitlines()[-1])
+    if not match:
+        raise AssertionError(f"cannot read screen size: {out!r}")
+    return int(match.group(1)), int(match.group(2))
 
 
 def adb(*args, check=True):
@@ -86,8 +95,6 @@ def shown(state, visible):
 
 
 def main(apk):
-    adb("shell", "wm", "size", f"{WIDTH}x{HEIGHT}")
-    adb("shell", "wm", "density", "420")
     adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
@@ -95,9 +102,12 @@ def main(apk):
     launch = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.ShareActivity", check=False)
     if b"Status: ok" not in launch:
         raise AssertionError(launch.decode(errors="replace"))
+    time.sleep(4)
+    width, height = screen_size()
+    print(f"screen {width}x{height}", flush=True)
 
     # The navigation bar sits at the bottom; "Connect" is the third tab.
-    tap_text(r"^connect$", below=HEIGHT // 2)
+    tap_text(r"^connect$", below=height // 2)
     # The address field shows a hint such as https://192.168.1.10:8000.
     tap_text(r"192[.:]168|https")
     state = wait_for(lambda s: shown(s, True), "keyboard opens on first tap")
@@ -128,7 +138,7 @@ def main(apk):
     wait_for(lambda s: shown(s, True), "keyboard reopens on the same field")
 
     # Tapping empty space must drop focus and close the keyboard.
-    adb("shell", "input", "tap", str(WIDTH // 2), str(HEIGHT // 6))
+    adb("shell", "input", "tap", str(width // 2), str(height // 6))
     wait_for(lambda s: shown(s, False), "tapping outside closes the keyboard")
 
     # And the field must still work afterwards.
