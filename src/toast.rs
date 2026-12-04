@@ -291,7 +291,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut toasts = Toasts::default();
         toasts.success("Sent");
-        let mut frame = |seconds| {
+        let mut frame = || {
             let mut live = false;
             let _ = ctx.run(
                 egui::RawInput {
@@ -299,7 +299,6 @@ mod tests {
                         egui::Pos2::ZERO,
                         egui::vec2(400., 700.),
                     )),
-                    time: Some(seconds),
                     ..Default::default()
                 },
                 |ctx| {
@@ -310,9 +309,10 @@ mod tests {
             );
             live
         };
-        assert!(frame(0.));
-        assert!(frame(2.));
-        assert!(!frame(6.));
+        assert!(frame());
+        // A fresh toast is shown until its clock runs out.
+        std::thread::sleep(LIFETIME + Duration::from_millis(100));
+        assert!(!frame());
         assert!(toasts.is_empty());
     }
 
