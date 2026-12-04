@@ -286,6 +286,10 @@ mod tests {
         assert!(toasts.queue[1].text.chars().count() <= MAX_CHARS + 1);
     }
 
+    fn phase_of(toasts: &Toasts) -> Phase {
+        toasts.live.as_ref().unwrap().phase
+    }
+
     #[test]
     fn a_toast_appears_and_expires() {
         let ctx = egui::Context::default();
@@ -311,12 +315,12 @@ mod tests {
         };
         assert!(frame());
         // The toast is shown, and not yet leaving.
-        assert_eq!(toasts.live.as_ref().unwrap().phase, Phase::Hold);
+        assert_eq!(phase_of(&toasts), Phase::Hold);
         // Past its lifetime it is marked for leaving.
         let expired = Instant::now() - LIFETIME - Duration::from_secs(1);
         toasts.live.as_mut().unwrap().seen = expired;
         let _ = frame();
-        assert_eq!(toasts.live.as_ref().unwrap().phase, Phase::Out);
+        assert_eq!(phase_of(&toasts), Phase::Out);
     }
 
     #[test]
