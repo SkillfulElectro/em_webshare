@@ -148,9 +148,11 @@ public final class ShareActivity extends NativeActivity {
                 keyboard.clearFocus();
                 keyboard.setFocusable(false);
             } else if (changed || reopen) {
-                // The same Android View serves different egui fields. Switch
-                // its editor metadata even if the window is temporarily unfocused.
-                if (changed) keyboard.restartPending = keyboard.hasFocus();
+                // The same Android View serves different egui fields, so the
+                // input method must rebuild its editor with the new text flags
+                // (password, multiline). restartInput is a no-op until Android
+                // is actually serving this view.
+                if (changed) keyboard.restartPending = true;
                 keyboard.setFocusableInTouchMode(true);
                 keyboard.requestFocus();
                 keyboard.scheduleShow();
@@ -308,8 +310,7 @@ public final class ShareActivity extends NativeActivity {
         @Override public boolean onCheckIsTextEditor() { return activation != 0; }
 
         @Override public InputConnection onCreateInputConnection(EditorInfo info) {
-            long target = activation;
-            if (target == 0) return null;
+            if (activation == 0) return null;
             restartPending = false;
             boolean passwordField = password;
             info.inputType = InputType.TYPE_CLASS_TEXT | (password
@@ -321,13 +322,13 @@ public final class ShareActivity extends NativeActivity {
                 private String preedit;
 
                 private boolean edit(int action, String text, int before, int after) {
-                    // The activation changes whenever the focused egui field
-                    // changes, so an old connection cannot edit a new field.
-                    // Android may keep serving an earlier connection after a
-                    // restart, and those edits are still for this field.
-                    if (activation == target) {
-                        keyboardEdit(target, action, text, before, after);
-                    }
+                    // Always address the view's current activation. Android
+                    // can keep using an InputConnection created for an earlier
+                    // field after a restart; comparing it with a captured id
+                    // made every keystroke vanish in that case. The activation
+                    // is only advanced by an actual focus change, so an edit
+                    // can never land in a field the user is not looking at.
+                    if (activation != 0) keyboardEdit(activation, action, text, before, after);
                     return true;
                 }
 
