@@ -97,6 +97,7 @@ impl Dashboard {
             .egui_ctx
             .load_texture("emwebshare-logo", image, Default::default());
         let (tx, notices) = mpsc::channel();
+        let username = settings.username.clone();
         let room = Room::new(&dir.join("sessions"))?;
         let (settings, notice) = match HostSettings::load(&dir) {
             Ok(settings) => (settings, String::new()),
@@ -133,7 +134,7 @@ impl Dashboard {
             port: settings.port.to_string(),
             password: String::new(),
             message: String::new(),
-            username: settings.username.clone(),
+            username: username,
             tab: 0,
             notice,
             toasts: crate::toast::Toasts::default(),
