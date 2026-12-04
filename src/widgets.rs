@@ -115,12 +115,11 @@ pub fn release_focus_on_outside_press(ctx: &egui::Context) {
     // showing the old editor in that case, so close it here instead. The press
     // position is compared with the field's rect from the last pass, because
     // hover state is not reliable on the frame a touch begins.
-    let landed_on_field = ctx
-        .input(|input| input.pointer.press_origin())
-        .is_some_and(|pos| {
-            ctx.read_response(focused)
-                .is_some_and(|response| response.interact_rect.contains(pos))
-        });
+    let press = ctx.input(|input| input.pointer.press_origin());
+    let landed_on_field = press.is_some_and(|pos| {
+        ctx.read_response(focused)
+            .is_some_and(|response| response.interact_rect.contains(pos))
+    });
     if !landed_on_field {
         ctx.memory_mut(|memory| memory.surrender_focus(focused));
     }
