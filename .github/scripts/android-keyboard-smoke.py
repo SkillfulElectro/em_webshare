@@ -160,11 +160,16 @@ def main(apk):
     state = wait_for(lambda s: shown(s, True), "keyboard opens on first tap")
     wait_for(serving_our_editor, "Android serves the egui editor")
 
+    # The editor must be live before typing. On a slow emulator the keyboard
+    # can be shown a moment before Android finishes connecting it.
+    time.sleep(1.0)
+    with open("keyboard-smoke-ime.txt", "w") as file:
+        file.write("== before typing ==\n" + input_state())
     # Typing must reach egui exactly once. OCR reads the painted field because
     # egui widgets are not in Android's view hierarchy.
     adb("shell", "input", "text", "keyboardprobe")
     time.sleep(1.5)
-    with open("keyboard-smoke-ime.txt", "w") as file:
+    with open("keyboard-smoke-ime.txt", "a") as file:
         file.write("== after typing ==\n" + input_state())
     # Close the keyboard so the field is on screen for OCR, then read it.
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
