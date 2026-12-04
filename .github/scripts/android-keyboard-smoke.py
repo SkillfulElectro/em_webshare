@@ -8,6 +8,7 @@ against Android's own input-method state.
 import csv
 import io
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -127,7 +128,12 @@ def main(apk):
     if b"Status: ok" not in launch:
         raise AssertionError(launch.decode(errors="replace"))
     time.sleep(4)
+    # `wm size` reports the logical display, which can be half of the physical
+    # pixels that screencap and `input tap` use. Measure the real image instead.
     width, height = screen_size()
+    png = screenshot("screen")
+    physical = struct.unpack(">II", png[16:24])
+    width, height = max(width, physical[0]), max(height, physical[1])
     print(f"screen {width}x{height}", flush=True)
 
     # The tab bar sits at the bottom: Files, Chat, Connect, Updates, so
