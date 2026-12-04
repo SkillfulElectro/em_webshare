@@ -164,6 +164,11 @@ def main(apk):
     # egui widgets are not in Android's view hierarchy.
     adb("shell", "input", "text", "keyboardprobe")
     time.sleep(1.5)
+    with open("keyboard-smoke-ime.txt", "w") as file:
+        file.write("== after typing ==\n" + input_state())
+    # Close the keyboard so the field is on screen for OCR, then read it.
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1.5)
     typed = screenshot("typed")
     tsv = subprocess.run(
         ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
@@ -177,7 +182,6 @@ def main(apk):
     print("typing reaches the field once", flush=True)
 
     # Back closes the keyboard but keeps the app alive.
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda s: shown(s, False), "Back closes the keyboard")
 
     # The reported regression: tapping again must reopen the keyboard.
