@@ -15,6 +15,7 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.view.inputmethod.TextAttribute;
 import android.text.InputType;
 import android.widget.FrameLayout;
 import android.net.Uri;
@@ -48,6 +49,9 @@ public final class ShareActivity extends NativeActivity {
     private static native void safeInsetsChanged(int left, int top, int right, int bottom);
     private static native void keyboardEdit(long field, int action, String text, int before, int after);
     private static final int FILES = 41, FOLDER = 42, SAVE = 43;
+    private static final int INSERT_TEXT = 0, START_COMPOSITION = 1, UPDATE_COMPOSITION = 2,
+            COMMIT_COMPOSITION = 3, DELETE_TEXT = 5, SELECT_ALL = 6, COPY_TEXT = 7,
+            CUT_TEXT = 8, ENTER = 9, PASTE_TEXT = 10;
     private int hosts, peers;
     private boolean visible;
     private KeyboardView keyboard;
@@ -208,15 +212,33 @@ public final class ShareActivity extends NativeActivity {
                 }
 
                 @Override public boolean commitText(CharSequence text, int newCursorPosition) {
-                    int action = preedit == null ? 0 : 3;
+                    int action = preedit == null ? INSERT_TEXT : COMMIT_COMPOSITION;
                     preedit = null;
                     return edit(action, text.toString(), 0, 0);
                 }
 
+                @Override public boolean commitText(CharSequence text, int newCursorPosition,
+                        TextAttribute attribute) {
+                    return commitText(text, newCursorPosition);
+                }
+
                 @Override public boolean setComposingText(CharSequence text, int newCursorPosition) {
-                    if (preedit == null) edit(1, null, 0, 0);
+                    if (preedit == null) edit(START_COMPOSITION, null, 0, 0);
                     preedit = text.toString();
-                    return edit(2, preedit, 0, 0);
+                    return edit(UPDATE_COMPOSITION, preedit, 0, 0);
+                }
+
+                @Override public boolean setComposingText(CharSequence text, int newCursorPosition,
+                        TextAttribute attribute) {
+                    return setComposingText(text, newCursorPosition);
+                }
+
+                @Override public boolean replaceText(int start, int end, CharSequence text,
+                        int newCursorPosition, TextAttribute attribute) {
+                    // Android 14+ can insert using replaceText instead of commitText.
+                    // Android sees the bridge's empty backing buffer; the real selection
+                    // lives in egui. Do not apply the edit to BaseInputConnection's buffer.
+                    return commitText(text, newCursorPosition);
                 }
 
                 @Override public boolean finishComposingText() {
@@ -227,7 +249,7 @@ public final class ShareActivity extends NativeActivity {
 
                 @Override public boolean deleteSurroundingText(int beforeLength, int afterLength) {
                     finishComposingText();
-                    return edit(5, null, beforeLength, afterLength);
+                    return edit(DELETE_TEXT, null, beforeLength, afterLength);
                 }
 
                 @Override public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
@@ -237,23 +259,45 @@ public final class ShareActivity extends NativeActivity {
                 @Override public boolean performContextMenuAction(int id) {
                     if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
                         String text = pasteShareText();
-                        return text == null || commitText(text, 1);
+                        if (text == null || text.isEmpty()) return true;
+                        if (preedit != null) return commitText(text, 1);
+                        return edit(PASTE_TEXT, text, 0, 0);
                     }
-                    if (id == android.R.id.selectAll) return edit(6, null, 0, 0);
-                    if (id == android.R.id.copy) return passwordField || edit(7, null, 0, 0);
-                    if (id == android.R.id.cut) return passwordField || edit(8, null, 0, 0);
+                    if (id == android.R.id.selectAll) {
+                        finishComposingText();
+                        return edit(SELECT_ALL, null, 0, 0);
+                    }
+                    if (id == android.R.id.copy) return passwordField || edit(COPY_TEXT, null, 0, 0);
+                    if (id == android.R.id.cut) return passwordField || edit(CUT_TEXT, null, 0, 0);
                     return super.performContextMenuAction(id);
                 }
 
                 @Override public boolean sendKeyEvent(KeyEvent event) {
+                    int key = event.getKeyCode();
+                    boolean paste = key == KeyEvent.KEYCODE_PASTE
+                            || (key == KeyEvent.KEYCODE_V && event.isCtrlPressed())
+                            || (key == KeyEvent.KEYCODE_INSERT && event.isShiftPressed());
+                    if (paste) {
+                        return event.getAction() != KeyEvent.ACTION_DOWN
+                                || performContextMenuAction(android.R.id.paste);
+                    }
+                    if (event.getAction() == KeyEvent.ACTION_MULTIPLE && event.getCharacters() != null) {
+                        return commitText(event.getCharacters(), 1);
+                    }
                     if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                        switch (event.getKeyCode()) {
+                        switch (key) {
                             case KeyEvent.KEYCODE_DEL: return deleteSurroundingText(1, 0);
                             case KeyEvent.KEYCODE_FORWARD_DEL: return deleteSurroundingText(0, 1);
                             case KeyEvent.KEYCODE_ENTER:
                                 finishComposingText();
-                                return edit(9, null, 0, 0);
-                            case KeyEvent.KEYCODE_PASTE: return performContextMenuAction(android.R.id.paste);
+                                return edit(ENTER, null, 0, 0);
+                        }
+                        // Some keyboards send printable KeyEvents rather than commitText.
+                        int codePoint = event.getUnicodeChar();
+                        if (!event.isCtrlPressed() && !event.isMetaPressed()
+                                && codePoint > 0 && Character.isValidCodePoint(codePoint)
+                                && !Character.isISOControl(codePoint)) {
+                            return commitText(new String(Character.toChars(codePoint)), 1);
                         }
                     }
                     return super.sendKeyEvent(event);

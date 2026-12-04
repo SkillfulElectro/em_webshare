@@ -1,5 +1,7 @@
 #[cfg(target_os = "android")]
 mod android_host;
+#[cfg(any(target_os = "android", test))]
+mod android_text;
 mod discovery;
 mod documents;
 mod host_settings;

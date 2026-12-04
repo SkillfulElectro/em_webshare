@@ -94,6 +94,27 @@ fn record_keyboard_field(response: &egui::Response, password: bool, multiline: b
     }
 }
 
+#[cfg(any(target_os = "android", test))]
+fn edit_with_events(
+    ui: &mut egui::Ui,
+    field: egui::TextEdit<'_>,
+    edits: Vec<egui::Event>,
+) -> egui::Response {
+    if edits.is_empty() {
+        return ui.add(field);
+    }
+    // TextEdit can remove IME events itself on a focus change. Restore the
+    // original events, rather than truncating a list that may have shifted.
+    let original = ui.input_mut(|input| {
+        let original = input.events.clone();
+        input.events.extend(edits);
+        original
+    });
+    let response = ui.add(field);
+    ui.input_mut(|input| input.events = original);
+    response
+}
+
 fn text_field_with_mode(
     ui: &mut egui::Ui,
     id: &str,
@@ -120,33 +141,65 @@ fn text_field_with_mode(
             .data_mut(|data| data.remove_temp::<Option<egui::Event>>(id).flatten())
             .filter(|_| ui.is_enabled());
         #[cfg(target_os = "android")]
-        let original_event_count = {
+        let response = {
             if menu_event.is_some() {
                 ui.memory_mut(|memory| memory.request_focus(id));
             }
-            let edits = crate::android_host::take_keyboard_events(id);
             let receives_edits = ui.is_enabled() && ui.memory(|memory| memory.has_focus(id));
-            ui.input_mut(|input| {
-                let count = input.events.len();
-                if receives_edits {
-                    input.events.extend(edits);
-                    input.events.extend(menu_event);
-                }
-                count
-            })
+            let mut edits = if receives_edits {
+                crate::android_host::take_keyboard_events(id, ui.ctx())
+            } else {
+                Vec::new()
+            };
+            edits.extend(menu_event);
+            edit_with_events(ui, field, edits)
         };
+        #[cfg(not(target_os = "android"))]
         let response = ui.add(field);
-        #[cfg(target_os = "android")]
-        ui.input_mut(|input| input.events.truncate(original_event_count));
         #[cfg(any(target_os = "android", test))]
         record_keyboard_field(&response, _password, _multiline);
         #[cfg(target_os = "android")]
         if response.enabled() {
-            clipboard_menu(&response, _password);
+            clipboard_menu(&response, _password, _multiline);
         }
         response
     })
     .inner
+}
+
+#[cfg(test)]
+#[test]
+fn android_typing_and_paste_reach_only_the_target_field() {
+    let ctx = egui::Context::default();
+    let mut address = String::new();
+    let mut password = String::new();
+    let mut frame = |edits: Vec<egui::Event>, focus| {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let id = ui.make_persistent_id("address");
+                if focus {
+                    ui.memory_mut(|memory| memory.request_focus(id));
+                }
+                edit_with_events(
+                    ui,
+                    egui::TextEdit::singleline(&mut address).id(id),
+                    edits.clone(),
+                );
+                assert!(ui.input(|input| input.events.is_empty()));
+                ui.add(egui::TextEdit::singleline(&mut password).password(true));
+            });
+        });
+    };
+    frame(Vec::<egui::Event>::new(), true);
+    frame(
+        vec![
+            egui::Event::Text("https://".into()),
+            egui::Event::Paste("room.local:8000".into()),
+        ],
+        false,
+    );
+    assert_eq!(address, "https://room.local:8000");
+    assert!(password.is_empty());
 }
 
 #[cfg(test)]
@@ -224,7 +277,7 @@ fn tapping_a_text_field_requests_the_keyboard_without_locking_the_ui() {
 }
 
 #[cfg(target_os = "android")]
-fn clipboard_menu(field: &egui::Response, password: bool) {
+fn clipboard_menu(field: &egui::Response, password: bool, multiline: bool) {
     // Long-press opens egui's context menu. Feed edits through TextEdit so it
     // handles selections, undo, character limits and its normal change events.
     field.context_menu(|ui| {
@@ -245,7 +298,11 @@ fn clipboard_menu(field: &egui::Response, password: bool) {
         }
         if ui.button("Paste").clicked() {
             match crate::android_host::paste_text() {
-                Ok(Some(text)) => event = Some(egui::Event::Paste(text)),
+                Ok(Some(text)) => {
+                    event = Some(egui::Event::Paste(crate::android_text::normalize(
+                        &text, multiline,
+                    )));
+                }
                 Ok(None) => (),
                 Err(e) => eprintln!("Could not read Android clipboard: {e}"),
             }

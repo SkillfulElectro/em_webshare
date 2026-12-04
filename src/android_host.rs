@@ -70,26 +70,18 @@ pub fn keyboard_field(field: Option<KeyboardField>, reopen: bool) {
     }
 }
 
-pub fn take_keyboard_events(id: egui::Id) -> Vec<Event> {
+pub fn take_keyboard_events(id: egui::Id, ctx: &egui::Context) -> Vec<Event> {
     let mut keyboard = KEYBOARD.lock();
     if !keyboard.field.is_some_and(|field| field.id == id) {
         return Vec::new();
     }
-    // egui filters Backspace and reorders IME events while composing. Let it
-    // finish the composition before delivering the following keyboard edits.
-    let boundary = keyboard
-        .events
-        .iter()
-        .position(|event| matches!(event, Event::Ime(ImeEvent::Commit(_))));
-    let events = if let Some(index) = boundary {
-        keyboard.events.drain(..=index).collect()
-    } else {
-        std::mem::take(&mut keyboard.events)
-    };
+    let events = crate::android_text::take_batch(&mut keyboard.events);
     let more = !keyboard.events.is_empty();
     drop(keyboard);
     if more {
-        repaint();
+        // This is already the renderer. Schedule the next batch here rather
+        // than racing an asynchronous repaint request against frame completion.
+        ctx.request_repaint();
     }
     events
 }
@@ -119,22 +111,24 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_keyboardEdit(
         modifiers,
     };
     let event = match action {
-        0 | 2 | 3 if !text.is_null() => {
+        0 | 2 | 3 | 10 if !text.is_null() => {
             let Ok(text) = env.get_string(&text) else {
                 return;
             };
-            let text = String::from(text).replace("\r\n", "\n").replace('\r', "\n");
-            let was_newline = text == "\n";
-            let text = if field.multiline {
-                text
-            } else {
-                text.replace('\n', " ")
-            };
+            let text = String::from(text);
+            let enter = action == 0 && matches!(text.as_str(), "\n" | "\r" | "\r\n");
+            let text = crate::android_text::normalize(&text, field.multiline);
             match action {
-                0 if was_newline => key(Key::Enter, Modifiers::NONE),
-                0 => Event::Paste(text),
+                0 if enter => key(Key::Enter, Modifiers::NONE),
                 2 => Event::Ime(ImeEvent::Preedit(text)),
-                _ => Event::Ime(ImeEvent::Commit(text)),
+                3 => {
+                    crate::android_text::commit(&mut keyboard.events, text);
+                    drop(keyboard);
+                    repaint();
+                    return;
+                }
+                _ if !text.is_empty() => Event::Paste(text),
+                _ => return,
             }
         }
         1 => Event::Ime(ImeEvent::Enabled),
