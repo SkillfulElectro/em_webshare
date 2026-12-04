@@ -1009,6 +1009,34 @@ async fn secure_peers_require_matching_trust() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn failed_host_start_preserves_room() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let room = crate::share::Room::new(dir.path())?;
+    room.publish("keep.txt", room.staging()?)?;
+    room.post(crate::share::Draft {
+        username: "Host".into(),
+        message: "Keep this conversation".into(),
+    })?;
+    let occupied = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    let port = occupied.local_addr()?.port();
+
+    assert!(start(
+        room.clone(),
+        dir.path().into(),
+        port,
+        false,
+        String::new(),
+        Protocol::Auto
+    )
+    .await
+    .is_err());
+    assert!(room.file("keep.txt").is_some());
+    assert_eq!(room.history(0).1[0].message, "Keep this conversation");
+    Ok(())
+}
+
 pub async fn start(
     room: Shared,
     dir: PathBuf,
@@ -1048,6 +1076,9 @@ pub async fn start(
     // Browsers are only pointed at HTTP/3 when the selected version includes
     // it; a peer finds the port through `x-emws-quic` in every HTTPS room.
     let browser_h3 = protocol.quic();
+    // Keep the current files and chat intact if preparing the new host fails.
+    // Reset before starting either listener so peers only see the new session.
+    room.reset();
     let router = routes(Api {
         room,
         password: password.into(),

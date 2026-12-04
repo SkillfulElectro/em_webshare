@@ -274,12 +274,6 @@ impl Dashboard {
                 self.notice = "Enter a port from 0 to 65535".into();
                 return;
             };
-            // A new share starts a fresh session: no files or chat from a
-            // previous share are shown to the new peers.
-            self.docs.room.reset();
-            self.history.clear();
-            self.cursor = 0;
-            self.page = 0;
             let (tx, rx) = mpsc::channel();
             self.starting = Some(rx);
             self.confirm_rotation = false;
@@ -520,11 +514,21 @@ impl eframe::App for Dashboard {
         let before = self.settings;
         self.updates.poll();
         self.peer.poll();
-        if let Some(result) = self.starting.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        let startup = self.starting.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(anyhow::anyhow!(
+                "Sharing stopped before startup completed"
+            ))),
+        });
+        if let Some(result) = startup {
             self.starting = None;
             match result {
                 Ok(s) => {
                     self.running = Some(s);
+                    self.history.clear();
+                    self.cursor = 0;
+                    self.page = 0;
                     self.notice.clear();
                 }
                 Err(e) => self.notice = e.to_string(),

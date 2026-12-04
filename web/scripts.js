@@ -128,7 +128,7 @@ function askPassword() { showPasswordModal(function () { loadFileList(false); })
 
 // ---------- File list ----------
 
-var currentFilePage = null, requestedFilePage = 0;
+var currentFilePage = null, requestedFilePage = 0, roomGeneration = 0;
 
 function renderFileList(result) {
     var previous = currentFilePage;
@@ -169,14 +169,20 @@ function loadFileList(silent) {
     if (loadingFiles) { refreshFilesAgain = true; return; }
     loadingFiles = true;
     var page = requestedFilePage;
+    var generation = roomGeneration;
     fetch('/api/files/page?page=' + page)
         .then(function (r) {
+            if (generation !== roomGeneration) return;
             if (r.status === 401) { askPassword(); return Promise.reject('unauth'); }
             if (!r.ok) throw new Error('Failed to load files');
             return r.json();
         })
-        .then(function (result) { if (page === requestedFilePage) renderFileList(result); })
-        .catch(function (e) { if (e !== 'unauth' && !silent) showNotification('Failed to load files', true); })
+        .then(function (result) {
+            if (generation === roomGeneration && page === requestedFilePage) renderFileList(result);
+        })
+        .catch(function (e) {
+            if (generation === roomGeneration && e !== 'unauth' && !silent) showNotification('Failed to load files', true);
+        })
         .finally(function () {
             loadingFiles = false;
             if (refreshFilesAgain) { refreshFilesAgain = false; scheduleFileRefresh(); }
@@ -384,10 +390,11 @@ function connectSSE() {
             // cached view would hide the new messages as already seen.
             resetRoomView();
             showNotification('Reconnected');
+        } else {
+            scheduleFileRefresh();
+            pollChat();
         }
         wasConnected = true;
-        scheduleFileRefresh();
-        if (typeof pollChat === 'function') pollChat(); // catch up on anything missed while disconnected
     };
 
     eventSource.addEventListener('file_added', scheduleFileRefresh);
@@ -507,17 +514,19 @@ function renderIncomingChatMessage(m) {
 }
 
 function pollChat() {
+    var generation = roomGeneration;
     fetch('/api/chat/history?offset=' + chatOffset)
         .then(function (r) {
             if (r.status === 401) return Promise.reject('unauth');
             return r.json();
         })
         .then(function (data) {
+            if (generation !== roomGeneration) return;
             if (data && Array.isArray(data.messages) && data.messages.length > 0) {
                 data.messages.forEach(renderIncomingChatMessage);
             }
             if (data && typeof data.total === 'number') {
-                chatOffset = data.total;
+                chatOffset = Math.max(chatOffset, data.total);
             }
         })
         .catch(function () {});
@@ -526,6 +535,7 @@ function pollChat() {
 // Forgets everything tied to the room that was open before: seen chat ids,
 // the message offset and the rendered file page.
 function resetRoomView() {
+    roomGeneration++;
     if (typeof seenMessages !== 'undefined') seenMessages.clear();
     chatOffset = 0;
     var box = document.getElementById('chat-messages');
@@ -533,8 +543,10 @@ function resetRoomView() {
     if (typeof currentFilePage !== 'undefined') {
         currentFilePage = null;
         requestedFilePage = 0;
+        document.getElementById('download-list').replaceChildren();
     }
     scheduleFileRefresh();
+    pollChat();
 }
 
 function sendChatMessage() {
