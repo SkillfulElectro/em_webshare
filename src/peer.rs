@@ -320,10 +320,11 @@ impl Peer {
             .error_for_status()?;
         Ok(())
     }
-    pub async fn upload(&self, room: Shared, name: &str) -> Result<()> {
-        let (source, size) = room
-            .file_with_size(name)
-            .context("Local file was removed")?;
+    pub async fn upload(
+        &self,
+        (source, size): (std::sync::Arc<tempfile::NamedTempFile>, u64),
+        name: &str,
+    ) -> Result<()> {
         if let Some(quic) = &self.quic {
             return self.upload_quic(quic, source.reopen()?, name, size).await;
         }
@@ -352,9 +353,12 @@ impl Peer {
             .error_for_status()?;
         Ok(())
     }
-    pub async fn download(&self, room: Shared, name: &str) -> Result<()> {
+    pub async fn download(&self, room: Shared, generation: u64, name: &str) -> Result<()> {
+        if room.generation() != generation {
+            return Err(crate::share::SessionChanged.into());
+        }
         if let Some(quic) = &self.quic {
-            return self.download_quic(quic, room, name).await;
+            return self.download_quic(quic, room, generation, name).await;
         }
         let mut response = self
             .client
@@ -374,7 +378,7 @@ impl Peer {
         }
         dest.flush().await?;
         drop(dest);
-        room.publish(name, file)
+        room.publish_for(generation, name, file)
     }
 
     /// Uploads over the HTTP/3 connection. The file is read in chunks and
@@ -428,6 +432,7 @@ impl Peer {
         &self,
         quic: &crate::http3::Client,
         room: Shared,
+        generation: u64,
         name: &str,
     ) -> Result<()> {
         let mut url = self.origin.join("api/download")?;
@@ -471,6 +476,6 @@ impl Peer {
         );
         dest.flush().await?;
         drop(dest);
-        room.publish(name, file)
+        room.publish_for(generation, name, file)
     }
 }

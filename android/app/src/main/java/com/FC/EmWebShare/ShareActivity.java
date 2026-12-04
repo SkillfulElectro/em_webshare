@@ -156,7 +156,7 @@ public final class ShareActivity extends NativeActivity {
             info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
             info.initialSelStart = info.initialSelEnd = 0;
             return new BaseInputConnection(this, true) {
-                private boolean composing;
+                private String preedit;
 
                 private boolean edit(int action, String text, int before, int after) {
                     if (field == target) keyboardEdit(target, action, text, before, after);
@@ -164,21 +164,21 @@ public final class ShareActivity extends NativeActivity {
                 }
 
                 @Override public boolean commitText(CharSequence text, int newCursorPosition) {
-                    int action = composing ? 3 : 0;
-                    composing = false;
+                    int action = preedit == null ? 0 : 3;
+                    preedit = null;
                     return edit(action, text.toString(), 0, 0);
                 }
 
                 @Override public boolean setComposingText(CharSequence text, int newCursorPosition) {
-                    if (!composing) edit(1, null, 0, 0);
-                    composing = true;
-                    return edit(2, text.toString(), 0, 0);
+                    if (preedit == null) edit(1, null, 0, 0);
+                    preedit = text.toString();
+                    return edit(2, preedit, 0, 0);
                 }
 
                 @Override public boolean finishComposingText() {
-                    if (composing) edit(4, null, 0, 0);
-                    composing = false;
-                    return true;
+                    // Disabling egui's IME alone leaves the provisional text selected;
+                    // the next edit would replace it instead of continuing after it.
+                    return preedit == null || commitText(preedit, 1);
                 }
 
                 @Override public boolean deleteSurroundingText(int beforeLength, int afterLength) {

@@ -536,6 +536,8 @@ function pollChat() {
 // the message offset and the rendered file page.
 function resetRoomView() {
     roomGeneration++;
+    document.getElementById('download-progress-container').replaceChildren();
+    serverUploadItems = Object.create(null);
     if (typeof seenMessages !== 'undefined') seenMessages.clear();
     chatOffset = 0;
     var box = document.getElementById('chat-messages');

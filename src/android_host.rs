@@ -86,7 +86,7 @@ pub fn take_keyboard_events(id: egui::Id) -> Vec<Event> {
     let boundary = keyboard
         .events
         .iter()
-        .position(|event| matches!(event, Event::Ime(ImeEvent::Commit(_) | ImeEvent::Disabled)));
+        .position(|event| matches!(event, Event::Ime(ImeEvent::Commit(_))));
     let events = if let Some(index) = boundary {
         keyboard.events.drain(..=index).collect()
     } else {
@@ -144,7 +144,6 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_keyboardEdit(
             }
         }
         1 => Event::Ime(ImeEvent::Enabled),
-        4 => Event::Ime(ImeEvent::Disabled),
         5 => {
             keyboard
                 .events

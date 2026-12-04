@@ -438,10 +438,12 @@ impl Dashboard {
                     };
                     ui.colored_label(widgets::MUTED, size);
                     if ui.button("Save as…").clicked() {
-                        documents::pick(
-                            self.docs.clone(),
-                            documents::Selection::Save(f.name.clone()),
-                        );
+                        if let Some(source) = self.docs.room.file(&f.name) {
+                            documents::pick(
+                                self.docs.clone(),
+                                documents::Selection::Save(f.name.clone(), source),
+                            );
+                        }
                     }
                     if ui
                         .button(RichText::new("Remove").color(widgets::DANGER))

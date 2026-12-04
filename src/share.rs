@@ -9,6 +9,17 @@ use tokio::sync::broadcast;
 
 pub type Shared = Arc<Room>;
 
+#[derive(Debug)]
+pub(crate) struct SessionChanged;
+
+impl std::fmt::Display for SessionChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The sharing session changed before the operation finished")
+    }
+}
+
+impl std::error::Error for SessionChanged {}
+
 /// File I/O is batched independently of TLS records and HTTP frame sizes.
 pub(crate) const TRANSFER_BUFFER: usize = 256 * 1024;
 
@@ -19,6 +30,7 @@ pub(crate) fn transfer_buffer(size: Option<u64>) -> usize {
 
 pub struct Incoming {
     room: Shared,
+    generation: u64,
     name: String,
     loaded: u64,
     last_update: std::time::Instant,
@@ -27,9 +39,10 @@ pub struct Incoming {
 }
 
 impl Incoming {
-    pub fn new(room: Shared, name: String, total: u64) -> Self {
+    pub fn new(room: Shared, generation: u64, name: String, total: u64) -> Self {
         Self {
             room,
+            generation,
             name,
             total,
             loaded: 0,
@@ -48,6 +61,10 @@ impl Incoming {
 
     fn notify(&mut self, done: bool) {
         if (done && self.progress_id.is_none()) || self.room.events.receiver_count() == 0 {
+            return;
+        }
+        let files = self.room.files.read();
+        if files.generation != self.generation {
             return;
         }
         let id = self.progress_id.get_or_insert_with(uuid::Uuid::new_v4);
@@ -75,7 +92,7 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let room = Room::new(parent.path()).unwrap();
         let mut rx = room.events.subscribe();
-        let upload = || Incoming::new(room.clone(), "photo.jpg".into(), 10);
+        let upload = || Incoming::new(room.clone(), room.generation(), "photo.jpg".into(), 10);
         drop(upload());
         assert!(matches!(
             rx.try_recv(),
@@ -95,6 +112,33 @@ mod tests {
         assert_eq!(end["done"], true);
         assert_eq!(end["id"], b["id"]);
         assert_eq!(event()["id"], a["id"]);
+    }
+
+    #[test]
+    fn reset_discards_old_progress_and_keeps_selected_file_readable() -> anyhow::Result<()> {
+        let parent = tempfile::tempdir()?;
+        let room = Room::new(parent.path())?;
+        let mut file = room.staging()?;
+        file.write_all(b"original")?;
+        room.publish("photo.jpg", file)?;
+        let selected = room.file("photo.jpg").unwrap();
+        let mut rx = room.events.subscribe();
+        let mut upload = Incoming::new(room.clone(), room.generation(), "photo.jpg".into(), 10);
+        upload.notify(false);
+        assert_eq!(rx.try_recv()?.0, "upload_progress");
+
+        room.reset();
+        upload.notify(false);
+        drop(upload);
+        assert_eq!(rx.try_recv()?.0, "session_reset");
+        assert_eq!(rx.try_recv()?.0, "file_added");
+        assert!(matches!(
+            rx.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        room.publish("photo.jpg", room.staging()?)?;
+        assert_eq!(std::fs::read(selected.path())?, b"original");
+        Ok(())
     }
 
     #[test]
@@ -183,6 +227,7 @@ pub struct Room {
 
 #[derive(Default)]
 struct Catalog {
+    generation: u64,
     entries: BTreeMap<String, (Entry, Arc<NamedTempFile>)>,
     snapshot: OnceLock<Arc<[Entry]>>,
 }
@@ -209,17 +254,21 @@ impl Room {
     /// Empties the shared files and chat. Starting a new share begins a fresh
     /// session, so the previous session's files and messages do not carry over.
     pub fn reset(&self) {
+        // Keep catalog and chat mutations ordered with the reset event.
+        // Drop the old files outside the locks: unlinking can take time.
         let mut files = self.files.write();
-        files.entries.clear();
+        files.generation += 1;
+        let previous_files = std::mem::take(&mut files.entries);
         files.snapshot.take();
-        drop(files);
         let mut chat = self.chat.write();
         chat.0 = 0;
         chat.1.clear();
-        drop(chat);
         // A new share restarts message ids, so clients are told to start over.
         let _ = self.events.send(("session_reset", "{}".into()));
         let _ = self.events.send(("file_added", "{}".into()));
+        drop(chat);
+        drop(files);
+        drop(previous_files);
     }
 
     pub fn staging(&self) -> std::io::Result<NamedTempFile> {
@@ -235,10 +284,27 @@ impl Room {
         Ok(name)
     }
 
+    #[cfg(test)]
     pub fn publish(&self, name: &str, file: NamedTempFile) -> anyhow::Result<()> {
+        self.publish_for(self.generation(), name, file)
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.files.read().generation
+    }
+
+    pub(crate) fn publish_for(
+        &self,
+        generation: u64,
+        name: &str,
+        file: NamedTempFile,
+    ) -> anyhow::Result<()> {
         let name = Self::filename(name)?;
         let size = file.as_file().metadata()?.len();
         let mut files = self.files.write();
+        if files.generation != generation {
+            return Err(SessionChanged.into());
+        }
         let mut unique = name.to_owned();
         let mut n = 2;
         while files.entries.contains_key(&unique) {
@@ -256,7 +322,6 @@ impl Room {
             unique.clone(),
             (Entry { name: unique, size }, Arc::new(file)),
         );
-        drop(files);
         let _ = self.events.send(("file_added", "{}".into()));
         Ok(())
     }
@@ -317,12 +382,20 @@ impl Room {
         let _ = self.events.send(("file_deleted", "{}".into()));
     }
     pub fn post(&self, draft: Draft) -> anyhow::Result<()> {
+        self.post_for(self.generation(), draft)
+    }
+
+    pub(crate) fn post_for(&self, generation: u64, draft: Draft) -> anyhow::Result<()> {
         anyhow::ensure!(
             !draft.message.trim().is_empty() && draft.message.len() <= 65536,
             "Message must be between 1 and 65536 bytes"
         );
         let now =
             time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+        let files = self.files.read();
+        if files.generation != generation {
+            return Err(SessionChanged.into());
+        }
         let mut history = self.chat.write();
         history.0 += 1;
         let msg = Message {

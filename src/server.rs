@@ -1,6 +1,6 @@
 use crate::{
     host_settings::Protocol,
-    share::{transfer_buffer, Draft, Room, Shared, TRANSFER_BUFFER},
+    share::{transfer_buffer, Draft, Room, SessionChanged, Shared, TRANSFER_BUFFER},
 };
 use anyhow::Context;
 use axum::{
@@ -13,7 +13,7 @@ use axum::{
         IntoResponse, Response,
     },
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use futures_util::{Stream, StreamExt};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
@@ -64,6 +64,7 @@ async fn guard(State(api): State<Api>, req: Request, next: Next) -> Response {
 
 async fn upload(
     State(api): State<Api>,
+    Extension(generation): Extension<RoomGeneration>,
     headers: axum::http::HeaderMap,
     mut form: Multipart,
 ) -> Result<StatusCode, StatusCode> {
@@ -77,8 +78,11 @@ async fn upload(
         .get("x-file-size")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse().ok());
-    store_upload(api.room, &name, total, field).await
+    store_upload(api.room, generation, &name, total, field).await
 }
+
+#[derive(Clone, Copy)]
+struct RoomGeneration(u64);
 
 #[derive(Deserialize)]
 struct UploadName {
@@ -87,6 +91,7 @@ struct UploadName {
 
 async fn upload_raw(
     State(api): State<Api>,
+    Extension(generation): Extension<RoomGeneration>,
     Query(query): Query<UploadName>,
     headers: HeaderMap,
     body: Body,
@@ -100,18 +105,33 @@ async fn upload_raw(
             return Err(StatusCode::BAD_REQUEST);
         }
     }
-    store_upload(api.room, &query.file, Some(size), body.into_data_stream()).await
+    store_upload(
+        api.room,
+        generation,
+        &query.file,
+        Some(size),
+        body.into_data_stream(),
+    )
+    .await
 }
 
 async fn store_upload<E>(
     room: Shared,
+    generation: RoomGeneration,
     name: &str,
     size: Option<u64>,
     mut chunks: impl Stream<Item = Result<Bytes, E>> + Unpin,
 ) -> Result<StatusCode, StatusCode> {
     let name = Room::filename(name).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let mut progress =
-        crate::share::Incoming::new(room.clone(), name.to_owned(), size.unwrap_or_default());
+    if room.generation() != generation.0 {
+        return Err(StatusCode::CONFLICT);
+    }
+    let mut progress = crate::share::Incoming::new(
+        room.clone(),
+        generation.0,
+        name.to_owned(),
+        size.unwrap_or_default(),
+    );
     let file = room
         .staging()
         .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
@@ -145,8 +165,14 @@ async fn store_upload<E>(
         .await
         .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
     drop(output);
-    room.publish(name, file)
-        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    room.publish_for(generation.0, name, file)
+        .map_err(|error| {
+            if error.is::<SessionChanged>() {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::INSUFFICIENT_STORAGE
+            }
+        })?;
     Ok(StatusCode::CREATED)
 }
 
@@ -233,6 +259,7 @@ async fn login(
 }
 
 fn routes(api: Api) -> Router {
+    let generation = RoomGeneration(api.room.generation());
     #[derive(Default, Deserialize)]
     struct PageQuery {
         #[serde(default)]
@@ -262,11 +289,19 @@ fn routes(api: Api) -> Router {
         .route(
             "/api/chat",
             post(
-                |State(api): State<Api>, Json(draft): Json<Draft>| async move {
+                |State(api): State<Api>,
+                 Extension(generation): Extension<RoomGeneration>,
+                 Json(draft): Json<Draft>| async move {
                     api.room
-                        .post(draft)
+                        .post_for(generation.0, draft)
                         .map(|_| StatusCode::CREATED)
-                        .map_err(|_| StatusCode::BAD_REQUEST)
+                        .map_err(|error| {
+                            if error.is::<SessionChanged>() {
+                                StatusCode::CONFLICT
+                            } else {
+                                StatusCode::BAD_REQUEST
+                            }
+                        })
                 },
             )
             .layer(DefaultBodyLimit::max(512 * 1024)),
@@ -280,7 +315,8 @@ fn routes(api: Api) -> Router {
                 },
             ),
         )
-        .route_layer(middleware::from_fn_with_state(api.clone(), guard));
+        .route_layer(middleware::from_fn_with_state(api.clone(), guard))
+        .route_layer(Extension(generation));
     let mut app = Router::new().merge(protected);
     for (path, mime, text) in [
         (
@@ -438,10 +474,12 @@ async fn native_peer_transfers_files_and_chat() -> anyhow::Result<()> {
     let mut file = local.staging()?;
     file.write_all(b"binary\0data")?;
     local.publish("sample.dat", file)?;
-    peer.upload(local.clone(), "sample.dat").await?;
+    peer.upload(local.file_with_size("sample.dat").unwrap(), "sample.dat")
+        .await?;
     assert_eq!(peer.files().await?[0].size, 11);
     local.remove("sample.dat");
-    peer.download(local.clone(), "sample.dat").await?;
+    peer.download(local.clone(), local.generation(), "sample.dat")
+        .await?;
     assert_eq!(
         std::fs::read(local.file("sample.dat").unwrap().path())?,
         b"binary\0data"
@@ -451,6 +489,66 @@ async fn native_peer_transfers_files_and_chat() -> anyhow::Result<()> {
     assert_eq!(history.total, 1);
     assert_eq!(history.messages[0].message, "hello");
     task.abort();
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn uploads_cannot_finish_in_the_next_room() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let room = Room::new(dir.path())?;
+    let router = || {
+        routes(Api {
+            room: room.clone(),
+            password: "".into(),
+            token: "session".into(),
+            https: false,
+            pem: "".into(),
+            failures: Default::default(),
+        })
+    };
+    let request = |body| {
+        Request::put("/api/upload?file=report.txt")
+            .header("x-file-size", 6)
+            .body(body)
+    };
+    let (started, wait_started) = tokio::sync::oneshot::channel();
+    let (resume, wait_resume) = tokio::sync::oneshot::channel();
+    let data = futures_util::stream::once(async {
+        let _ = started.send(());
+        Ok::<_, Infallible>(Bytes::from_static(b"old"))
+    })
+    .chain(futures_util::stream::once(async {
+        wait_resume.await.unwrap();
+        Ok::<_, Infallible>(Bytes::from_static(b"123"))
+    }));
+    let old_router = router();
+    let upload = tokio::spawn(
+        old_router
+            .clone()
+            .oneshot(request(Body::from_stream(data))?),
+    );
+    tokio::time::timeout(Duration::from_secs(5), wait_started).await??;
+    room.reset();
+
+    let fresh = router().oneshot(request(Body::from("new123"))?).await?;
+    assert_eq!(fresh.status(), StatusCode::CREATED);
+    resume.send(()).expect("old upload is waiting for its body");
+    assert_eq!(upload.await??.status(), StatusCode::CONFLICT);
+    let old_chat = old_router
+        .oneshot(
+            Request::post("/api/chat")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"username":"Guest","message":"Old chat"}"#))?,
+        )
+        .await?;
+    assert_eq!(old_chat.status(), StatusCode::CONFLICT);
+    assert!(room.history(0).1.is_empty());
+    assert_eq!(room.snapshot().len(), 1);
+    assert_eq!(
+        std::fs::read(room.file("report.txt").unwrap().path())?,
+        b"new123"
+    );
     Ok(())
 }
 
@@ -944,10 +1042,12 @@ async fn native_peer_streams_quic_in_tcp_pinned_rooms() -> anyhow::Result<()> {
                 let mut file = local.staging()?;
                 file.write_all(&data)?;
                 local.publish(name, file)?;
-                peer.upload(local.clone(), name).await?;
+                peer.upload(local.file_with_size(name).unwrap(), name)
+                    .await?;
                 assert!(std::fs::read(room.file(name).context("Missing upload")?.path())? == data);
                 local.remove(name);
-                peer.download(local.clone(), name).await?;
+                peer.download(local.clone(), local.generation(), name)
+                    .await?;
                 assert!(
                     std::fs::read(local.file(name).context("Missing download")?.path())? == data
                 );

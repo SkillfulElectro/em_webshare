@@ -1,5 +1,9 @@
 use crate::share::Shared;
-use std::{fs::File, io, sync::mpsc::Sender};
+use std::{
+    fs::File,
+    io,
+    sync::{mpsc::Sender, Arc},
+};
 
 pub struct Documents {
     pub room: Shared,
@@ -10,22 +14,14 @@ pub struct Documents {
 pub enum Selection {
     Files,
     Folder,
-    Save(String),
+    Save(String, Arc<tempfile::NamedTempFile>),
 }
 
 impl Documents {
-    pub fn import(&self, name: String, mut source: File) -> anyhow::Result<()> {
+    fn import(&self, generation: u64, name: String, mut source: File) -> anyhow::Result<()> {
         let mut file = self.room.staging()?;
         io::copy(&mut source, file.as_file_mut())?;
-        self.room.publish(&name, file)
-    }
-    pub fn copy_to(&self, name: &str, mut dest: File) -> anyhow::Result<()> {
-        let source = self
-            .room
-            .file(name)
-            .ok_or_else(|| anyhow::anyhow!("File was removed"))?;
-        io::copy(&mut source.reopen()?, &mut dest)?;
-        Ok(())
+        self.room.publish_for(generation, &name, file)
     }
     pub fn report(&self, result: anyhow::Result<()>) {
         if let Err(e) = result {
@@ -36,14 +32,15 @@ impl Documents {
 
 #[cfg(not(target_os = "android"))]
 pub fn pick(doc: std::sync::Arc<Documents>, selection: Selection) {
+    let generation = doc.room.generation();
     std::thread::spawn(move || match selection {
-        Selection::Save(name) => {
+        Selection::Save(name, source) => {
             if let Some(path) = rfd::FileDialog::new().set_file_name(&name).save_file() {
-                doc.report(
-                    File::create(path)
-                        .map_err(Into::into)
-                        .and_then(|f| doc.copy_to(&name, f)),
-                );
+                doc.report((|| {
+                    let mut source = source.reopen()?;
+                    io::copy(&mut source, &mut File::create(path)?)?;
+                    Ok(())
+                })());
             }
         }
         Selection::Folder => {
@@ -53,7 +50,9 @@ pub fn pick(doc: std::sync::Arc<Documents>, selection: Selection) {
                     .filter_entry(|entry| !doc.room.is_private_path(entry.path()))
                 {
                     match entry {
-                        Ok(entry) if entry.file_type().is_file() => doc.import_path(entry.path()),
+                        Ok(entry) if entry.file_type().is_file() => {
+                            doc.import_path(generation, entry.path())
+                        }
                         Ok(_) => (),
                         Err(error) => doc.report(Err(error.into())),
                     }
@@ -62,7 +61,7 @@ pub fn pick(doc: std::sync::Arc<Documents>, selection: Selection) {
         }
         Selection::Files => {
             for path in rfd::FileDialog::new().pick_files().unwrap_or_default() {
-                doc.import_path(&path);
+                doc.import_path(generation, &path);
             }
         }
     });
@@ -91,7 +90,7 @@ pub fn save_certificate(name: String, pem: String) {
 
 #[cfg(not(target_os = "android"))]
 impl Documents {
-    fn import_path(&self, path: &std::path::Path) {
+    fn import_path(&self, generation: u64, path: &std::path::Path) {
         let name = path
             .file_name()
             .unwrap_or_default()
@@ -100,7 +99,7 @@ impl Documents {
         self.report(
             File::open(path)
                 .map_err(Into::into)
-                .and_then(|file| self.import(name, file)),
+                .and_then(|file| self.import(generation, name, file)),
         );
     }
 }
@@ -117,13 +116,13 @@ mod android {
         JNIEnv,
     };
     use parking_lot::Mutex;
-    use std::{os::fd::FromRawFd, sync::Arc};
+    use std::os::fd::FromRawFd;
 
     /// What the open picker should do once a document comes back.
     #[derive(Clone)]
     enum Pending {
-        /// Copy a file that lives in the room into the chosen document.
-        Copy(Arc<Documents>, Selection),
+        /// Import into the selected session or export the selected file.
+        Copy(Arc<Documents>, Selection, u64),
         /// Write literal text, such as an exported certificate, into it.
         Text(String),
     }
@@ -140,9 +139,14 @@ mod android {
         let name = match &selection {
             Selection::Files => String::new(),
             Selection::Folder => String::new(),
-            Selection::Save(name) => name.clone(),
+            Selection::Save(name, _) => name.clone(),
         };
-        start_picker(name, Pending::Copy(doc, selection), "file picker");
+        let generation = doc.room.generation();
+        start_picker(
+            name,
+            Pending::Copy(doc, selection, generation),
+            "file picker",
+        );
     }
 
     /// Shows the system picker and records what to do with the result. A
@@ -159,10 +163,10 @@ mod android {
             *pending = Some(pending_action.clone());
         }
         let kind = match &pending_action {
-            Pending::Copy(_, selection) => match selection {
+            Pending::Copy(_, selection, _) => match selection {
                 Selection::Files => 0,
                 Selection::Folder => 1,
-                Selection::Save(_) => 2,
+                Selection::Save(..) => 2,
             },
             Pending::Text(_) => 2,
         };
@@ -182,7 +186,7 @@ mod android {
             // The picker never opened, so the slot is released again.
             PENDING.lock().take();
             eprintln!("Could not open the Android {what}: {error}");
-            if let Pending::Copy(doc, _) = &pending_action {
+            if let Pending::Copy(doc, ..) = &pending_action {
                 doc.report(Err(error));
             }
         }
@@ -201,7 +205,7 @@ mod android {
         };
         let Some(mut file) = file else {
             if fd == -2 {
-                if let Pending::Copy(doc, _) = &pending {
+                if let Pending::Copy(doc, ..) = &pending {
                     doc.report(Err(anyhow::anyhow!("Could not open document")));
                 }
             }
@@ -217,9 +221,12 @@ mod android {
                     eprintln!("Could not write the saved document: {error}");
                 }
             }
-            Pending::Copy(doc, selection) => doc.report(match selection {
-                Selection::Save(n) => doc.copy_to(&n, file),
-                _ => doc.import(chosen, file),
+            Pending::Copy(doc, selection, generation) => doc.report(match selection {
+                Selection::Save(_, source) => (|| {
+                    io::copy(&mut source.reopen()?, &mut file)?;
+                    Ok(())
+                })(),
+                _ => doc.import(generation, chosen, file),
             }),
         }
     }

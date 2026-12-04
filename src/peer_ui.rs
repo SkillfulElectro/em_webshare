@@ -488,19 +488,24 @@ impl Connection {
                 }
                 if let Some(name) = select_file(ui, &self.files, &mut self.remote_page) {
                     let (p, room) = (peer.clone(), room.clone());
+                    let generation = room.generation();
                     self.run(rt, async move {
-                        p.download(room, &name).await?;
+                        p.download(room, generation, &name).await?;
                         Ok(Event::Received)
                     });
                 }
             });
             ui.collapsing("Send from Shared files", |ui| {
                 if let Some(name) = select_file(ui, &room.snapshot(), &mut self.local_page) {
-                    let (p, room) = (peer.clone(), room.clone());
-                    self.run(rt, async move {
-                        p.upload(room, &name).await?;
-                        Ok(Event::Files(p.files().await?))
-                    });
+                    if let Some(source) = room.file_with_size(&name) {
+                        let p = peer.clone();
+                        self.run(rt, async move {
+                            p.upload(source, &name).await?;
+                            Ok(Event::Files(p.files().await?))
+                        });
+                    } else {
+                        self.notice = "Local file was removed".into();
+                    }
                 }
             });
         });
