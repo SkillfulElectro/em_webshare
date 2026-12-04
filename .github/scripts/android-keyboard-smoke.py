@@ -168,7 +168,9 @@ def main(apk):
         file.write("== before typing ==\n" + input_state())
     # Typing must reach egui exactly once. OCR reads the painted field because
     # egui widgets are not in Android's view hierarchy.
-    adb("shell", "input", "text", "keyboardprobe")
+    # A leading space keeps the probe a separate word for OCR; the field
+    # already holds an address.
+    adb("shell", "input", "text", "%skeyboardprobe")
     time.sleep(1.5)
     with open("keyboard-smoke-ime.txt", "a") as file:
         file.write("== after typing ==\n" + input_state())
