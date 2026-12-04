@@ -80,6 +80,12 @@ pub fn set_keyboard_viewport_shrinking(ctx: &egui::Context, shrinking: bool) {
     ctx.data_mut(|data| data.insert_temp(REVEAL_KEYBOARD_FIELD, shrinking));
 }
 
+/// Puts a field back so the next handoff still sees it.
+#[cfg(target_os = "android")]
+pub fn restore_keyboard_field(ctx: &egui::Context, field: Option<(KeyboardField, bool)>) {
+    ctx.data_mut(|data| data.insert_temp(KEYBOARD_FIELD, field));
+}
+
 #[cfg(any(target_os = "android", test))]
 pub fn take_keyboard_field(ctx: &egui::Context) -> Option<(KeyboardField, bool)> {
     ctx.data_mut(|data| data.remove_temp::<Option<(KeyboardField, bool)>>(KEYBOARD_FIELD))

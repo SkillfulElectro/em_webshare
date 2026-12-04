@@ -761,6 +761,21 @@ impl eframe::App for Dashboard {
                     ctx.memory_mut(|memory| memory.surrender_focus(id));
                 }
             }
+            // The tap opened the keyboard and the layout shifted. egui can take
+            // that shift for a click elsewhere and drop focus, which strands the
+            // Android editor: the keyboard is up but typing goes nowhere. Keep
+            // the field that was last handed over unless something really ended
+            // the edit (a tap away, Back, or another field taking focus).
+            if !crate::android_host::ime_closed() && !ctx.input(|input| input.pointer.any_pressed())
+            {
+                let last = widgets::take_keyboard_field(ctx);
+                if ctx.memory(|memory| memory.focused()).is_none() {
+                    if let Some((field, _)) = last {
+                        ctx.memory_mut(|memory| memory.request_focus(field.id));
+                    }
+                }
+                widgets::restore_keyboard_field(ctx, last);
+            }
             let field = widgets::take_keyboard_field(ctx).filter(|(field, _)| {
                 current_tab == self.tab && ctx.memory(|memory| memory.has_focus(field.id))
             });

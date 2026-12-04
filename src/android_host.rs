@@ -205,6 +205,11 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_imeHiddenBySystem(
     repaint();
 }
 
+/// Whether the system closed the keyboard, without consuming the notice.
+pub fn ime_closed() -> bool {
+    IME_CLOSED.load(Ordering::Acquire)
+}
+
 /// Takes the pending "keyboard was closed by the system" notice.
 pub fn take_ime_closed() -> bool {
     IME_CLOSED.swap(false, Ordering::Acquire)
