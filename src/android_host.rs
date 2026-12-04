@@ -7,7 +7,13 @@ use jni::{
     JNIEnv, JavaVM,
 };
 use parking_lot::Mutex;
-use std::{net::Ipv4Addr, sync::OnceLock};
+use std::{
+    net::Ipv4Addr,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
+};
 
 static SAFE_INSETS: Mutex<[i32; 4]> = parking_lot::const_mutex([0; 4]);
 static REPAINT: Mutex<Option<(egui::Context, tokio::runtime::Handle)>> =
@@ -184,6 +190,24 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_safeInsetsChanged(
 
 pub fn safe_insets() -> [i32; 4] {
     *SAFE_INSETS.lock()
+}
+
+/// Set when Android hides the keyboard without the app asking, such as the
+/// Back button or the keyboard's own close button.
+static IME_CLOSED: AtomicBool = AtomicBool::new(false);
+
+#[no_mangle]
+extern "system" fn Java_com_FC_EmWebShare_ShareActivity_imeHiddenBySystem(
+    _: JNIEnv,
+    _: jni::objects::JClass,
+) {
+    IME_CLOSED.store(true, Ordering::Release);
+    repaint();
+}
+
+/// Takes the pending "keyboard was closed by the system" notice.
+pub fn take_ime_closed() -> bool {
+    IME_CLOSED.swap(false, Ordering::Acquire)
 }
 
 #[no_mangle]

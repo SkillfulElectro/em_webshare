@@ -48,6 +48,7 @@ public final class ShareActivity extends NativeActivity {
     private static native void documentsFinished();
     private static native void safeInsetsChanged(int left, int top, int right, int bottom);
     private static native void keyboardEdit(long activation, int action, String text, int before, int after);
+    private static native void imeHiddenBySystem();
     private static final int FILES = 41, FOLDER = 42, SAVE = 43;
     private static final int INSERT_TEXT = 0, START_COMPOSITION = 1, UPDATE_COMPOSITION = 2,
             COMMIT_COMPOSITION = 3, DELETE_TEXT = 5, SELECT_ALL = 6, COPY_TEXT = 7,
@@ -463,8 +464,15 @@ public final class ShareActivity extends NativeActivity {
         if (insets != null) updateSafeInsets(decor, insets);
     }
 
-    private static void updateSafeInsets(View decor, WindowInsets insets) {
+    private void updateSafeInsets(View decor, WindowInsets insets) {
         if (Build.VERSION.SDK_INT >= 30) {
+            // The Back button and the keyboard's own close button hide the IME
+            // without the app asking. egui still thinks the field has focus, so
+            // the next tap would only reopen the stale editor.
+            if (!insets.isVisible(WindowInsets.Type.ime()) && keyboard != null
+                    && keyboard.activation != 0 && !keyboard.showPending) {
+                imeHiddenBySystem();
+            }
             android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
                     | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
             safeInsetsChanged(safe.left, safe.top, safe.right, safe.bottom);
