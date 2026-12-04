@@ -199,7 +199,9 @@ public final class ShareActivity extends NativeActivity {
                         switch (event.getKeyCode()) {
                             case KeyEvent.KEYCODE_DEL: return deleteSurroundingText(1, 0);
                             case KeyEvent.KEYCODE_FORWARD_DEL: return deleteSurroundingText(0, 1);
-                            case KeyEvent.KEYCODE_ENTER: return edit(9, null, 0, 0);
+                            case KeyEvent.KEYCODE_ENTER:
+                                finishComposingText();
+                                return edit(9, null, 0, 0);
                             case KeyEvent.KEYCODE_PASTE: return performContextMenuAction(android.R.id.paste);
                         }
                     }

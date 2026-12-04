@@ -9,11 +9,11 @@ use parking_lot::Mutex;
 use std::{net::Ipv4Addr, sync::OnceLock};
 
 static SAFE_INSETS: Mutex<[i32; 4]> = parking_lot::const_mutex([0; 4]);
+static UI_CONTEXT: Mutex<Option<egui::Context>> = parking_lot::const_mutex(None);
 static VM: OnceLock<JavaVM> = OnceLock::new();
 /// A global reference to the live Activity, handed over by Java on start.
 static ACTIVITY: Mutex<Option<GlobalRef>> = parking_lot::const_mutex(None);
 static KEYBOARD: Mutex<Keyboard> = parking_lot::const_mutex(Keyboard {
-    ctx: None,
     field: None,
     events: Vec::new(),
 });
@@ -26,18 +26,27 @@ pub struct KeyboardField {
 }
 
 struct Keyboard {
-    ctx: Option<egui::Context>,
     field: Option<KeyboardField>,
     events: Vec<Event>,
 }
 
-pub fn keyboard_field(ctx: &egui::Context, field: Option<KeyboardField>, reopen: bool) {
+pub fn set_ui_context(ctx: Option<egui::Context>) {
+    *UI_CONTEXT.lock() = ctx;
+}
+
+fn repaint() {
+    let ctx = UI_CONTEXT.lock().clone();
+    if let Some(ctx) = ctx {
+        ctx.request_repaint();
+    }
+}
+
+pub fn keyboard_field(field: Option<KeyboardField>, reopen: bool) {
     {
         let mut keyboard = KEYBOARD.lock();
         if keyboard.field != field {
             keyboard.events.clear();
             keyboard.field = field;
-            keyboard.ctx = field.map(|_| ctx.clone());
         } else if !reopen {
             return;
         }
@@ -60,18 +69,32 @@ pub fn keyboard_field(ctx: &egui::Context, field: Option<KeyboardField>, reopen:
         eprintln!("Android keyboard: {error}");
         let mut keyboard = KEYBOARD.lock();
         keyboard.field = None;
-        keyboard.ctx = None;
         keyboard.events.clear();
     }
 }
 
 pub fn take_keyboard_events(id: egui::Id) -> Vec<Event> {
     let mut keyboard = KEYBOARD.lock();
-    if keyboard.field.is_some_and(|field| field.id == id) {
-        std::mem::take(&mut keyboard.events)
-    } else {
-        Vec::new()
+    if !keyboard.field.is_some_and(|field| field.id == id) {
+        return Vec::new();
     }
+    // egui filters Backspace and reorders IME events while composing. Let it
+    // finish the composition before delivering the following keyboard edits.
+    let boundary = keyboard
+        .events
+        .iter()
+        .position(|event| matches!(event, Event::Ime(ImeEvent::Commit(_) | ImeEvent::Disabled)));
+    let events = if let Some(index) = boundary {
+        keyboard.events.drain(..=index).collect()
+    } else {
+        std::mem::take(&mut keyboard.events)
+    };
+    let more = !keyboard.events.is_empty();
+    drop(keyboard);
+    if more {
+        repaint();
+    }
+    events
 }
 
 #[no_mangle]
@@ -126,10 +149,8 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_keyboardEdit(
             keyboard
                 .events
                 .extend((0..after.clamp(0, 128)).map(|_| key(Key::Delete, Modifiers::NONE)));
-            if let Some(ctx) = keyboard.ctx.clone() {
-                drop(keyboard);
-                ctx.request_repaint();
-            }
+            drop(keyboard);
+            repaint();
             return;
         }
         6 => key(Key::A, Modifiers::COMMAND),
@@ -139,11 +160,8 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_keyboardEdit(
         _ => return,
     };
     keyboard.events.push(event);
-    let ctx = keyboard.ctx.clone();
     drop(keyboard);
-    if let Some(ctx) = ctx {
-        ctx.request_repaint();
-    }
+    repaint();
 }
 
 #[no_mangle]
@@ -155,7 +173,13 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_safeInsetsChanged(
     right: i32,
     bottom: i32,
 ) {
-    *SAFE_INSETS.lock() = [left, top, right, bottom].map(|n| n.max(0));
+    let next = [left, top, right, bottom].map(|n| n.max(0));
+    let mut insets = SAFE_INSETS.lock();
+    if *insets != next {
+        *insets = next;
+        drop(insets);
+        repaint();
+    }
 }
 
 pub fn safe_insets() -> [i32; 4] {

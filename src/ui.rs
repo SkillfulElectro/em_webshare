@@ -108,6 +108,8 @@ impl Dashboard {
         if updates.prefs.automatic {
             updates.check(&runtime);
         }
+        #[cfg(target_os = "android")]
+        crate::android_host::set_ui_context(Some(cc.egui_ctx.clone()));
         Ok(Self {
             logo,
             sponsors: crate::sponsor::Sponsors::new(&cc.egui_ctx, &runtime)?,
@@ -733,7 +735,6 @@ impl eframe::App for Dashboard {
                     current_tab == self.tab && ctx.memory(|memory| memory.has_focus(field.id))
                 });
             crate::android_host::keyboard_field(
-                ctx,
                 field.map(|(field, _)| field),
                 field.is_some_and(|(_, reopen)| reopen),
             );
@@ -814,6 +815,11 @@ fn copy_text(_ui: &egui::Ui, text: &str) -> String {
 
 impl Drop for Dashboard {
     fn drop(&mut self) {
+        #[cfg(target_os = "android")]
+        {
+            crate::android_host::set_ui_context(None);
+            crate::android_host::keyboard_field(None, false);
+        }
         if let Some(server) = &self.running {
             server.shutdown();
         }
