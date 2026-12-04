@@ -513,6 +513,8 @@ impl eframe::App for Dashboard {
         }
         #[cfg(target_os = "android")]
         let _ = widgets::take_keyboard_field(ctx);
+        #[cfg(target_os = "android")]
+        widgets::release_focus_on_outside_press(ctx);
         let before = self.settings;
         self.updates.poll();
         self.peer.poll();

@@ -88,7 +88,9 @@ public final class ShareActivity extends NativeActivity {
 
     @Override protected void onStop() {
         visible = false;
-        keyboard.cancelShow();
+        // Keep the request: returning to a focused field should restore the
+        // keyboard without needing another tap.
+        keyboard.pauseShow();
         super.onStop();
     }
 
@@ -136,6 +138,14 @@ public final class ShareActivity extends NativeActivity {
                 if (keyboard.getWindowToken() != null) {
                     manager.hideSoftInputFromWindow(keyboard.getWindowToken(), 0);
                 }
+                if (Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null) {
+                    // hideSoftInputFromWindow is ignored when Android no longer
+                    // considers this view the served editor.
+                    getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+                }
+                // A focused view cannot become unfocusable; clear it first or
+                // Android keeps the stale editor and stops moving focus.
+                keyboard.clearFocus();
                 keyboard.setFocusable(false);
             } else if (changed || reopen) {
                 // The same Android View serves different egui fields. Switch
@@ -150,7 +160,6 @@ public final class ShareActivity extends NativeActivity {
 
     private final class KeyboardView extends View {
         long activation;
-        int connectionVersion;
         boolean password, multiline;
         private boolean showPending, restartPending;
         private int showRetries;
@@ -171,6 +180,10 @@ public final class ShareActivity extends NativeActivity {
 
         void cancelShow() {
             showPending = false;
+            removeCallbacks(showIme);
+        }
+
+        void pauseShow() {
             removeCallbacks(showIme);
         }
 
@@ -221,7 +234,6 @@ public final class ShareActivity extends NativeActivity {
             long target = activation;
             if (target == 0) return null;
             restartPending = false;
-            int version = ++connectionVersion;
             boolean passwordField = password;
             info.inputType = InputType.TYPE_CLASS_TEXT | (password
                     ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -232,7 +244,11 @@ public final class ShareActivity extends NativeActivity {
                 private String preedit;
 
                 private boolean edit(int action, String text, int before, int after) {
-                    if (activation == target && connectionVersion == version) {
+                    // The activation changes whenever the focused egui field
+                    // changes, so an old connection cannot edit a new field.
+                    // Android may keep serving an earlier connection after a
+                    // restart, and those edits are still for this field.
+                    if (activation == target) {
                         keyboardEdit(target, action, text, before, after);
                     }
                     return true;

@@ -103,6 +103,25 @@ fn record_keyboard_field(response: &egui::Response, password: bool, multiline: b
 }
 
 #[cfg(any(target_os = "android", test))]
+pub fn release_focus_on_outside_press(ctx: &egui::Context) {
+    if !ctx.input(|input| input.pointer.any_pressed()) {
+        return;
+    }
+    let Some(focused) = ctx.memory(|memory| memory.focused()) else {
+        return;
+    };
+    // egui only drops focus while the focused widget is being laid out, and a
+    // widget inside a scrolled form may not be reached at all. Android keeps
+    // showing the old editor in that case, so close it here instead.
+    let landed_on_field = ctx
+        .read_response(focused)
+        .is_some_and(|response| response.hovered());
+    if !landed_on_field {
+        ctx.memory_mut(|memory| memory.surrender_focus(focused));
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
 fn edit_with_events(
     ui: &mut egui::Ui,
     field: egui::TextEdit<'_>,
@@ -281,6 +300,100 @@ fn android_typing_and_paste_reach_only_the_target_field() {
     );
     assert_eq!(address, "https://room.local:8000");
     assert!(password.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn tapping_away_or_switching_fields_moves_keyboard_focus() {
+    use egui::{Event, Modifiers, PointerButton, TouchDeviceId, TouchId, TouchPhase, Vec2};
+
+    let ctx = egui::Context::default();
+    let mut touch_input = crate::touch_input::TouchInput::default();
+    let mut first = String::new();
+    let mut second = String::new();
+    let mut frame = |mut events: Vec<Event>| {
+        touch_input.prepare(&mut events);
+        let cleanup = touch_input.needs_cleanup();
+        let mut rects = Vec::new();
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(320., 480.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                if cleanup {
+                    ctx.request_repaint();
+                }
+                release_focus_on_outside_press(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let a =
+                        text_field(ui, "focus-a", egui::TextEdit::singleline(&mut first), false);
+                    let b = text_field(
+                        ui,
+                        "focus-b",
+                        egui::TextEdit::singleline(&mut second),
+                        false,
+                    );
+                    rects = vec![(a.id, a.rect), (b.id, b.rect)];
+                });
+            },
+        );
+        let target = take_keyboard_field(&ctx).map(|(field, _)| field.id);
+        (target, rects)
+    };
+    let gesture = |pos: egui::Pos2| {
+        let touch = |phase| Event::Touch {
+            device_id: TouchDeviceId(0),
+            id: TouchId(0),
+            phase,
+            pos,
+            force: None,
+        };
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        (
+            vec![
+                touch(TouchPhase::Start),
+                Event::PointerMoved(pos),
+                button(true),
+            ],
+            vec![touch(TouchPhase::End), button(false), Event::PointerGone],
+        )
+    };
+
+    let (_, rects) = frame(vec![]);
+    let (first_id, first_rect) = rects[0];
+    let (second_id, second_rect) = rects[1];
+
+    let (down, up) = gesture(first_rect.center());
+    frame(down);
+    assert_eq!(frame(up).0, Some(first_id));
+
+    // Tapping empty space must drop focus, which is what closes the keyboard.
+    let mut empty = first_rect.center_bottom() + Vec2::new(0., 200.);
+    empty.y = empty.y.min(470.);
+    assert!(!first_rect.union(second_rect).contains(empty));
+    let (down, up) = gesture(empty);
+    frame(down);
+    assert_eq!(frame(up).0, None);
+    assert!(!ctx.memory(|memory| memory.has_focus(first_id)));
+
+    // Switching from one field straight to another must retarget the editor.
+    let (down, up) = gesture(first_rect.center());
+    frame(down);
+    assert_eq!(frame(up).0, Some(first_id));
+    let (down, up) = gesture(second_rect.center());
+    frame(down);
+    assert_eq!(frame(up).0, Some(second_id));
+    assert!(!ctx.memory(|memory| memory.has_focus(first_id)));
 }
 
 #[cfg(test)]
