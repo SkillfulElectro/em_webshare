@@ -121,10 +121,16 @@ pub fn release_focus_on_outside_press(ctx: &egui::Context) {
     // good are treated as taps away.
     let press = ctx.input(|input| input.pointer.interact_pos());
     let landed_on_field = press.is_some_and(|pos| {
+        // Both lookups take their own context lock in turn; never nest one
+        // inside the other, because read_response takes the write lock.
+        let tapped_layer = ctx.layer_id_at(pos);
         ctx.read_response(focused).is_some_and(|response| {
-            // The field's long-press menu (cut/copy/paste) floats above the
-            // form; tapping one of its items must not close the field.
-            response.interact_rect.contains(pos) || ctx.layer_id_at(pos) != Some(response.layer_id)
+            // The field's long-press menu (cut/copy/paste) floats on its own
+            // layer above the form, so tapping an item must not close the
+            // field. Only a real floating layer counts; the panel background
+            // is not one.
+            response.interact_rect.contains(pos)
+                || tapped_layer.is_some_and(|layer| layer != response.layer_id)
         })
     });
     if !landed_on_field {
