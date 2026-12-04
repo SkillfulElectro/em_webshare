@@ -80,6 +80,8 @@ pub struct Dashboard {
     cursor: u64,
     #[cfg(target_os = "android")]
     touch_input: crate::touch_input::TouchInput,
+    #[cfg(target_os = "android")]
+    safe_bottom: Option<f32>,
 }
 
 impl Dashboard {
@@ -137,6 +139,8 @@ impl Dashboard {
             cursor: 0,
             #[cfg(target_os = "android")]
             touch_input: Default::default(),
+            #[cfg(target_os = "android")]
+            safe_bottom: None,
         })
     }
 
@@ -545,6 +549,15 @@ impl eframe::App for Dashboard {
             self.notice = msg;
         }
         let safe = safe_rect(ctx);
+        #[cfg(target_os = "android")]
+        {
+            widgets::set_keyboard_viewport_shrinking(
+                ctx,
+                self.safe_bottom
+                    .replace(safe.bottom())
+                    .is_some_and(|bottom| safe.bottom() < bottom),
+            );
+        }
         let narrow = safe.width() < 560.;
         let current_tab = self.tab;
         let navigation = |ui: &mut egui::Ui, tab: &mut usize| {

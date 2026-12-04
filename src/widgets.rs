@@ -72,6 +72,14 @@ pub struct KeyboardField {
 #[cfg(any(target_os = "android", test))]
 const KEYBOARD_FIELD: egui::Id = egui::Id::NULL;
 
+#[cfg(target_os = "android")]
+const REVEAL_KEYBOARD_FIELD: egui::Id = egui::Id::NULL;
+
+#[cfg(target_os = "android")]
+pub fn set_keyboard_viewport_shrinking(ctx: &egui::Context, shrinking: bool) {
+    ctx.data_mut(|data| data.insert_temp(REVEAL_KEYBOARD_FIELD, shrinking));
+}
+
 #[cfg(any(target_os = "android", test))]
 pub fn take_keyboard_field(ctx: &egui::Context) -> Option<(KeyboardField, bool)> {
     ctx.data_mut(|data| data.remove_temp::<Option<(KeyboardField, bool)>>(KEYBOARD_FIELD))
@@ -160,11 +168,77 @@ fn text_field_with_mode(
         record_keyboard_field(&response, _password, _multiline);
         #[cfg(target_os = "android")]
         if response.enabled() {
+            let shrinking = ui.ctx().data(|data| {
+                data.get_temp::<bool>(REVEAL_KEYBOARD_FIELD)
+                    .unwrap_or(false)
+            });
+            if (shrinking || response.gained_focus()) && ui.memory(|memory| memory.has_focus(id)) {
+                // A multiline certificate can be taller than the entire
+                // remaining viewport. Keep its caret visible, not its center.
+                let target = if _multiline {
+                    ui.output(|output| output.ime.as_ref().map(|ime| ime.cursor_rect))
+                        .filter(|caret| response.rect.intersects(*caret))
+                        .unwrap_or_else(|| {
+                            let mut first_line = response.rect;
+                            first_line.max.y = first_line
+                                .max
+                                .y
+                                .min(first_line.min.y + ui.spacing().interact_size.y);
+                            first_line
+                        })
+                } else {
+                    response.rect
+                };
+                reveal_keyboard_field(ui, target);
+            }
             clipboard_menu(&response, _password, _multiline);
         }
         response
     })
     .inner
+}
+
+#[cfg(any(target_os = "android", test))]
+fn reveal_keyboard_field(ui: &egui::Ui, rect: egui::Rect) {
+    let clip = ui.clip_rect();
+    if rect.bottom() > clip.bottom() || rect.top() < clip.top() {
+        ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn focused_field_is_revealed_when_the_keyboard_reduces_the_scroll_area() {
+    let ctx = egui::Context::default();
+    let frame = |height, reveal| {
+        let mut field_visible = false;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(320., height),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.add_space(240.);
+                        let field = ui.label("Password field");
+                        field_visible = ui.clip_rect().contains_rect(field.rect);
+                        if reveal {
+                            reveal_keyboard_field(ui, field.rect);
+                        }
+                        ui.add_space(200.);
+                    });
+                });
+            },
+        );
+        field_visible
+    };
+    assert!(frame(420., false));
+    assert!(!frame(160., true));
+    assert!(frame(160., false));
 }
 
 #[cfg(test)]

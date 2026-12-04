@@ -47,7 +47,7 @@ public final class ShareActivity extends NativeActivity {
     private static native void documentResult(int descriptor, String name);
     private static native void documentsFinished();
     private static native void safeInsetsChanged(int left, int top, int right, int bottom);
-    private static native void keyboardEdit(long field, int action, String text, int before, int after);
+    private static native void keyboardEdit(long activation, int action, String text, int before, int after);
     private static final int FILES = 41, FOLDER = 42, SAVE = 43;
     private static final int INSERT_TEXT = 0, START_COMPOSITION = 1, UPDATE_COMPOSITION = 2,
             COMMIT_COMPOSITION = 3, DELETE_TEXT = 5, SELECT_ALL = 6, COPY_TEXT = 7,
@@ -82,6 +82,7 @@ public final class ShareActivity extends NativeActivity {
         super.onStart();
         setActivity(this);
         visible = true;
+        keyboard.resumePendingShow();
         syncSharingService();
     }
 
@@ -120,40 +121,39 @@ public final class ShareActivity extends NativeActivity {
 
     // NativeActivity's surface has no text InputConnection. Keep the egui
     // field visible and use this view only as the keyboard's editor endpoint.
-    public void setKeyboardField(long field, boolean password, boolean multiline, boolean reopen) {
+    public void setKeyboardField(long activation, boolean password, boolean multiline, boolean reopen) {
         runOnUiThread(() -> {
             if (keyboard == null || isDestroyed() || isFinishing()) return;
             InputMethodManager manager = getSystemService(InputMethodManager.class);
             if (manager == null) return;
-            boolean changed = keyboard.field != field || keyboard.password != password
-                    || keyboard.multiline != multiline;
-            if (changed) keyboard.connectionVersion++;
-            keyboard.field = field;
+            boolean changed = keyboard.activation != activation;
+            keyboard.activation = activation;
             keyboard.password = password;
             keyboard.multiline = multiline;
-            if (field == 0) {
+            if (activation == 0) {
                 keyboard.cancelShow();
+                keyboard.restartPending = false;
                 if (keyboard.getWindowToken() != null) {
                     manager.hideSoftInputFromWindow(keyboard.getWindowToken(), 0);
                 }
                 keyboard.setFocusable(false);
             } else if (changed || reopen) {
-                boolean alreadyFocused = keyboard.hasFocus();
+                // The same Android View serves different egui fields. Switch
+                // its editor metadata even if the window is temporarily unfocused.
+                if (changed) keyboard.restartPending = keyboard.hasFocus();
                 keyboard.setFocusableInTouchMode(true);
                 keyboard.requestFocus();
-                if (changed && alreadyFocused && keyboard.hasWindowFocus()) {
-                    manager.restartInput(keyboard);
-                }
                 keyboard.scheduleShow();
             }
         });
     }
 
     private final class KeyboardView extends View {
-        long field;
+        long activation;
         int connectionVersion;
         boolean password, multiline;
-        private boolean showPending;
+        private boolean showPending, restartPending;
+        private int showRetries;
         private final Runnable showIme = this::showImeWhenFocused;
 
         KeyboardView() {
@@ -164,6 +164,7 @@ public final class ShareActivity extends NativeActivity {
 
         void scheduleShow() {
             showPending = true;
+            showRetries = 3;
             removeCallbacks(showIme);
             post(showIme);
         }
@@ -173,28 +174,54 @@ public final class ShareActivity extends NativeActivity {
             removeCallbacks(showIme);
         }
 
+        void resumePendingShow() {
+            if (showPending && hasWindowFocus()) scheduleShow();
+        }
+
         @Override public void onWindowFocusChanged(boolean focused) {
             super.onWindowFocusChanged(focused);
-            if (focused && showPending) scheduleShow();
+            if (focused) resumePendingShow();
         }
 
         private void showImeWhenFocused() {
-            if (!showPending || field == 0 || !visible || !hasWindowFocus()) return;
-            showPending = false;
-            if (!hasFocus() && !requestFocus()) return;
+            if (!showPending || activation == 0 || !visible || !hasWindowFocus()) return;
             InputMethodManager manager = getSystemService(InputMethodManager.class);
-            if (manager != null && !manager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
-                    && Build.VERSION.SDK_INT >= 30 && getWindowInsetsController() != null) {
-                getWindowInsetsController().show(WindowInsets.Type.ime());
+            if (manager != null && (hasFocus() || requestFocus())) {
+                if (restartPending) {
+                    restartPending = false;
+                    manager.restartInput(this);
+                }
+                if (Build.VERSION.SDK_INT >= 30) {
+                    WindowInsets insets = getRootWindowInsets();
+                    if (insets != null && insets.isVisible(WindowInsets.Type.ime())) {
+                        showPending = false;
+                        return;
+                    }
+                }
+                if (manager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)) {
+                    showPending = false;
+                    return;
+                }
+                if (Build.VERSION.SDK_INT >= 30 && getWindowInsetsController() != null) {
+                    getWindowInsetsController().show(WindowInsets.Type.ime());
+                }
+            }
+            // The window can have focus before Android starts serving the editor.
+            if (showRetries > 0) {
+                showRetries--;
+                postDelayed(showIme, 32);
+            } else {
+                showPending = false;
             }
         }
 
-        @Override public boolean onCheckIsTextEditor() { return field != 0; }
+        @Override public boolean onCheckIsTextEditor() { return activation != 0; }
 
         @Override public InputConnection onCreateInputConnection(EditorInfo info) {
-            long target = field;
+            long target = activation;
             if (target == 0) return null;
-            int version = connectionVersion;
+            restartPending = false;
+            int version = ++connectionVersion;
             boolean passwordField = password;
             info.inputType = InputType.TYPE_CLASS_TEXT | (password
                     ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -205,7 +232,7 @@ public final class ShareActivity extends NativeActivity {
                 private String preedit;
 
                 private boolean edit(int action, String text, int before, int after) {
-                    if (field == target && connectionVersion == version) {
+                    if (activation == target && connectionVersion == version) {
                         keyboardEdit(target, action, text, before, after);
                     }
                     return true;

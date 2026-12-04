@@ -17,11 +17,13 @@ static VM: OnceLock<JavaVM> = OnceLock::new();
 static ACTIVITY: Mutex<Option<GlobalRef>> = parking_lot::const_mutex(None);
 static KEYBOARD: Mutex<Keyboard> = parking_lot::const_mutex(Keyboard {
     field: None,
+    activation: 0,
     events: Vec::new(),
 });
 
 struct Keyboard {
     field: Option<KeyboardField>,
+    activation: i64,
     events: Vec<Event>,
 }
 
@@ -39,22 +41,27 @@ fn repaint() {
 }
 
 pub fn keyboard_field(field: Option<KeyboardField>, reopen: bool) {
-    {
+    let activation = {
         let mut keyboard = KEYBOARD.lock();
         if keyboard.field != field {
             keyboard.events.clear();
             keyboard.field = field;
+            // A widget ID is stable when switching A → B → A. A Java
+            // callback already in flight from the first A must not edit
+            // the second A, even before Android processes the focus changes.
+            keyboard.activation = keyboard.activation.wrapping_add(1).max(1);
         } else if !reopen {
             return;
         }
-    }
+        field.map_or(0, |_| keyboard.activation)
+    };
     let result = with_activity(|env, activity| {
         env.call_method(
             activity,
             "setKeyboardField",
             "(JZZZ)V",
             &[
-                JValue::Long(field.map_or(0, |field| field.id.value() as i64)),
+                JValue::Long(activation),
                 JValue::Bool(field.is_some_and(|field| field.password) as u8),
                 JValue::Bool(field.is_some_and(|field| field.multiline) as u8),
                 JValue::Bool(reopen as u8),
@@ -97,10 +104,7 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_keyboardEdit(
     after: i32,
 ) {
     let mut keyboard = KEYBOARD.lock();
-    let Some(field) = keyboard
-        .field
-        .filter(|field| field.id.value() as i64 == target)
-    else {
+    let Some(field) = keyboard.field.filter(|_| keyboard.activation == target) else {
         return;
     };
     let key = |key, modifiers| Event::Key {
