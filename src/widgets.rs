@@ -116,11 +116,11 @@ pub fn release_focus_on_outside_press(ctx: &egui::Context) {
     let Some(focused) = ctx.memory(|memory| memory.focused()) else {
         return;
     };
-    // If the tap focused another field, that field is the target and the
-    // keyboard must stay up. Only taps that left focus on the old field for
-    // good are treated as taps away.
+    // A tap that lands on the focused field must never drop it, whatever
+    // egui does with the click afterwards. Requesting focus again also covers
+    // the Android case where the first tap only lands on the surface.
     let press = ctx.input(|input| input.pointer.interact_pos());
-    let landed_on_field = press.is_some_and(|pos| {
+    let on_focused_field = press.is_some_and(|pos| {
         // Both lookups take their own context lock in turn; never nest one
         // inside the other, because read_response takes the write lock.
         let tapped_layer = ctx.layer_id_at(pos);
@@ -133,10 +133,12 @@ pub fn release_focus_on_outside_press(ctx: &egui::Context) {
                 || tapped_layer.is_some_and(|layer| layer != response.layer_id)
         })
     });
-    if !landed_on_field {
+    if on_focused_field {
+        ctx.memory_mut(|memory| memory.request_focus(focused));
+    } else {
         ctx.memory_mut(|memory| memory.surrender_focus(focused));
-        ctx.request_repaint();
     }
+    ctx.request_repaint();
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -850,6 +852,9 @@ pub enum Icon {
     Speaker(bool),
     Refresh,
     Send,
+    Minimize,
+    Restore(bool),
+    Close,
 }
 
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
@@ -957,4 +962,68 @@ pub fn composer(ui: &mut egui::Ui, username: &mut String, draft: &mut String, re
         .clicked();
     });
     send
+}
+
+/// The window title bar for desktop platforms. It is painted in the app's own
+/// colors, so Linux, macOS and Windows share one look instead of the system
+/// bar. Dragging it moves the window; the buttons on the right control it.
+pub fn title_bar(ui: &mut egui::Ui, title: &str) {
+    let height = 38.;
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::click_and_drag(),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0., SURFACE);
+    painter.text(
+        egui::pos2(rect.left() + 14., rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::proportional(13.5),
+        INK,
+    );
+    if response.dragged() {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+    let button = |ui: &mut egui::Ui, label: &str, cmd, hot| {
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(46., height), egui::Sense::click());
+        if response.hovered() {
+            ui.painter()
+                .rect_filled(rect, 0., if hot { DANGER } else { HOVER });
+        }
+        let color = if response.hovered() && hot {
+            ON_PRIMARY
+        } else {
+            MUTED
+        };
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(13.),
+            color,
+        );
+        if response.clicked() {
+            ui.ctx().send_viewport_cmd(cmd);
+        }
+    };
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            button(ui, "\u{2715}", egui::ViewportCommand::Close, true);
+            button(
+                ui,
+                if maximized { "\u{2750}" } else { "\u{2610}" },
+                egui::ViewportCommand::Maximized(!maximized),
+                false,
+            );
+            button(
+                ui,
+                "\u{2500}",
+                egui::ViewportCommand::Minimized(true),
+                false,
+            );
+        });
+    });
 }

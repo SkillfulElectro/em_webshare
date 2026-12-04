@@ -582,6 +582,11 @@ impl eframe::App for Dashboard {
                 *tab = [0, 1, 3, 2][index];
             }
         };
+        #[cfg(not(target_os = "android"))]
+        egui::TopBottomPanel::top("title-bar")
+            .exact_height(38.)
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| widgets::title_bar(ui, "EMWebShare"));
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
             .show(ctx, |outer| {
