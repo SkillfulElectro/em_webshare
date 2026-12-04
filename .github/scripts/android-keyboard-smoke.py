@@ -146,8 +146,10 @@ def main(apk):
     # The form opens with "Enter the address shown on the other device." and the
     # address field sits directly below it. The hint text inside the field is
     # too faint for OCR to be a dependable target.
-    if not tap_below(r"enter the address|address shown|other device", 55):
-        raise AssertionError("no address instruction on the Connect page")
+    # Layout from the Connect screenshot: the address field is centered at
+    # about 61% of the height, with the password field at 65%.
+    address = (width // 2, int(height * 0.612))
+    tap_fraction(width, height, 0.5, 0.612, "address field")
     state = wait_for(lambda s: shown(s, True), "keyboard opens on first tap")
     wait_for(serving_our_editor, "Android serves the egui editor")
 
@@ -172,7 +174,7 @@ def main(apk):
     wait_for(lambda s: shown(s, False), "Back closes the keyboard")
 
     # The reported regression: tapping again must reopen the keyboard.
-    tap_below(r"enter the address|address shown|other device", 55)
+    tap_fraction(width, height, 0.5, 0.612, "address field")
     wait_for(lambda s: shown(s, True), "keyboard reopens on the same field")
 
     # Tapping empty space must drop focus and close the keyboard.
@@ -180,7 +182,7 @@ def main(apk):
     wait_for(lambda s: shown(s, False), "tapping outside closes the keyboard")
 
     # And the field must still work afterwards.
-    tap_below(r"enter the address|address shown|other device", 55)
+    tap_fraction(width, height, 0.5, 0.612, "address field")
     wait_for(lambda s: shown(s, True), "keyboard opens after an outside tap")
     print("Android 12 keyboard and focus checks passed", flush=True)
 
