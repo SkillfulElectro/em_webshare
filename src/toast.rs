@@ -310,8 +310,9 @@ mod tests {
             live
         };
         assert!(frame());
-        // A fresh toast is shown until its clock runs out.
+        // A fresh toast is shown until its clock runs out, then fades.
         std::thread::sleep(LIFETIME + Duration::from_millis(100));
+        let _ = frame();
         assert!(!frame());
         assert!(toasts.is_empty());
     }
