@@ -906,24 +906,46 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
 }
 
 /// One chat message, drawn as a rounded bubble with the sender above the text.
+/// Tapping the bubble copies its text.
 pub fn bubble(ui: &mut egui::Ui, msg: &Message) {
-    egui::Frame::new()
+    let response = egui::Frame::new()
         .fill(RAISED)
         .inner_margin(9)
         .corner_radius(12)
         .show(ui, |ui| {
             ui.set_max_width((ui.available_width() - 8.).max(120.));
+            ui.set_min_size(egui::vec2(ui.available_width().min(160.), 0.));
             ui.horizontal_wrapped(|ui| {
                 let name = if msg.username.trim().is_empty() {
-                    "Anonymous"
+                    "User"
                 } else {
                     &msg.username
                 };
                 ui.label(RichText::new(name).strong().color(PRIMARY));
                 ui.colored_label(MUTED, &msg.time);
             });
-            ui.add(egui::Label::new(&msg.message).wrap().selectable(true));
-        });
+            ui.add(egui::Label::new(&msg.message).wrap().selectable(false));
+        })
+        .response
+        .interact(egui::Sense::click());
+    if response.hovered() {
+        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Copy);
+    }
+    if response.clicked() {
+        copy_text(ui, &msg.message);
+    }
+}
+
+/// Put `text` on the clipboard on every platform.
+pub fn copy_text(ui: &egui::Ui, text: &str) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = crate::android_host::copy_text(text);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        ui.ctx().copy_text(text.to_owned());
+    }
 }
 
 /// The name field sits above the message box, and the send control is an icon.
@@ -931,9 +953,7 @@ pub fn composer(ui: &mut egui::Ui, username: &mut String, draft: &mut String, re
     text_field(
         ui,
         "chat-name",
-        egui::TextEdit::singleline(username)
-            .char_limit(50)
-            .hint_text("Your display name (optional)"),
+        egui::TextEdit::singleline(username).hint_text("Your display name"),
         false,
     );
     let mut send = false;

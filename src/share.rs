@@ -401,7 +401,7 @@ impl Room {
         let msg = Message {
             id: history.0,
             time: format!("{:02}:{:02}", now.hour(), now.minute()),
-            username: draft.username.trim().chars().take(50).collect(),
+            username: draft.username.trim().to_owned(),
             message: draft.message,
         };
         let json = serde_json::to_string(&msg)?;

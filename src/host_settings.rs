@@ -58,6 +58,9 @@ pub struct HostSettings {
     pub compact: bool,
     pub protocol: Protocol,
     pub sound: bool,
+    /// The display name used in chat, shared by the host page and this app.
+    #[serde(default)]
+    pub username: String,
 }
 
 impl Default for HostSettings {
@@ -68,6 +71,7 @@ impl Default for HostSettings {
             compact: false,
             protocol: Protocol::Auto,
             sound: false,
+            username: String::new(),
         }
     }
 }

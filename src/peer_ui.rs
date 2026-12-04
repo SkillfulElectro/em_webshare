@@ -126,21 +126,31 @@ impl Connections {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
-        ui.horizontal_wrapped(|ui| {
-            for (index, session) in self.sessions.iter().enumerate() {
-                let label = if !session.address.is_empty() {
-                    session.address.as_str()
-                } else {
-                    "New host"
-                };
-                ui.selectable_value(&mut self.active, index, format!("Room {}", index + 1))
-                    .on_hover_text(label);
-            }
-            if ui.button("+ Connection").clicked() {
-                self.active = self.sessions.len();
-                self.sessions.push(Connection::default());
-            }
-        });
+        // Room tabs sit in their own bar, so they never overlap the form.
+        let bar = egui::Frame::new()
+            .fill(crate::widgets::SURFACE)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .corner_radius(12)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.;
+                    for (index, session) in self.sessions.iter().enumerate() {
+                        let label = if !session.address.is_empty() {
+                            session.address.as_str()
+                        } else {
+                            "New host"
+                        };
+                        ui.selectable_value(&mut self.active, index, format!("Room {}", index + 1))
+                            .on_hover_text(label);
+                    }
+                    if ui.button("+ Connection").clicked() {
+                        self.active = self.sessions.len();
+                        self.sessions.push(Connection::default());
+                    }
+                });
+            });
+        ui.add_space(10.);
+        let _ = bar;
         if self.sessions.len() > 1
             && self.sessions[self.active].pending.is_none()
             && ui.button("Close this connection").clicked()

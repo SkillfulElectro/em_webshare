@@ -133,7 +133,7 @@ impl Dashboard {
             port: settings.port.to_string(),
             password: String::new(),
             message: String::new(),
-            username: String::new(),
+            username: settings.username.clone(),
             tab: 0,
             notice,
             toasts: crate::toast::Toasts::default(),
@@ -801,6 +801,7 @@ impl eframe::App for Dashboard {
                 let _ = crate::android_host::copy_text(&text);
             }
         }
+        self.settings.username = self.username.clone();
         if before != self.settings {
             if let Err(e) = self.settings.save(&self.dir) {
                 self.notice = format!("Could not save host settings: {e}");

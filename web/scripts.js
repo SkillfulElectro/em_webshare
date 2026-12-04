@@ -458,7 +458,7 @@ function initChat() {
     usernameInput.value = chatUsername;
 
     setBtn.onclick = function () {
-        var val = usernameInput.value.trim().substring(0, 50);
+        var val = usernameInput.value.trim();
         chatUsername = val;
         try { localStorage.setItem('emwebshare_username', val); } catch (e) {}
         showNotification(val ? 'Username: ' + val : 'Username cleared');
@@ -558,7 +558,7 @@ function sendChatMessage() {
     if (send.disabled || !msg.trim()) return;
     send.disabled = true;
 
-    var user = chatUsername.trim().substring(0, 50);
+    var user = chatUsername.trim();
 
     var payload = JSON.stringify({ username: user, message: msg });
     fetch('/api/chat', {
@@ -583,7 +583,7 @@ function appendChatMessage(m) {
         '<div class="chat-msg-header">' +
             (hasUser
                 ? '<span class="chat-username">' + escapeHtml(m.username) + '</span>'
-                : '<span class="chat-anon">Anon</span>') +
+                : '<span class="chat-anon">User</span>') +
             (m.time ? '<span class="chat-time">' + escapeHtml(m.time) + '</span>' : '') +
         '</div>' +
         '<div class="chat-text">' + escapeHtml(m.message) + '</div>';
