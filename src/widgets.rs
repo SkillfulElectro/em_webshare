@@ -606,6 +606,57 @@ pub fn section(ui: &mut egui::Ui, eyebrow: &str, title: &str) {
     ui.heading(RichText::new(title).color(INK));
 }
 
+/// A segmented control: one rounded track with the active segment filled.
+///
+/// It reads as a single control and makes the selection obvious, which is
+/// what modern interfaces use in place of a row of separate buttons.
+pub fn segmented(
+    ui: &mut egui::Ui,
+    id: &str,
+    items: &[(&str, bool)],
+    height: f32,
+) -> Option<usize> {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(rect, height / 2., RAISED);
+    let segment = rect.width() / items.len().max(1) as f32;
+    let mut clicked = None;
+    for (index, (label, active)) in items.iter().enumerate() {
+        let cell = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + segment * index as f32, rect.top()),
+            egui::vec2(segment, height),
+        );
+        let inner = egui::Rect::from_center_size(cell.center(), cell.size() - egui::vec2(6., 6.));
+        let response = ui.interact(cell, ui.id().with((id, index)), egui::Sense::click());
+        if response.hovered() && !*active {
+            painter.rect_filled(inner, height / 2. - 3., HOVER);
+        }
+        if *active {
+            painter.rect_filled(inner, height / 2. - 3., SELECTED);
+            painter.rect_stroke(
+                inner,
+                height / 2. - 3.,
+                egui::Stroke::new(1.0_f32, FOCUS),
+                egui::StrokeKind::Inside,
+            );
+        }
+        painter.text(
+            cell.center(),
+            egui::Align2::CENTER_CENTER,
+            *label,
+            egui::FontId::proportional(14.),
+            if *active { PRIMARY } else { MUTED },
+        );
+        if response.clicked() {
+            clicked = Some(index);
+        }
+    }
+    clicked
+}
+
 /// A square button showing a painted symbol instead of text. `label` is read
 /// aloud to accessibility services and shown on hover.
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, enabled: bool) -> egui::Response {

@@ -68,6 +68,17 @@ public final class ShareActivity extends NativeActivity {
     }
 
     private void syncSharingService() {
+        // Keep the screen on while a room is active and the app is in front,
+        // so a transfer does not stall because the display slept. Cleared when
+        // the last session ends or the app goes behind, so the battery is spared.
+        if (getWindow() != null) {
+            boolean stayAwake = hosts + peers > 0 && visible;
+            if (stayAwake) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        }
         try {
             SharingService.update(this, hosts > 0, peers, visible);
         } catch (IllegalStateException | SecurityException unavailable) {

@@ -76,6 +76,7 @@ pub struct Dashboard {
     username: String,
     tab: usize,
     notice: String,
+    toasts: crate::toast::Toasts,
     history: Vec<crate::share::Message>,
     cursor: u64,
     #[cfg(target_os = "android")]
@@ -135,6 +136,7 @@ impl Dashboard {
             username: String::new(),
             tab: 0,
             notice,
+            toasts: crate::toast::Toasts::default(),
             history: vec![],
             cursor: 0,
             #[cfg(target_os = "android")]
@@ -548,6 +550,12 @@ impl eframe::App for Dashboard {
         for msg in self.notices.try_iter() {
             self.notice = msg;
         }
+        // Notices are staged in `notice` and shown as toasts.
+        if !self.notice.is_empty() {
+            let text = std::mem::take(&mut self.notice);
+            let tone = crate::toast::tone_of(&text);
+            self.toasts.push(text, tone);
+        }
         let safe = safe_rect(ctx);
         #[cfg(target_os = "android")]
         {
@@ -561,32 +569,18 @@ impl eframe::App for Dashboard {
         let narrow = safe.width() < 560.;
         let current_tab = self.tab;
         let navigation = |ui: &mut egui::Ui, tab: &mut usize| {
-            ui.columns(4, |columns| {
-                for (column, (index, label)) in columns.iter_mut().zip([
-                    (0, "Files"),
-                    (1, "Chat"),
-                    (3, "Connect"),
-                    (2, "Updates"),
-                ]) {
-                    let active = *tab == index;
-                    let button = egui::Button::new(RichText::new(label).color(if active {
-                        PRIMARY
-                    } else {
-                        widgets::INK
-                    }))
-                    .selected(active)
-                    .corner_radius(24);
-                    if column
-                        .add_sized(
-                            [column.available_width(), if narrow { 48. } else { 38. }],
-                            button,
-                        )
-                        .clicked()
-                    {
-                        *tab = index;
-                    }
-                }
-            });
+            // Files, Chat, Connect, Updates: the order people reach for most.
+            let items = [
+                ("Files", *tab == 0),
+                ("Chat", *tab == 1),
+                ("Connect", *tab == 3),
+                ("Updates", *tab == 2),
+            ];
+            if let Some(index) =
+                widgets::segmented(ui, "tabs", &items, if narrow { 46. } else { 38. })
+            {
+                *tab = [0, 1, 3, 2][index];
+            }
         };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
@@ -663,19 +657,6 @@ impl eframe::App for Dashboard {
                                             self.connection(ui);
                                         });
                                     }
-                                    // Reserve a line even when there is no notice.
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(if self.notice.is_empty() {
-                                                " "
-                                            } else {
-                                                &self.notice
-                                            })
-                                            .color(widgets::WARNING),
-                                        )
-                                        .wrap(),
-                                    );
-                                    ui.separator();
                                     if self.updates.available.is_some()
                                         && current_tab != 2
                                         && ui.button(&*self.updates.status).clicked()
@@ -751,6 +732,20 @@ impl eframe::App for Dashboard {
             }
             ctx.request_repaint();
         }
+        // Toasts float above the page in their own layer, above the tab bar.
+        if !self.toasts.is_empty() {
+            let area = safe;
+            egui::Area::new(egui::Id::new("toasts"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(area.left(), area.top()))
+                .show(ctx, |ui| {
+                    ui.set_clip_rect(area);
+                    ui.set_max_size(area.size());
+                    ui.set_min_size(area.size());
+                    let bottom = area.bottom() - if narrow { 62. } else { 56. };
+                    self.toasts.show(ui, bottom);
+                });
+        }
         #[cfg(target_os = "android")]
         {
             // Runs after layout: by now a press has already moved focus to the
@@ -805,7 +800,8 @@ impl eframe::App for Dashboard {
             || self.running.as_ref().is_some_and(|s| s.task.is_finished())
             || self.sponsors.busy()
             || self.updates.checking()
-            || self.tab == 1 && self.docs.room.chat_version() != self.cursor;
+            || self.tab == 1 && self.docs.room.chat_version() != self.cursor
+            || !self.toasts.is_empty();
         let deadline = if animating {
             Some(FRAME)
         } else if self.tab == 1 {
