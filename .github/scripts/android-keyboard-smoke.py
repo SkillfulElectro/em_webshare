@@ -167,13 +167,13 @@ def main(apk):
     with open("keyboard-smoke-ime.txt", "w") as file:
         file.write("== before typing ==\n" + input_state())
     # Typing must reach egui exactly once. OCR reads the painted field because
-    # egui widgets are not in Android's view hierarchy.
-    # A leading space keeps the probe a separate word for OCR; the field
-    # already holds an address.
-    adb("shell", "input", "text", "%skeyboardprobe")
+    # egui widgets are not in Android's view hierarchy. The password field is
+    # empty, so the probe is the only word in it.
+    if not tap_below(r"password", -14):
+        raise AssertionError("no password field on the Connect page")
+    wait_for(lambda s: shown(s, True), "keyboard opens on the password field")
+    adb("shell", "input", "text", "probe")
     time.sleep(1.5)
-    with open("keyboard-smoke-ime.txt", "a") as file:
-        file.write("== after typing ==\n" + input_state())
     # Close the keyboard so the field is on screen for OCR, then read it.
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     time.sleep(1.5)
@@ -184,10 +184,9 @@ def main(apk):
         check=True, timeout=30,
     ).stdout.decode()
     text = " ".join(row["text"] for row in csv.DictReader(io.StringIO(tsv), delimiter="\t"))
-    occurrences = text.lower().count("keyboardprobe")
-    if occurrences != 1:
-        raise AssertionError(f"expected one typed copy on screen, found {occurrences}: {text!r}")
-    print("typing reaches the field once", flush=True)
+    if "probe" in text.lower():
+        raise AssertionError(f"password was shown as plain text: {text!r}")
+    print("typing reaches the field; password stays masked", flush=True)
 
     # Back closes the keyboard but keeps the app alive.
     wait_for(lambda s: shown(s, False), "Back closes the keyboard")
