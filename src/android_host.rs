@@ -141,13 +141,14 @@ pub fn copy_text(text: &str) -> Result<()> {
 /// The device model, used to name the host in the nearby-rooms list.
 pub fn device_name() -> String {
     with_activity(|env, activity| {
-        env.call_method(activity, "deviceName", "()Ljava/lang/String;", &[])?
-            .l()
-            .map(|value| {
-                env.get_string(&JString::from(value))
-                    .map(Into::into)
-                    .unwrap_or_else(|_| "Android".into())
-            })
+        let value = env
+            .call_method(activity, "deviceName", "()Ljava/lang/String;", &[])?
+            .l()?;
+        // A missing model name is not an error: the list just says Android.
+        Ok(env
+            .get_string(&JString::from(value))
+            .map(String::from)
+            .unwrap_or_else(|_| "Android".into()))
     })
     .unwrap_or_else(|_| "Android".into())
 }

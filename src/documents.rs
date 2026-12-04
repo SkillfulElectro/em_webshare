@@ -148,9 +148,15 @@ mod android {
     /// Shows the system picker and records what to do with the result. A
     /// second request while one is open is ignored.
     fn start_picker(name: String, pending_action: Pending, what: &str) {
-        let mut pending = PENDING.lock();
-        if pending.is_some() {
-            return;
+        {
+            // The lock is taken only to test and set the slot. The Java call
+            // below can come back into `documentResult`, and a non-reentrant
+            // mutex held across it would deadlock that thread.
+            let mut pending = PENDING.lock();
+            if pending.is_some() {
+                return;
+            }
+            *pending = Some(pending_action.clone());
         }
         let kind = match &pending_action {
             Pending::Copy(_, selection) => match selection {
@@ -172,13 +178,12 @@ mod android {
             )?;
             Ok(())
         });
-        match result {
-            Ok(()) => *pending = Some(pending_action),
-            Err(error) => {
-                eprintln!("Could not open the Android {what}: {error}");
-                if let Pending::Copy(doc, _) = &pending_action {
-                    doc.report(Err(error));
-                }
+        if let Err(error) = result {
+            // The picker never opened, so the slot is released again.
+            PENDING.lock().take();
+            eprintln!("Could not open the Android {what}: {error}");
+            if let Pending::Copy(doc, _) = &pending_action {
+                doc.report(Err(error));
             }
         }
     }
