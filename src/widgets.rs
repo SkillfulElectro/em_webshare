@@ -852,9 +852,6 @@ pub enum Icon {
     Speaker(bool),
     Refresh,
     Send,
-    Minimize,
-    Restore(bool),
-    Close,
 }
 
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
