@@ -106,9 +106,10 @@ def wait_for(predicate, description, seconds=12):
     keep = re.compile(r"mInputShown|mServedView|mCurId|TextBox|mCurFocusedWindow|ImeWindowVis|"
                       r"CurClient|mBound|curMethod|ShowRequested|mSystemReady|mActive|"
                       r"mCurToken|mImeWindowVis|mCurMethodId|InputMethod")
-    lines = [line.strip() for line in state.splitlines() if keep.search(line)]
+    # `dumpsys input_method` can fail to print the client state on some
+    # emulator images; keep the first part of the dump to see what it gave.
     with open("keyboard-smoke.log", "a") as file:
-        file.write(f"\n== {description} ==\n" + "\n".join(lines) + "\n")
+        file.write(f"\n== {description} ==\n{state[:6000]}\n")
     raise AssertionError(f"{description} never happened; see keyboard-smoke.log")
 
 
