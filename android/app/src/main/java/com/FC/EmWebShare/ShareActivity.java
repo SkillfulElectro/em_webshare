@@ -156,8 +156,11 @@ public final class ShareActivity extends NativeActivity {
                 // (password, multiline). restartInput is a no-op until Android
                 // is actually serving this view.
                 if (changed) keyboard.restartPending = true;
+                // Both flags are needed: in touch mode Android ignores
+                // requestFocus() for a view that is only focusable outside it.
+                keyboard.setFocusable(true);
                 keyboard.setFocusableInTouchMode(true);
-                keyboard.requestFocus();
+                keyboard.requestFocus(View.FOCUS_DOWN);
                 keyboard.scheduleShow();
             }
         });
