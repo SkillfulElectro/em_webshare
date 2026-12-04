@@ -515,7 +515,7 @@ impl eframe::App for Dashboard {
         }
         #[cfg(target_os = "android")]
         let _ = widgets::take_keyboard_field(ctx);
-        let before = self.settings;
+        let before = self.settings.clone();
         self.updates.poll();
         self.peer.poll();
         let startup = self.starting.as_ref().and_then(|rx| match rx.try_recv() {
