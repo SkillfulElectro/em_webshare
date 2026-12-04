@@ -111,6 +111,11 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_keyboardEdit(
 ) {
     let mut keyboard = KEYBOARD.lock();
     let Some(field) = keyboard.field.filter(|_| keyboard.activation == target) else {
+        eprintln!(
+            "keyboard edit dropped: field={} activation={} target={target} action={action}",
+            keyboard.field.is_some(),
+            keyboard.activation
+        );
         return;
     };
     let key = |key, modifiers| Event::Key {
