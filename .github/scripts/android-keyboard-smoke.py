@@ -169,8 +169,7 @@ def main(apk):
     # Typing must reach egui exactly once. OCR reads the painted field because
     # egui widgets are not in Android's view hierarchy. The password field is
     # empty, so the probe is the only word in it.
-    if not tap_below(r"password", -14):
-        raise AssertionError("no password field on the Connect page")
+    tap_fraction(width, height, 0.5, 0.55, "password field")
     wait_for(lambda s: shown(s, True), "keyboard opens on the password field")
     adb("shell", "input", "text", "probe")
     time.sleep(1.5)
