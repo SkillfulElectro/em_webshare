@@ -13,6 +13,8 @@ mod session;
 pub mod share;
 mod sponsor;
 mod tls;
+#[cfg(any(target_os = "android", test))]
+mod touch_input;
 mod ui;
 mod updates;
 mod widgets;

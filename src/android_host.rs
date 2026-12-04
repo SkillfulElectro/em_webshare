@@ -9,7 +9,8 @@ use parking_lot::Mutex;
 use std::{net::Ipv4Addr, sync::OnceLock};
 
 static SAFE_INSETS: Mutex<[i32; 4]> = parking_lot::const_mutex([0; 4]);
-static UI_CONTEXT: Mutex<Option<egui::Context>> = parking_lot::const_mutex(None);
+static REPAINT: Mutex<Option<(egui::Context, tokio::runtime::Handle)>> =
+    parking_lot::const_mutex(None);
 static VM: OnceLock<JavaVM> = OnceLock::new();
 /// A global reference to the live Activity, handed over by Java on start.
 static ACTIVITY: Mutex<Option<GlobalRef>> = parking_lot::const_mutex(None);
@@ -30,14 +31,16 @@ struct Keyboard {
     events: Vec<Event>,
 }
 
-pub fn set_ui_context(ctx: Option<egui::Context>) {
-    *UI_CONTEXT.lock() = ctx;
+pub fn set_repaint(target: Option<(egui::Context, tokio::runtime::Handle)>) {
+    *REPAINT.lock() = target;
 }
 
 fn repaint() {
-    let ctx = UI_CONTEXT.lock().clone();
-    if let Some(ctx) = ctx {
-        ctx.request_repaint();
+    let target = REPAINT.lock().clone();
+    if let Some((ctx, runtime)) = target {
+        // Insets and IME callbacks run on Android's main thread. Never wait
+        // there for egui's context lock while the renderer may need Android.
+        runtime.spawn(async move { ctx.request_repaint() });
     }
 }
 

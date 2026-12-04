@@ -9,6 +9,7 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.KeyEvent;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -95,6 +96,12 @@ public final class ShareActivity extends NativeActivity {
 
     @Override protected void onCreate(android.os.Bundle savedState) {
         super.onCreate(savedState);
+        if (Build.VERSION.SDK_INT >= 30) {
+            // egui already lays out around IME insets. Keep the native GL
+            // surface at the window size when Android shows the keyboard.
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        }
         keyboard = new KeyboardView();
         addContentView(keyboard, new FrameLayout.LayoutParams(1, 1));
         View decor = getWindow().getDecorView();

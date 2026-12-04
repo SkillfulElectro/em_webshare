@@ -78,6 +78,8 @@ pub struct Dashboard {
     notice: String,
     history: Vec<crate::share::Message>,
     cursor: u64,
+    #[cfg(target_os = "android")]
+    touch_input: crate::touch_input::TouchInput,
 }
 
 impl Dashboard {
@@ -108,11 +110,12 @@ impl Dashboard {
         if updates.prefs.automatic {
             updates.check(&runtime);
         }
+        let sponsors = crate::sponsor::Sponsors::new(&cc.egui_ctx, &runtime)?;
         #[cfg(target_os = "android")]
-        crate::android_host::set_ui_context(Some(cc.egui_ctx.clone()));
+        crate::android_host::set_repaint(Some((cc.egui_ctx.clone(), runtime.handle().clone())));
         Ok(Self {
             logo,
-            sponsors: crate::sponsor::Sponsors::new(&cc.egui_ctx, &runtime)?,
+            sponsors,
             peer: crate::peer_ui::Connections::new(&dir),
             page: 0,
             settings,
@@ -132,6 +135,8 @@ impl Dashboard {
             notice,
             history: vec![],
             cursor: 0,
+            #[cfg(target_os = "android")]
+            touch_input: Default::default(),
         })
     }
 
@@ -496,7 +501,16 @@ impl Dashboard {
 }
 
 impl eframe::App for Dashboard {
+    #[cfg(target_os = "android")]
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        self.touch_input.prepare(&mut input.events);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        #[cfg(target_os = "android")]
+        if self.touch_input.needs_cleanup() {
+            ctx.request_repaint();
+        }
         #[cfg(target_os = "android")]
         ctx.data_mut(|data| {
             data.remove_temp::<Option<(crate::android_host::KeyboardField, bool)>>(
@@ -738,18 +752,23 @@ impl eframe::App for Dashboard {
                 field.map(|(field, _)| field),
                 field.is_some_and(|(_, reopen)| reopen),
             );
-            ctx.output_mut(|output| {
+            let copies = ctx.output_mut(|output| {
                 // The Java input connection controls IME visibility on Android.
                 output.ime = None;
+                let mut copies = Vec::new();
                 output.commands.retain(|command| {
                     if let egui::output::OutputCommand::CopyText(text) = command {
-                        let _ = crate::android_host::copy_text(text);
+                        copies.push(text.clone());
                         false
                     } else {
                         true
                     }
                 });
+                copies
             });
+            for text in copies {
+                let _ = crate::android_host::copy_text(&text);
+            }
         }
         if before != self.settings {
             if let Err(e) = self.settings.save(&self.dir) {
@@ -817,7 +836,7 @@ impl Drop for Dashboard {
     fn drop(&mut self) {
         #[cfg(target_os = "android")]
         {
-            crate::android_host::set_ui_context(None);
+            crate::android_host::set_repaint(None);
             crate::android_host::keyboard_field(None, false);
         }
         if let Some(server) = &self.running {
