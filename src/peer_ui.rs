@@ -4,22 +4,49 @@ use crate::{
     widgets,
 };
 use eframe::egui;
+use serde::{Deserialize, Serialize};
 use std::{
+    fs,
     future::Future,
+    io::ErrorKind,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use tokio::{runtime::Runtime, sync::oneshot};
 
 enum Event {
-    Connected(Peer, Vec<Entry>, crate::session::Session),
+    Connected(Peer, Vec<Entry>, crate::session::Session, SavedRoom),
     Files(Vec<Entry>),
     History(History),
     Sent(String),
     Received,
 }
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct SavedRoom {
+    address: String,
+    ca: String,
+}
+
+fn load_rooms(path: &Path) -> anyhow::Result<Vec<SavedRoom>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn save_rooms(path: &Path, rooms: &[SavedRoom]) -> anyhow::Result<()> {
+    let dir = path.parent().expect("room store has a parent directory");
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut file, rooms)?;
+    file.persist(path)?;
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Connection {
+    ui_id: Option<uuid::Uuid>,
     address: String,
     password: String,
     ca: String,
@@ -42,33 +69,70 @@ pub struct Connection {
 pub struct Connections {
     sessions: Vec<Connection>,
     active: usize,
+    saved: Vec<SavedRoom>,
+    saved_path: PathBuf,
+    saved_notice: String,
     /// Rooms that announced themselves on this network.
     discovery: Option<crate::discovery::Discovery>,
 }
 
-impl Default for Connections {
-    fn default() -> Self {
+impl Connections {
+    pub fn new(dir: &Path) -> Self {
+        let saved_path = dir.join("saved-rooms.json");
+        let (saved, saved_notice) = match load_rooms(&saved_path) {
+            Ok(rooms) => (rooms, String::new()),
+            Err(e) => (Vec::new(), format!("Could not load saved rooms: {e}")),
+        };
         Self {
             sessions: vec![Connection::default()],
             active: 0,
+            saved,
+            saved_path,
+            saved_notice,
             discovery: crate::discovery::Discovery::listen().ok(),
         }
     }
-}
 
-impl Connections {
-    pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
-        for session in &mut self.sessions {
-            session.poll();
+    fn update_saved(&mut self, rooms: Vec<SavedRoom>) {
+        match save_rooms(&self.saved_path, &rooms) {
+            Ok(()) => {
+                self.saved = rooms;
+                self.saved_notice.clear();
+            }
+            Err(e) => self.saved_notice = format!("Could not save rooms: {e}"),
         }
+    }
+
+    pub fn poll(&mut self) {
+        let mut saved = None;
+        for session in &mut self.sessions {
+            if let Some(joined) = session.poll() {
+                let rooms = saved.get_or_insert_with(|| self.saved.clone());
+                if let Some(previous) = rooms
+                    .iter_mut()
+                    .find(|entry| entry.address == joined.address)
+                {
+                    *previous = joined;
+                } else {
+                    rooms.push(joined);
+                }
+            }
+        }
+        if let Some(saved) = saved.filter(|saved| *saved != self.saved) {
+            self.update_saved(saved);
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
         ui.horizontal_wrapped(|ui| {
             for (index, session) in self.sessions.iter().enumerate() {
-                let label = if session.peer.is_some() {
+                let label = if !session.address.is_empty() {
                     session.address.as_str()
                 } else {
                     "New host"
                 };
-                ui.selectable_value(&mut self.active, index, format!("{} · {label}", index + 1));
+                ui.selectable_value(&mut self.active, index, format!("Room {}", index + 1))
+                    .on_hover_text(label);
             }
             if ui.button("+ Connection").clicked() {
                 self.active = self.sessions.len();
@@ -81,6 +145,47 @@ impl Connections {
         {
             self.sessions.remove(self.active);
             self.active = self.active.min(self.sessions.len() - 1);
+        }
+        // Draw the form before changing-length discovery/saved lists, so they
+        // cannot move a focused field while the user is entering text.
+        let session = &mut self.sessions[self.active];
+        let id = *session.ui_id.get_or_insert_with(uuid::Uuid::new_v4);
+        ui.push_id(id, |ui| session.show(ui, rt, room));
+        if !self.saved_notice.is_empty() {
+            ui.label(&self.saved_notice);
+        }
+        if self.sessions[self.active].peer.is_none()
+            && self.sessions[self.active].pending.is_none()
+            && !self.saved.is_empty()
+        {
+            let mut open = None;
+            let mut forget = None;
+            ui.collapsing("Saved rooms", |ui| {
+                for (index, saved) in self.saved.iter().enumerate() {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(&saved.address).clicked() {
+                            open = Some(saved.clone());
+                        }
+                        if ui.button("Forget").clicked() {
+                            forget = Some(index);
+                        }
+                    });
+                }
+            });
+            if let Some(index) = forget {
+                let mut rooms = self.saved.clone();
+                rooms.remove(index);
+                self.update_saved(rooms);
+            }
+            if let Some(saved) = open {
+                self.active = self.sessions.len();
+                self.sessions.push(Connection {
+                    address: saved.address,
+                    ca: saved.ca,
+                    ..Connection::default()
+                });
+                ui.ctx().request_repaint();
+            }
         }
         // A beacon supplies only the address, including the advertised scheme.
         // Each selection starts a separate draft with no credentials or trust.
@@ -124,29 +229,27 @@ impl Connections {
                 }
             }
         }
-        ui.push_id(self.active, |ui| {
-            self.sessions[self.active].show(ui, rt, room)
-        });
     }
 
     /// Returns the next repaint deadline needed by the visible peer UI. A
     /// pending request shows a spinner, so it animates; an idle connection only
     /// needs its three-second history check.
-    pub const FRAME: Duration = Duration::from_millis(16);
-
     pub fn repaint_after(&self, visible: bool) -> Option<Duration> {
         if !visible {
             return None;
         }
         let session = self.sessions.get(self.active)?;
-        if session.pending.is_some() {
-            return Some(Self::FRAME);
-        }
         if session.peer.is_none() {
             return self.discovery.as_ref().map(|_| Duration::from_secs(1));
         }
         let elapsed = session.last_poll.map_or(Duration::ZERO, |t| t.elapsed());
         Some(Duration::from_secs(3).saturating_sub(elapsed))
+    }
+
+    pub fn busy(&self) -> bool {
+        self.sessions
+            .iter()
+            .any(|session| session.pending.is_some())
     }
 }
 
@@ -163,23 +266,24 @@ impl Connection {
         });
     }
 
-    fn poll(&mut self) {
-        let Some(rx) = self.pending.as_mut() else {
-            return;
-        };
+    fn poll(&mut self) -> Option<SavedRoom> {
+        let rx = self.pending.as_mut()?;
         let result = match rx.try_recv() {
             Ok(r) => r,
-            Err(oneshot::error::TryRecvError::Empty) => return,
+            Err(oneshot::error::TryRecvError::Empty) => return None,
             Err(e) => Err(e.into()),
         };
         self.pending = None;
         match result {
-            Ok(Event::Connected(peer, files, foreground)) => {
+            Ok(Event::Connected(peer, files, foreground, saved)) => {
                 self.peer = Some(peer);
                 self.foreground = Some(foreground);
                 self.files = files;
                 self.notice = "Connected".into();
                 self.password.clear();
+                self.address.clone_from(&saved.address);
+                self.ca.clone_from(&saved.ca);
+                return Some(saved);
             }
             Ok(Event::Files(files)) => self.files = files,
             Ok(Event::History(history)) => {
@@ -201,6 +305,7 @@ impl Connection {
                 self.notice = format!("{e:#}");
             }
         }
+        None
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
@@ -223,6 +328,7 @@ impl Connection {
             ui.label("Enter the address shown on the other device.");
             if widgets::text_field(
                 ui,
+                "peer-address",
                 egui::TextEdit::singleline(&mut self.address)
                     .hint_text("https://192.168.1.10:8000"),
                 false,
@@ -233,6 +339,7 @@ impl Connection {
             }
             widgets::text_field(
                 ui,
+                "peer-password",
                 egui::TextEdit::singleline(&mut self.password)
                     .password(true)
                     .hint_text("Host password (if set)"),
@@ -241,8 +348,17 @@ impl Connection {
             egui::CollapsingHeader::new("Host certificate")
                 .open(std::mem::take(&mut self.needs_ca).then_some(true))
                 .show(ui, |ui| {
+                    #[cfg(target_os = "android")]
+                    if ui.button("Paste certificate").clicked() {
+                        match crate::android_host::paste_text() {
+                            Ok(Some(text)) => self.ca = text,
+                            Ok(None) => self.notice = "No text on the clipboard".into(),
+                            Err(e) => self.notice = format!("Clipboard: {e}"),
+                        }
+                    }
                     widgets::text_field(
                         ui,
+                        "peer-ca",
                         egui::TextEdit::multiline(&mut self.ca)
                             .hint_text("Public CA certificate (PEM)"),
                         false,
@@ -263,7 +379,11 @@ impl Connection {
                     let foreground = crate::session::Session::new(false)?;
                     let peer = Peer::connect(&address, &password, &ca, allow_plaintext).await?;
                     let files = peer.files().await?;
-                    Ok(Event::Connected(peer, files, foreground))
+                    let saved = SavedRoom {
+                        address: peer.address().into(),
+                        ca,
+                    };
+                    Ok(Event::Connected(peer, files, foreground, saved))
                 });
             }
             return;
@@ -274,7 +394,12 @@ impl Connection {
             .add_enabled(self.pending.is_none(), egui::Button::new("Disconnect"))
             .clicked()
         {
-            *self = Self::default();
+            *self = Self {
+                ui_id: self.ui_id,
+                address: std::mem::take(&mut self.address),
+                ca: std::mem::take(&mut self.ca),
+                ..Self::default()
+            };
             return;
         }
         ui.add_enabled_ui(self.pending.is_none(), |ui| {
@@ -343,6 +468,25 @@ impl Connection {
             });
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn saved_rooms_round_trip_and_forget() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("saved-rooms.json");
+    assert!(load_rooms(&path)?.is_empty());
+    let rooms = [SavedRoom {
+        address: "https://192.0.2.1:8000".into(),
+        ca: "public certificate".into(),
+    }];
+    save_rooms(&path, &rooms)?;
+    assert!(load_rooms(&path)? == rooms);
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    assert_eq!(json[0].as_object().unwrap().len(), 2);
+    save_rooms(&path, &[])?;
+    assert!(load_rooms(&path)?.is_empty());
+    Ok(())
 }
 
 fn select_file(ui: &mut egui::Ui, files: &[Entry], page: &mut usize) -> Option<String> {

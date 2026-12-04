@@ -106,7 +106,7 @@ impl Dashboard {
         Ok(Self {
             logo,
             sponsors: crate::sponsor::Sponsors::new(&cc.egui_ctx, &runtime)?,
-            peer: Default::default(),
+            peer: crate::peer_ui::Connections::new(&dir),
             page: 0,
             settings,
             confirm_rotation: false,
@@ -176,6 +176,7 @@ impl Dashboard {
                 ui.colored_label(widgets::MUTED, "Port");
                 if widgets::text_field(
                     ui,
+                    "host-port",
                     egui::TextEdit::singleline(&mut self.port).desired_width(64.),
                     false,
                 )
@@ -190,6 +191,7 @@ impl Dashboard {
                 ui.colored_label(widgets::MUTED, "Room password");
                 widgets::text_field(
                     ui,
+                    "host-password",
                     egui::TextEdit::singleline(&mut self.password)
                         .password(true)
                         .hint_text("Optional")
@@ -490,6 +492,7 @@ impl eframe::App for Dashboard {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let before = self.settings;
         self.updates.poll();
+        self.peer.poll();
         if let Some(result) = self.starting.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.starting = None;
             match result {
@@ -514,6 +517,7 @@ impl eframe::App for Dashboard {
         }
         let safe = safe_rect(ctx);
         let narrow = safe.width() < 560.;
+        let current_tab = self.tab;
         let navigation = |ui: &mut egui::Ui, tab: &mut usize| {
             ui.columns(4, |columns| {
                 for (column, (index, label)) in columns.iter_mut().zip([
@@ -555,10 +559,14 @@ impl eframe::App for Dashboard {
                                 navigation(ui, &mut self.tab);
                                 ui.add_space(5.);
                             });
+                    } else {
+                        egui::TopBottomPanel::top("desktop-navigation")
+                            .exact_height(48.)
+                            .show_inside(ui, |ui| navigation(ui, &mut self.tab));
                     }
                     // On the chat tab the composer is pinned above the tab bar,
                     // so it stays in reach while the conversation scrolls.
-                    if self.tab == 1 {
+                    if current_tab == 1 {
                         let composer = egui::TopBottomPanel::bottom("chat-composer")
                             .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
                             .show_inside(ui, |ui| {
@@ -575,7 +583,7 @@ impl eframe::App for Dashboard {
                             ui.spacing_mut().interact_size.y = 48.;
                             ui.spacing_mut().button_padding = egui::vec2(10., 6.);
                         }
-                        if self.tab == 1 {
+                        if current_tab == 1 {
                             // The chat tab does not scroll as a page: the card
                             // fills the area and the conversation scrolls inside it.
                             card().show(ui, |ui| {
@@ -585,7 +593,7 @@ impl eframe::App for Dashboard {
                             });
                         } else {
                             egui::ScrollArea::vertical()
-                                .id_salt(("page", self.tab))
+                                .id_salt(("page", current_tab))
                                 .show(ui, |ui| {
                                     ui.spacing_mut().item_spacing = egui::vec2(10., 9.);
                                     ui.add_space(12.);
@@ -604,10 +612,7 @@ impl eframe::App for Dashboard {
                                             );
                                         });
                                     });
-                                    if !narrow {
-                                        navigation(ui, &mut self.tab);
-                                    }
-                                    if self.tab == 0 {
+                                    if current_tab == 0 {
                                         card().show(ui, |ui| {
                                             ui.set_min_width(ui.available_width());
                                             self.sponsors.show(ui, &self.runtime);
@@ -618,27 +623,31 @@ impl eframe::App for Dashboard {
                                             self.connection(ui);
                                         });
                                     }
-                                    // The notice always occupies one line, so the
-                                    // cards below it do not jump when it appears.
+                                    // Reserve a line even when there is no notice.
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(&self.notice).color(widgets::WARNING),
+                                            RichText::new(if self.notice.is_empty() {
+                                                " "
+                                            } else {
+                                                &self.notice
+                                            })
+                                            .color(widgets::WARNING),
                                         )
                                         .wrap(),
                                     );
                                     ui.separator();
                                     if self.updates.available.is_some()
-                                        && self.tab != 2
+                                        && current_tab != 2
                                         && ui.button(&*self.updates.status).clicked()
                                     {
                                         self.tab = 2;
                                     }
-                                    if self.tab == 0 {
+                                    if current_tab == 0 {
                                         card().show(ui, |ui| {
                                             ui.set_min_width(ui.available_width());
                                             self.files(ui);
                                         });
-                                    } else if self.tab == 3 {
+                                    } else if current_tab == 3 {
                                         card().show(ui, |ui| {
                                             ui.set_min_width(ui.available_width());
                                             self.peer.show(ui, &self.runtime, &self.docs.room);
@@ -696,8 +705,17 @@ impl eframe::App for Dashboard {
                     });
                 });
             });
+        if current_tab != self.tab {
+            if let Some(id) = ctx.memory(|memory| memory.focused()) {
+                ctx.memory_mut(|memory| memory.surrender_focus(id));
+            }
+            ctx.request_repaint();
+        }
         #[cfg(target_os = "android")]
         ctx.output_mut(|output| {
+            if current_tab != self.tab {
+                output.ime = None;
+            }
             output.commands.retain(|command| {
                 if let egui::output::OutputCommand::CopyText(text) = command {
                     let _ = crate::android_host::copy_text(text);
@@ -720,6 +738,7 @@ impl eframe::App for Dashboard {
         // request their own frames, so an idle screen stays still instead of
         // redrawing continuously.
         let animating = self.starting.is_some()
+            || self.peer.busy()
             || self.running.as_ref().is_some_and(|s| s.task.is_finished())
             || self.sponsors.busy()
             || self.updates.checking()

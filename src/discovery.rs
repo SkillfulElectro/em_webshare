@@ -95,13 +95,13 @@ impl Discovery {
         Ok(discovery)
     }
 
-    /// The hosts that sent a beacon recently, newest first.
+    /// Recently announced hosts, in a stable order across beacon refreshes.
     pub fn hosts(&self) -> Vec<Host> {
         let mut hosts = self.hosts.lock();
         hosts.retain(|_, (_, seen)| seen.elapsed() < ALIVE_FOR);
-        let mut live: Vec<(Host, Instant)> = hosts.values().cloned().collect();
-        live.sort_by(|a, b| b.1.cmp(&a.1));
-        live.into_iter().map(|(host, _)| host).collect()
+        let mut live: Vec<Host> = hosts.values().map(|(host, _)| host.clone()).collect();
+        live.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.address.cmp(&b.address)));
+        live
     }
 }
 

@@ -48,11 +48,14 @@ pub fn theme(ctx: &egui::Context) {
     });
 }
 
-pub fn text_field(ui: &mut egui::Ui, field: egui::TextEdit<'_>, _password: bool) -> egui::Response {
+pub fn text_field(
+    ui: &mut egui::Ui,
+    id: &str,
+    field: egui::TextEdit<'_>,
+    _password: bool,
+) -> egui::Response {
+    let id = ui.make_persistent_id(id);
     ui.scope(|ui| {
-        #[cfg(target_os = "android")]
-        let id = ui.next_auto_id();
-        #[cfg(target_os = "android")]
         let field = field.id(id);
         let widgets = &mut ui.style_mut().visuals.widgets;
         for state in [
@@ -84,6 +87,21 @@ pub fn text_field(ui: &mut egui::Ui, field: egui::TextEdit<'_>, _password: bool)
         }
         #[cfg(target_os = "android")]
         if response.enabled() {
+            if response.has_focus() {
+                // TextEdit only emits an IME rectangle when visible. Keep the
+                // keyboard open if scrolling or its own insets clip the field.
+                let rect = response.rect;
+                let transform = ui
+                    .ctx()
+                    .layer_transform_to_global(ui.layer_id())
+                    .unwrap_or_default();
+                ui.output_mut(|output| {
+                    output.ime.get_or_insert(egui::output::IMEOutput {
+                        rect: transform * rect,
+                        cursor_rect: transform * rect,
+                    });
+                });
+            }
             clipboard_menu(&response, _password);
         }
         response
@@ -100,7 +118,7 @@ fn clipboard_menu(field: &egui::Response, password: bool) {
         if !password {
             let selected = egui::TextEdit::load_state(ui.ctx(), field.id)
                 .and_then(|state| state.cursor.char_range())
-                .is_some_and(|range| !range.is_empty());
+                .is_some_and(|range| range.primary.index != range.secondary.index);
             if ui.add_enabled(selected, egui::Button::new("Cut")).clicked() {
                 event = Some(egui::Event::Cut);
             }
@@ -434,6 +452,7 @@ pub fn bubble(ui: &mut egui::Ui, msg: &Message) {
 pub fn composer(ui: &mut egui::Ui, username: &mut String, draft: &mut String, ready: bool) -> bool {
     text_field(
         ui,
+        "chat-name",
         egui::TextEdit::singleline(username)
             .char_limit(50)
             .hint_text("Your display name (optional)"),
@@ -446,6 +465,7 @@ pub fn composer(ui: &mut egui::Ui, username: &mut String, draft: &mut String, re
                 let width = (ui.available_width() - 48.).max(80.);
                 text_field(
                     ui,
+                    "chat-message",
                     egui::TextEdit::multiline(draft)
                         .desired_rows(1)
                         .desired_width(width)

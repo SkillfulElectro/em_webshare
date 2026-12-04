@@ -163,6 +163,10 @@ impl Peer {
         })
     }
 
+    pub fn address(&self) -> &str {
+        self.origin.as_str().trim_end_matches('/')
+    }
+
     /// The transport used for file transfers, so the screen can show it.
     pub fn transport(&self) -> &'static str {
         match (&self.quic, self.origin.scheme()) {
