@@ -54,6 +54,23 @@ pub fn text_field(
     field: egui::TextEdit<'_>,
     _password: bool,
 ) -> egui::Response {
+    text_field_with_mode(ui, id, field, _password, false)
+}
+
+pub fn multiline_field(ui: &mut egui::Ui, id: &str, field: egui::TextEdit<'_>) -> egui::Response {
+    text_field_with_mode(ui, id, field, false, true)
+}
+
+#[cfg(target_os = "android")]
+pub const KEYBOARD_FIELD: egui::Id = egui::Id::NULL;
+
+fn text_field_with_mode(
+    ui: &mut egui::Ui,
+    id: &str,
+    field: egui::TextEdit<'_>,
+    _password: bool,
+    _multiline: bool,
+) -> egui::Response {
     let id = ui.make_persistent_id(id);
     ui.scope(|ui| {
         let field = field.id(id);
@@ -68,38 +85,44 @@ pub fn text_field(
             state.corner_radius = egui::CornerRadius::ZERO;
         }
         #[cfg(target_os = "android")]
-        let editing_from_menu = ui
+        let menu_event = ui
             .ctx()
             .data_mut(|data| data.remove_temp::<Option<egui::Event>>(id).flatten())
-            .filter(|_| ui.is_enabled())
-            .is_some_and(|event| {
+            .filter(|_| ui.is_enabled());
+        #[cfg(target_os = "android")]
+        let original_event_count = {
+            if menu_event.is_some() {
                 ui.memory_mut(|memory| memory.request_focus(id));
-                ui.input_mut(|input| input.events.push(event));
-                true
-            });
+            }
+            let edits = crate::android_host::take_keyboard_events(id);
+            let receives_edits = ui.is_enabled() && ui.memory(|memory| memory.has_focus(id));
+            ui.input_mut(|input| {
+                let count = input.events.len();
+                if receives_edits {
+                    input.events.extend(edits);
+                    input.events.extend(menu_event);
+                }
+                count
+            })
+        };
         let response = ui.add(field);
         #[cfg(target_os = "android")]
-        if editing_from_menu {
-            // Keep the synthetic edit scoped to its target field.
-            ui.input_mut(|input| {
-                input.events.pop();
-            });
-        }
+        ui.input_mut(|input| input.events.truncate(original_event_count));
         #[cfg(target_os = "android")]
         if response.enabled() {
             if response.has_focus() {
-                // TextEdit only emits an IME rectangle when visible. Keep the
-                // keyboard open if scrolling or its own insets clip the field.
-                let rect = response.rect;
-                let transform = ui
-                    .ctx()
-                    .layer_transform_to_global(ui.layer_id())
-                    .unwrap_or_default();
-                ui.output_mut(|output| {
-                    output.ime.get_or_insert(egui::output::IMEOutput {
-                        rect: transform * rect,
-                        cursor_rect: transform * rect,
-                    });
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        KEYBOARD_FIELD,
+                        Some((
+                            crate::android_host::KeyboardField {
+                                id,
+                                password: _password,
+                                multiline: _multiline,
+                            },
+                            response.clicked(),
+                        )),
+                    );
                 });
             }
             clipboard_menu(&response, _password);
@@ -463,14 +486,13 @@ pub fn composer(ui: &mut egui::Ui, username: &mut String, draft: &mut String, re
         let field = ui
             .add_enabled_ui(ready, |ui| {
                 let width = (ui.available_width() - 48.).max(80.);
-                text_field(
+                multiline_field(
                     ui,
                     "chat-message",
                     egui::TextEdit::multiline(draft)
                         .desired_rows(1)
                         .desired_width(width)
                         .hint_text("Write a message…"),
-                    false,
                 )
             })
             .inner;

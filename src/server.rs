@@ -991,11 +991,16 @@ async fn secure_peers_require_matching_trust() -> anyhow::Result<()> {
     assert!(Peer::connect(&url, "pass", &other_ca, false).await.is_err());
     assert!(matches!(Peer::connect(&url, "pass", "", false).await,
         Err(error) if error.is::<crate::peer::UnknownIssuer>()));
+    let offered = crate::peer::offered_ca(&crate::peer::parse_address(&url)?).await?;
+    assert_eq!(
+        crate::tls::fingerprint(&offered)?,
+        crate::tls::fingerprint(&ca)?
+    );
     assert!(Peer::connect(&format!("http://{addr}"), "pass", &ca, true)
         .await
         .is_err());
     let (first, second) = tokio::try_join!(
-        Peer::connect(&url, "pass", &ca, false),
+        Peer::connect(&url, "pass", &offered, false),
         Peer::connect(&url, "pass", &ca, false)
     )?;
     first.post("first", "encrypted").await?;

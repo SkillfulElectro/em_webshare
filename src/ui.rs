@@ -18,6 +18,11 @@ const FRAME: Duration = Duration::from_millis(16);
 const CHAT_POLL: Duration = Duration::from_millis(400);
 
 fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
+    ui.collapsing("SHA-256 fingerprint", |ui| {
+        if let Ok(fingerprint) = crate::tls::fingerprint(pem) {
+            ui.label(RichText::new(fingerprint).monospace());
+        }
+    });
     ui.horizontal_wrapped(|ui| {
         if ui.button("Save certificate…").clicked() {
             *notice = export_certificate(pem);
@@ -490,6 +495,12 @@ impl Dashboard {
 
 impl eframe::App for Dashboard {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        #[cfg(target_os = "android")]
+        ctx.data_mut(|data| {
+            data.remove_temp::<Option<(crate::android_host::KeyboardField, bool)>>(
+                widgets::KEYBOARD_FIELD,
+            );
+        });
         let before = self.settings;
         self.updates.poll();
         self.peer.poll();
@@ -710,19 +721,35 @@ impl eframe::App for Dashboard {
             ctx.request_repaint();
         }
         #[cfg(target_os = "android")]
-        ctx.output_mut(|output| {
-            if current_tab != self.tab {
+        {
+            let field = ctx
+                .data_mut(|data| {
+                    data.remove_temp::<Option<(crate::android_host::KeyboardField, bool)>>(
+                        widgets::KEYBOARD_FIELD,
+                    )
+                    .flatten()
+                })
+                .filter(|(field, _)| {
+                    current_tab == self.tab && ctx.memory(|memory| memory.has_focus(field.id))
+                });
+            crate::android_host::keyboard_field(
+                ctx,
+                field.map(|(field, _)| field),
+                field.is_some_and(|(_, reopen)| reopen),
+            );
+            ctx.output_mut(|output| {
+                // The Java input connection controls IME visibility on Android.
                 output.ime = None;
-            }
-            output.commands.retain(|command| {
-                if let egui::output::OutputCommand::CopyText(text) = command {
-                    let _ = crate::android_host::copy_text(text);
-                    false
-                } else {
-                    true
-                }
+                output.commands.retain(|command| {
+                    if let egui::output::OutputCommand::CopyText(text) = command {
+                        let _ = crate::android_host::copy_text(text);
+                        false
+                    } else {
+                        true
+                    }
+                });
             });
-        });
+        }
         if before != self.settings {
             if let Err(e) = self.settings.save(&self.dir) {
                 self.notice = format!("Could not save host settings: {e}");

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 use jni::{
     objects::{GlobalRef, JObject, JString, JValue},
     sys::JavaVM as RawJavaVM,
@@ -11,6 +12,139 @@ static SAFE_INSETS: Mutex<[i32; 4]> = parking_lot::const_mutex([0; 4]);
 static VM: OnceLock<JavaVM> = OnceLock::new();
 /// A global reference to the live Activity, handed over by Java on start.
 static ACTIVITY: Mutex<Option<GlobalRef>> = parking_lot::const_mutex(None);
+static KEYBOARD: Mutex<Keyboard> = parking_lot::const_mutex(Keyboard {
+    ctx: None,
+    field: None,
+    events: Vec::new(),
+});
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct KeyboardField {
+    pub id: egui::Id,
+    pub password: bool,
+    pub multiline: bool,
+}
+
+struct Keyboard {
+    ctx: Option<egui::Context>,
+    field: Option<KeyboardField>,
+    events: Vec<Event>,
+}
+
+pub fn keyboard_field(ctx: &egui::Context, field: Option<KeyboardField>, reopen: bool) {
+    {
+        let mut keyboard = KEYBOARD.lock();
+        if keyboard.field != field {
+            keyboard.events.clear();
+            keyboard.field = field;
+            keyboard.ctx = field.map(|_| ctx.clone());
+        } else if !reopen {
+            return;
+        }
+    }
+    let result = with_activity(|env, activity| {
+        env.call_method(
+            activity,
+            "setKeyboardField",
+            "(JZZZ)V",
+            &[
+                JValue::Long(field.map_or(0, |field| field.id.value() as i64)),
+                JValue::Bool(field.is_some_and(|field| field.password) as u8),
+                JValue::Bool(field.is_some_and(|field| field.multiline) as u8),
+                JValue::Bool(reopen as u8),
+            ],
+        )?;
+        Ok(())
+    });
+    if let Err(error) = result {
+        eprintln!("Android keyboard: {error}");
+        let mut keyboard = KEYBOARD.lock();
+        keyboard.field = None;
+        keyboard.ctx = None;
+        keyboard.events.clear();
+    }
+}
+
+pub fn take_keyboard_events(id: egui::Id) -> Vec<Event> {
+    let mut keyboard = KEYBOARD.lock();
+    if keyboard.field.is_some_and(|field| field.id == id) {
+        std::mem::take(&mut keyboard.events)
+    } else {
+        Vec::new()
+    }
+}
+
+#[no_mangle]
+extern "system" fn Java_com_FC_EmWebShare_ShareActivity_keyboardEdit(
+    mut env: JNIEnv,
+    _: jni::objects::JClass,
+    target: i64,
+    action: i32,
+    text: JString,
+    before: i32,
+    after: i32,
+) {
+    let mut keyboard = KEYBOARD.lock();
+    let Some(field) = keyboard
+        .field
+        .filter(|field| field.id.value() as i64 == target)
+    else {
+        return;
+    };
+    let key = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let event = match action {
+        0 | 2 | 3 if !text.is_null() => {
+            let Ok(text) = env.get_string(&text) else {
+                return;
+            };
+            let text = String::from(text).replace("\r\n", "\n").replace('\r', "\n");
+            let was_newline = text == "\n";
+            let text = if field.multiline {
+                text
+            } else {
+                text.replace('\n', " ")
+            };
+            match action {
+                0 if was_newline => key(Key::Enter, Modifiers::NONE),
+                0 => Event::Paste(text),
+                2 => Event::Ime(ImeEvent::Preedit(text)),
+                _ => Event::Ime(ImeEvent::Commit(text)),
+            }
+        }
+        1 => Event::Ime(ImeEvent::Enabled),
+        4 => Event::Ime(ImeEvent::Disabled),
+        5 => {
+            keyboard
+                .events
+                .extend((0..before.clamp(0, 128)).map(|_| key(Key::Backspace, Modifiers::NONE)));
+            keyboard
+                .events
+                .extend((0..after.clamp(0, 128)).map(|_| key(Key::Delete, Modifiers::NONE)));
+            if let Some(ctx) = keyboard.ctx.clone() {
+                drop(keyboard);
+                ctx.request_repaint();
+            }
+            return;
+        }
+        6 => key(Key::A, Modifiers::COMMAND),
+        7 if !field.password => Event::Copy,
+        8 if !field.password => Event::Cut,
+        9 => key(Key::Enter, Modifiers::NONE),
+        _ => return,
+    };
+    keyboard.events.push(event);
+    let ctx = keyboard.ctx.clone();
+    drop(keyboard);
+    if let Some(ctx) = ctx {
+        ctx.request_repaint();
+    }
+}
 
 #[no_mangle]
 extern "system" fn Java_com_FC_EmWebShare_ShareActivity_safeInsetsChanged(

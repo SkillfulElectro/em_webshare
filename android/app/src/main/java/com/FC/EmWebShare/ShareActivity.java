@@ -9,6 +9,13 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.KeyEvent;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import android.text.InputType;
+import android.widget.FrameLayout;
 import android.net.Uri;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
@@ -38,9 +45,11 @@ public final class ShareActivity extends NativeActivity {
     private static native void documentResult(int descriptor, String name);
     private static native void documentsFinished();
     private static native void safeInsetsChanged(int left, int top, int right, int bottom);
+    private static native void keyboardEdit(long field, int action, String text, int before, int after);
     private static final int FILES = 41, FOLDER = 42, SAVE = 43;
     private int hosts, peers;
     private boolean visible;
+    private KeyboardView keyboard;
 
     public void changeSessionCount(boolean host, int delta) {
         runOnUiThread(() -> {
@@ -86,6 +95,8 @@ public final class ShareActivity extends NativeActivity {
 
     @Override protected void onCreate(android.os.Bundle savedState) {
         super.onCreate(savedState);
+        keyboard = new KeyboardView();
+        addContentView(keyboard, new FrameLayout.LayoutParams(1, 1));
         View decor = getWindow().getDecorView();
         // Edge-to-edge windows can receive new insets without changing surface size.
         decor.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -93,6 +104,109 @@ public final class ShareActivity extends NativeActivity {
             return view.onApplyWindowInsets(insets);
         });
         decor.requestApplyInsets();
+    }
+
+    // NativeActivity's surface has no text InputConnection. Keep the egui
+    // field visible and use this view only as the keyboard's editor endpoint.
+    public void setKeyboardField(long field, boolean password, boolean multiline, boolean reopen) {
+        runOnUiThread(() -> {
+            if (keyboard == null || isDestroyed() || isFinishing()) return;
+            InputMethodManager manager = getSystemService(InputMethodManager.class);
+            if (manager == null) return;
+            boolean changed = keyboard.field != field;
+            keyboard.field = field;
+            keyboard.password = password;
+            keyboard.multiline = multiline;
+            if (field == 0) {
+                manager.hideSoftInputFromWindow(keyboard.getWindowToken(), 0);
+                keyboard.clearFocus();
+            } else if (changed || reopen) {
+                keyboard.requestFocus();
+                if (changed) manager.restartInput(keyboard);
+                manager.showSoftInput(keyboard, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+    }
+
+    private final class KeyboardView extends View {
+        long field;
+        boolean password, multiline;
+
+        KeyboardView() {
+            super(ShareActivity.this);
+            setFocusableInTouchMode(true);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override public boolean onCheckIsTextEditor() { return field != 0; }
+
+        @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+            long target = field;
+            if (target == 0) return null;
+            info.inputType = InputType.TYPE_CLASS_TEXT | (password
+                    ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            if (multiline) info.inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+            info.initialSelStart = info.initialSelEnd = 0;
+            return new BaseInputConnection(this, true) {
+                private boolean composing;
+
+                private boolean edit(int action, String text, int before, int after) {
+                    if (field == target) keyboardEdit(target, action, text, before, after);
+                    return true;
+                }
+
+                @Override public boolean commitText(CharSequence text, int newCursorPosition) {
+                    int action = composing ? 3 : 0;
+                    composing = false;
+                    return edit(action, text.toString(), 0, 0);
+                }
+
+                @Override public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                    if (!composing) edit(1, null, 0, 0);
+                    composing = true;
+                    return edit(2, text.toString(), 0, 0);
+                }
+
+                @Override public boolean finishComposingText() {
+                    if (composing) edit(4, null, 0, 0);
+                    composing = false;
+                    return true;
+                }
+
+                @Override public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+                    finishComposingText();
+                    return edit(5, null, beforeLength, afterLength);
+                }
+
+                @Override public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
+                    return deleteSurroundingText(beforeLength, afterLength);
+                }
+
+                @Override public boolean performContextMenuAction(int id) {
+                    if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
+                        String text = pasteShareText();
+                        return text == null || commitText(text, 1);
+                    }
+                    if (id == android.R.id.selectAll) return edit(6, null, 0, 0);
+                    if (id == android.R.id.copy) return password || edit(7, null, 0, 0);
+                    if (id == android.R.id.cut) return password || edit(8, null, 0, 0);
+                    return super.performContextMenuAction(id);
+                }
+
+                @Override public boolean sendKeyEvent(KeyEvent event) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                        switch (event.getKeyCode()) {
+                            case KeyEvent.KEYCODE_DEL: return deleteSurroundingText(1, 0);
+                            case KeyEvent.KEYCODE_FORWARD_DEL: return deleteSurroundingText(0, 1);
+                            case KeyEvent.KEYCODE_ENTER: return edit(9, null, 0, 0);
+                            case KeyEvent.KEYCODE_PASTE: return performContextMenuAction(android.R.id.paste);
+                        }
+                    }
+                    return super.sendKeyEvent(event);
+                }
+            };
+        }
     }
 
     @Override public void onGlobalLayout() {

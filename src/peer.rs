@@ -1,8 +1,14 @@
 use crate::share::{transfer_buffer, Entry, Message, Shared};
 use anyhow::{ensure, Context, Result};
+use base64::Engine;
 use reqwest::{header, multipart, Client, Url};
+use rustls::{
+    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    pki_types::{CertificateDer, ServerName, UnixTime},
+    DigitallySignedStruct, SignatureScheme,
+};
 use serde::Deserialize;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::bytes::{Buf, Bytes};
 
@@ -29,10 +35,115 @@ pub struct UnknownIssuer;
 
 impl std::fmt::Display for UnknownIssuer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(
-            "Host certificate not trusted. Paste the host’s public CA certificate and try again.",
+        f.write_str("Host certificate not trusted")
+    }
+}
+
+/// A first-use probe checks the chain against the root supplied in the
+/// handshake. It never sends HTTP or credentials. The resulting root is only
+/// used by the normal client after the user approves it for this address.
+#[derive(Debug)]
+struct FirstUseVerifier {
+    provider: Arc<rustls::crypto::CryptoProvider>,
+}
+
+impl ServerCertVerifier for FirstUseVerifier {
+    fn verify_server_cert(
+        &self,
+        leaf: &CertificateDer<'_>,
+        chain: &[CertificateDer<'_>],
+        name: &ServerName<'_>,
+        ocsp: &[u8],
+        now: UnixTime,
+    ) -> std::result::Result<ServerCertVerified, rustls::Error> {
+        let (root, intermediates) = chain.split_last().ok_or(rustls::Error::InvalidCertificate(
+            rustls::CertificateError::UnknownIssuer,
+        ))?;
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(root.clone())?;
+        let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
+            Arc::new(roots),
+            self.provider.clone(),
+        )
+        .build()
+        .map_err(|error| rustls::Error::General(error.to_string()))?;
+        verifier.verify_server_cert(leaf, intermediates, name, ocsp, now)
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            signature,
+            &self.provider.signature_verification_algorithms,
         )
     }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            signature,
+            &self.provider.signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+pub async fn offered_ca(origin: &Url) -> Result<String> {
+    ensure!(
+        origin.scheme() == "https",
+        "A host certificate requires HTTPS"
+    );
+    let host = origin.host_str().context("Missing host name")?;
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let port = origin
+        .port_or_known_default()
+        .context("Missing HTTPS port")?;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let tls = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(FirstUseVerifier { provider }))
+        .with_no_client_auth();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let name = ServerName::try_from(host.to_owned())?;
+        let stream = tokio::net::TcpStream::connect((host, port)).await?;
+        let tls = tokio_rustls::TlsConnector::from(Arc::new(tls))
+            .connect(name, stream)
+            .await?;
+        let root = tls
+            .get_ref()
+            .1
+            .peer_certificates()
+            .and_then(|chain| chain.last())
+            .context("The host did not offer a certificate")?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(root.as_ref());
+        let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
+        for line in encoded.as_bytes().chunks(64) {
+            pem.push_str(std::str::from_utf8(line)?);
+            pem.push('\n');
+        }
+        pem.push_str("-----END CERTIFICATE-----\n");
+        Ok(pem)
+    })
+    .await
+    .context("Timed out reading the host certificate")?
 }
 
 impl std::error::Error for UnknownIssuer {}

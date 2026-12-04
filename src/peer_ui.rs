@@ -15,6 +15,7 @@ use std::{
 use tokio::{runtime::Runtime, sync::oneshot};
 
 enum Event {
+    Offered(SavedRoom),
     Connected(Peer, Vec<Entry>, crate::session::Session, SavedRoom),
     Files(Vec<Entry>),
     Sent(String),
@@ -45,6 +46,7 @@ fn save_rooms(path: &Path, rooms: &[SavedRoom]) -> anyhow::Result<()> {
 
 #[derive(Default)]
 pub struct Connection {
+    offered: Option<SavedRoom>,
     ui_id: Option<uuid::Uuid>,
     address: String,
     password: String,
@@ -150,7 +152,7 @@ impl Connections {
         // cannot move a focused field while the user is entering text.
         let session = &mut self.sessions[self.active];
         let id = *session.ui_id.get_or_insert_with(uuid::Uuid::new_v4);
-        ui.push_id(id, |ui| session.show(ui, rt, room));
+        ui.push_id(id, |ui| session.show(ui, rt, room, &self.saved));
         if !self.saved_notice.is_empty() {
             ui.label(&self.saved_notice);
         }
@@ -302,6 +304,10 @@ impl Connection {
         };
         self.pending = None;
         match result {
+            Ok(Event::Offered(offered)) => {
+                self.notice.clear();
+                self.offered = Some(offered);
+            }
             Ok(Event::Connected(peer, files, foreground, saved)) => {
                 self.peer = Some(peer);
                 self.foreground = Some(foreground);
@@ -329,7 +335,7 @@ impl Connection {
         None
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
+    fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared, saved: &[SavedRoom]) {
         crate::widgets::section(
             ui,
             "Peers",
@@ -346,69 +352,120 @@ impl Connection {
             crate::widgets::spinner(ui, 22.);
         }
         let Some(peer) = self.peer.clone() else {
-            ui.label("Enter the address shown on the other device.");
-            if widgets::text_field(
-                ui,
-                "peer-address",
-                egui::TextEdit::singleline(&mut self.address)
-                    .hint_text("https://192.168.1.10:8000"),
-                false,
-            )
-            .changed()
-            {
-                self.allow_plaintext = false;
-            }
-            widgets::text_field(
-                ui,
-                "peer-password",
-                egui::TextEdit::singleline(&mut self.password)
-                    .password(true)
-                    .hint_text("Host password (if set)"),
-                true,
-            );
-            egui::CollapsingHeader::new("Host certificate")
-                .open(std::mem::take(&mut self.needs_ca).then_some(true))
-                .show(ui, |ui| {
-                    #[cfg(target_os = "android")]
-                    if ui.button("Paste certificate").clicked() {
-                        match crate::android_host::paste_text() {
-                            Ok(Some(text)) => self.ca = text,
-                            Ok(None) => self.notice = "No text on the clipboard".into(),
-                            Err(e) => self.notice = format!("Clipboard: {e}"),
-                        }
-                    }
-                    widgets::text_field(
-                        ui,
-                        "peer-ca",
-                        egui::TextEdit::multiline(&mut self.ca)
-                            .hint_text("Public CA certificate (PEM)"),
-                        false,
-                    );
-                });
-            // The approval is needed for any address that is not HTTPS,
-            // including a bare host and port, which means plain HTTP.
-            if self.address.trim().starts_with("https://") {
-                self.allow_plaintext = false;
-            } else {
-                crate::widgets::switch(ui, &mut self.allow_plaintext, "Allow plain HTTP");
-            }
-            if crate::widgets::primary(ui, "Connect", self.pending.is_none()).clicked() {
-                let (address, password, ca) =
-                    (self.address.clone(), self.password.clone(), self.ca.clone());
-                let allow_plaintext = self.allow_plaintext;
-                self.run(rt, async move {
-                    let foreground = crate::session::Session::new(false)?;
-                    let peer = Peer::connect(&address, &password, &ca, allow_plaintext).await?;
-                    let files = peer.files().await?;
-                    let saved = SavedRoom {
-                        address: peer.address().into(),
-                        ca,
-                    };
-                    Ok(Event::Connected(peer, files, foreground, saved))
-                });
-            }
+            ui.add_enabled_ui(self.pending.is_none(), |ui| self.join_form(ui, rt, saved));
             return;
         };
+        self.show_connected(ui, rt, room, peer);
+    }
+
+    fn join_form(&mut self, ui: &mut egui::Ui, rt: &Runtime, saved: &[SavedRoom]) {
+        ui.label("Enter the address shown on the other device.");
+        if widgets::text_field(
+            ui,
+            "peer-address",
+            egui::TextEdit::singleline(&mut self.address).hint_text("https://192.168.1.10:8000"),
+            false,
+        )
+        .changed()
+        {
+            self.allow_plaintext = false;
+            self.offered = None;
+        }
+        widgets::text_field(
+            ui,
+            "peer-password",
+            egui::TextEdit::singleline(&mut self.password)
+                .password(true)
+                .hint_text("Host password (if set)"),
+            true,
+        );
+        egui::CollapsingHeader::new("Host certificate")
+            .open(std::mem::take(&mut self.needs_ca).then_some(true))
+            .show(ui, |ui| {
+                if widgets::multiline_field(
+                    ui,
+                    "peer-ca",
+                    egui::TextEdit::multiline(&mut self.ca)
+                        .hint_text("Public CA certificate (PEM)"),
+                )
+                .changed()
+                {
+                    self.offered = None;
+                }
+            });
+        // The approval is needed for any address that is not HTTPS,
+        // including a bare host and port, which means plain HTTP.
+        let origin = crate::peer::parse_address(&self.address).ok();
+        if origin
+            .as_ref()
+            .is_some_and(|origin| origin.scheme() == "https")
+        {
+            self.allow_plaintext = false;
+        } else {
+            crate::widgets::switch(ui, &mut self.allow_plaintext, "Allow plain HTTP");
+        }
+        let mut approved = false;
+        if let Some(offered) = &self.offered {
+            ui.label(format!("Trust this host for {}?", offered.address));
+            ui.weak("Match this fingerprint with the one shown on the host before trusting it.");
+            if let Ok(fingerprint) = crate::tls::fingerprint(&offered.ca) {
+                ui.label(egui::RichText::new(fingerprint).monospace());
+            }
+            ui.horizontal_wrapped(|ui| {
+                approved = crate::widgets::primary(ui, "Trust and connect", true).clicked();
+                if ui.button("Cancel").clicked() {
+                    self.offered = None;
+                }
+            });
+        }
+        if approved
+            || (self.offered.is_none() && crate::widgets::primary(ui, "Connect", true).clicked())
+        {
+            let address = self.address.clone();
+            let password = self.password.clone();
+            let ca = if approved {
+                self.ca = self
+                    .offered
+                    .take()
+                    .expect("approved a displayed certificate")
+                    .ca;
+                self.ca.clone()
+            } else if self.ca.trim().is_empty() {
+                saved
+                    .iter()
+                    .find(|entry| {
+                        origin.as_ref().is_some_and(|origin| {
+                            entry.address == origin.as_str().trim_end_matches('/')
+                        })
+                    })
+                    .map_or_else(String::new, |entry| entry.ca.clone())
+            } else {
+                self.ca.clone()
+            };
+            let allow_plaintext = self.allow_plaintext;
+            self.run(rt, async move {
+                let peer = match Peer::connect(&address, &password, &ca, allow_plaintext).await {
+                    Err(error) if ca.is_empty() && error.is::<crate::peer::UnknownIssuer>() => {
+                        let origin = crate::peer::parse_address(&address)?;
+                        return Ok(Event::Offered(SavedRoom {
+                            address: origin.as_str().trim_end_matches('/').into(),
+                            ca: crate::peer::offered_ca(&origin).await?,
+                        }));
+                    }
+                    result => result?,
+                };
+                let foreground = crate::session::Session::new(false)?;
+                let files = peer.files().await?;
+                let saved = SavedRoom {
+                    address: peer.address().into(),
+                    ca,
+                };
+                Ok(Event::Connected(peer, files, foreground, saved))
+            });
+        }
+    }
+
+    fn show_connected(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared, peer: Peer) {
         ui.monospace(&self.address);
         ui.weak(format!("Transfers use {}", peer.transport()));
         if ui
