@@ -103,7 +103,13 @@ def wait_for(predicate, description, seconds=12):
             return state
         time.sleep(0.25)
     screenshot("failure")
-    raise AssertionError(f"{description} never happened\n{state[-4000:]}")
+    keep = re.compile(r"mInputShown|mServedView|mCurId|TextBox|mCurFocusedWindow|ImeWindowVis|"
+                      r"CurClient|mBound|curMethod|ShowRequested|mSystemReady|mActive|"
+                      r"mCurToken|mImeWindowVis|mCurMethodId|InputMethod")
+    lines = [line.strip() for line in state.splitlines() if keep.search(line)]
+    with open("keyboard-smoke.log", "a") as file:
+        file.write(f"\n== {description} ==\n" + "\n".join(lines) + "\n")
+    raise AssertionError(f"{description} never happened; see keyboard-smoke.log")
 
 
 def serving_our_editor(state):
@@ -192,8 +198,8 @@ if __name__ == "__main__":
         main(sys.argv[1])
     except Exception:
         with open("keyboard-smoke.log", "w") as file:
-            file.write(adb("logcat", "-d", "-t", "400",
-                           "AndroidRuntime:E", "InputMethodManager:W",
-                           "InputMethodManagerService:W", "RustStdoutStderr:V", "*:S",
-                           check=False).decode(errors="replace"))
+            file.write("\n== logcat ==\n" + adb("logcat", "-d", "-t", "1500",
+                           "AndroidRuntime:E", "InputMethodManager:V",
+                           "InputMethodManagerService:V", "RustStdoutStderr:V",
+                           "EmWebShare:V", "*:S", check=False).decode(errors="replace"))
         raise
