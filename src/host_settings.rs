@@ -50,7 +50,7 @@ impl Protocol {
 }
 
 // Only non-secret values belong here. Host and peer passwords are session-only.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HostSettings {
     pub port: u16,
