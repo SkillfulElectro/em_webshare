@@ -191,6 +191,83 @@ public final class ShareActivity extends NativeActivity {
             if (showPending && hasWindowFocus()) scheduleShow();
         }
 
+        /**
+         * Hardware key events (a Bluetooth keyboard, `adb input text`, or a
+         * keyboard that only emits key events) go to the focused view, not
+         * through the input connection. Without this the field stays inert.
+         */
+        @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+            return forwardKey(event) || super.onKeyDown(keyCode, event);
+        }
+
+        @Override public boolean onKeyMultiple(int keyCode, int repeatCount, KeyEvent event) {
+            return forwardKey(event) || super.onKeyMultiple(keyCode, repeatCount, event);
+        }
+
+        @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+            // A handled key must not also reach NativeActivity's input queue.
+            return activation != 0 && keyEditsText(event) && forwardKey(event);
+        }
+
+        /** Does this key produce or remove text in the egui field? */
+        private boolean keyEditsText(KeyEvent event) {
+            int key = event.getKeyCode();
+            if (key == KeyEvent.KEYCODE_PASTE
+                    || (key == KeyEvent.KEYCODE_V && event.isCtrlPressed())
+                    || (key == KeyEvent.KEYCODE_INSERT && event.isShiftPressed())
+                    || key == KeyEvent.KEYCODE_DEL
+                    || key == KeyEvent.KEYCODE_FORWARD_DEL
+                    || key == KeyEvent.KEYCODE_ENTER) {
+                return true;
+            }
+            int codePoint = event.getUnicodeChar();
+            return !event.isCtrlPressed() && !event.isMetaPressed()
+                    && codePoint > 0 && Character.isValidCodePoint(codePoint)
+                    && !Character.isISOControl(codePoint);
+        }
+
+        private boolean forwardKey(KeyEvent event) {
+            if (activation == 0) return false;
+            int key = event.getKeyCode();
+            boolean paste = key == KeyEvent.KEYCODE_PASTE
+                    || (key == KeyEvent.KEYCODE_V && event.isCtrlPressed())
+                    || (key == KeyEvent.KEYCODE_INSERT && event.isShiftPressed());
+            if (paste) {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+                String text = pasteShareText();
+                if (text != null && !text.isEmpty()) {
+                    keyboardEdit(activation, PASTE_TEXT, text, 0, 0);
+                }
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP) return true;
+            if (event.getAction() == KeyEvent.ACTION_MULTIPLE) {
+                if (event.getCharacters() != null) {
+                    keyboardEdit(activation, INSERT_TEXT, event.getCharacters(), 0, 0);
+                }
+                return true;
+            }
+            switch (key) {
+                case KeyEvent.KEYCODE_DEL:
+                    keyboardEdit(activation, DELETE_TEXT, null, 1, 0);
+                    return true;
+                case KeyEvent.KEYCODE_FORWARD_DEL:
+                    keyboardEdit(activation, DELETE_TEXT, null, 0, 1);
+                    return true;
+                case KeyEvent.KEYCODE_ENTER:
+                    keyboardEdit(activation, ENTER, null, 0, 0);
+                    return true;
+            }
+            int codePoint = event.getUnicodeChar();
+            if (!event.isCtrlPressed() && !event.isMetaPressed()
+                    && codePoint > 0 && Character.isValidCodePoint(codePoint)
+                    && !Character.isISOControl(codePoint)) {
+                keyboardEdit(activation, INSERT_TEXT, new String(Character.toChars(codePoint)), 0, 0);
+                return true;
+            }
+            return false;
+        }
+
         @Override public void onWindowFocusChanged(boolean focused) {
             super.onWindowFocusChanged(focused);
             if (focused) resumePendingShow();
