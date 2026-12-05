@@ -31,7 +31,7 @@
     <div class="container">
         <header>
             <div class="brand"><img src="/icon.png" width="48" height="48" alt=""><div><p class="eyebrow">Local workspace</p><h1>EMWebShare</h1></div></div>
-            <nav aria-label="Room shortcuts"><a href="#chat-panel">Room chat</a><a href="/cert.crt" id="cert-download-link">Host certificate</a></nav>
+            <nav aria-label="Room shortcuts"><a href="#receive">Files</a><a href="#send">Send</a><a href="#chat-panel" id="chat-shortcut">Chat</a><a href="/cert.crt" id="cert-download-link">Certificate</a></nav>
         </header>
 
         <main>
@@ -58,8 +58,11 @@
             <!-- DOWNLOAD PANEL -->
             <section id="receive" class="panel">
                 <div class="card download-section">
-                    <p class="eyebrow">Library</p>
-                    <h2>Shared files</h2>
+                    <div class="section-heading">
+                        <div><p class="eyebrow">Library</p><h2>Shared files</h2></div>
+                        <button id="refresh-btn" class="icon-btn" aria-label="Refresh list" title="Refresh list"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
+                    </div>
+                    <p class="section-description">Choose a file to save it on this device.</p>
                     <div id="download-list" class="list-container">
                         <p class="empty-msg">No files shared yet.</p>
                     </div>
@@ -70,7 +73,6 @@
                     </nav>
                     <!-- Download progress + incoming server uploads appear here -->
                     <div id="download-progress-container"></div>
-                    <button id="refresh-btn" class="icon-btn" aria-label="Refresh list" title="Refresh list"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
                 </div>
             </section>
 
@@ -79,6 +81,7 @@
                 <div class="card upload-section">
                     <p class="eyebrow">Transfer</p>
                     <h2>Send to room</h2>
+                    <p class="section-description">Files upload directly to this room, not to a cloud service.</p>
                     <div id="drop-area">
                         <p>Drop files here or choose them from your device.</p>
                         <input type="file" id="file-input" multiple hidden>

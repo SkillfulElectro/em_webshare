@@ -84,6 +84,13 @@ def tap_below(pattern, offset, tries=10):
     return False
 
 
+def tap_address():
+    """The field follows the visible address hint, regardless of screen size
+    or the number of discovered rooms above it."""
+    if not tap_below(r"address", 56):
+        raise AssertionError("no address field on the Connect page")
+
+
 def tap_fraction(width, height, fx, fy, name):
     x, y = int(width * fx), int(height * fy)
     print(f"tap {name} at {x},{y}", flush=True)
@@ -151,15 +158,14 @@ def main(apk):
     time.sleep(1.5)
     screenshot("connect")
 
-    # The form opens with "Enter the address shown on the other device." and the
-    # address field sits directly below it. The hint text inside the field is
-    # too faint for OCR to be a dependable target.
-    # Layout from the Connect screenshot: the address field is centered at
-    # about 51% of the height, with the password field at 55%.
-    address = (width // 2, int(height * 0.512))
-    tap_fraction(width, height, 0.5, 0.512, "address field")
+    # Find fields from their visible labels rather than stale screen
+    # percentages; discovery and saved rooms change the form's vertical offset.
+    tap_address()
     state = wait_for(lambda s: shown(s, True), "keyboard opens on first tap")
     wait_for(serving_our_editor, "Android serves the egui editor")
+    time.sleep(0.5)
+    adb("shell", "input", "text", "host.example")
+    time.sleep(0.5)
 
     # The editor must be live before typing. On a slow emulator the keyboard
     # can be shown a moment before Android finishes connecting it.
@@ -169,7 +175,8 @@ def main(apk):
     # Typing must reach egui exactly once. OCR reads the painted field because
     # egui widgets are not in Android's view hierarchy. The password field is
     # empty, so the probe is the only word in it.
-    tap_fraction(width, height, 0.5, 0.55, "password field")
+    if not tap_below(r"password", 42):
+        raise AssertionError("no password field on the Connect page")
     time.sleep(1.0)
     adb("shell", "input", "text", "probe")
     time.sleep(1.5)
@@ -191,7 +198,7 @@ def main(apk):
     wait_for(lambda s: shown(s, False), "Back closes the keyboard")
 
     # The reported regression: tapping again must reopen the keyboard.
-    tap_fraction(width, height, 0.5, 0.512, "address field")
+    tap_address()
     wait_for(lambda s: shown(s, True), "keyboard reopens on the same field")
 
     # Tapping empty space must drop focus and close the keyboard. The header
@@ -201,10 +208,10 @@ def main(apk):
     wait_for(lambda s: shown(s, False), "tapping outside closes the keyboard")
 
     # And the field must still work afterwards.
-    tap_fraction(width, height, 0.5, 0.512, "address field")
+    tap_address()
     wait_for(lambda s: shown(s, True), "keyboard opens after an outside tap")
     # The reported case: type in one field, close the keyboard, then type in
-    # the next field. The password field sits directly below the address one.
+    # the next field. The address must still hold what was typed earlier.
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda s: shown(s, False), "Back closes the keyboard again")
     # The layout shifts once the certificate box expands, so find the field by
@@ -223,7 +230,7 @@ def main(apk):
         check=True, timeout=30,
     ).stdout.decode()
     text = " ".join(row["text"] for row in csv.DictReader(io.StringIO(tsv), delimiter="\t")).lower()
-    if text.count("keyboardprobe") != 1:
+    if "host" not in text or "example" not in text:
         raise AssertionError(f"first field lost its text: {text!r}")
     if "secret123" in text:
         raise AssertionError(f"password was shown as plain text: {text!r}")

@@ -591,6 +591,37 @@ pub fn card() -> egui::Frame {
         .stroke(egui::Stroke::new(1.0_f32, LINE))
 }
 
+pub fn empty_state(ui: &mut egui::Ui, title: &str, detail: &str) {
+    egui::Frame::new()
+        .fill(CANVAS)
+        .stroke(egui::Stroke::new(1.0_f32, LINE))
+        .inner_margin(16)
+        .corner_radius(12)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new(title).strong());
+            ui.add(egui::Label::new(RichText::new(detail).color(MUTED)).wrap());
+        });
+}
+
+pub fn pager(ui: &mut egui::Ui, page: &mut usize, pages: usize) {
+    if ui
+        .add_enabled(*page > 0, egui::Button::new("Previous"))
+        .clicked()
+    {
+        *page -= 1;
+    }
+    ui.add_space(4.);
+    ui.colored_label(MUTED, format!("Page {} of {pages}", *page + 1));
+    ui.add_space(4.);
+    if ui
+        .add_enabled(*page + 1 < pages, egui::Button::new("Next"))
+        .clicked()
+    {
+        *page += 1;
+    }
+}
+
 pub fn primary(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response {
     ui.scope(|ui| {
         let visuals = &mut ui.visuals_mut().widgets;
@@ -682,8 +713,9 @@ fn icon_button_on(
     fill: Option<Color32>,
 ) -> egui::Response {
     let enabled = enabled && ui.is_enabled();
+    let target = ui.spacing().interact_size.max(egui::vec2(40., 40.));
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(40., 40.),
+        target,
         if enabled {
             egui::Sense::click()
         } else {
@@ -869,7 +901,10 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
         (ui.available_width() - 48.).max(1.),
         egui::TextStyle::Button,
     );
-    let size = egui::vec2(text.size().x + 56., (text.size().y + 12.).max(52.));
+    // Only the label and track belong to the toggle. Filling the remaining
+    // row made the neighbouring pager buttons almost impossible to tap.
+    let height = ui.spacing().interact_size.y.max(48.);
+    let size = egui::vec2(text.size().x + 56., (text.size().y + 12.).max(height));
     let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
     if response.clicked() {
         *on = !*on;
@@ -907,14 +942,15 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
 
 /// One chat message, drawn as a rounded bubble with the sender above the text.
 /// Tapping the bubble copies its text.
-pub fn bubble(ui: &mut egui::Ui, msg: &Message) {
+pub fn bubble(ui: &mut egui::Ui, msg: &Message) -> bool {
     let response = egui::Frame::new()
         .fill(RAISED)
         .inner_margin(9)
         .corner_radius(12)
         .show(ui, |ui| {
+            // Fit the message to the available column, but never force a
+            // short bubble to grow into the row below it.
             ui.set_max_width((ui.available_width() - 8.).max(120.));
-            ui.set_min_size(egui::vec2(ui.available_width().min(160.), 0.));
             ui.horizontal_wrapped(|ui| {
                 let name = if msg.username.trim().is_empty() {
                     "User"
@@ -928,12 +964,17 @@ pub fn bubble(ui: &mut egui::Ui, msg: &Message) {
         })
         .response
         .interact(egui::Sense::click());
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Copy message"));
     if response.hovered() {
         ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Copy);
     }
+    response.clone().on_hover_text("Copy message");
     if response.clicked() {
         copy_text(ui, &msg.message);
+        return true;
     }
+    false
 }
 
 /// Put `text` on the clipboard on every platform.
@@ -953,14 +994,16 @@ pub fn composer(ui: &mut egui::Ui, username: &mut String, draft: &mut String, re
     text_field(
         ui,
         "chat-name",
-        egui::TextEdit::singleline(username).hint_text("Your display name"),
+        egui::TextEdit::singleline(username)
+            .hint_text("Your display name")
+            .desired_width(ui.available_width()),
         false,
     );
     let mut send = false;
     ui.horizontal(|ui| {
         let field = ui
             .add_enabled_ui(ready, |ui| {
-                let width = (ui.available_width() - 48.).max(80.);
+                let width = (ui.available_width() - ui.spacing().interact_size.x - 8.).max(80.);
                 multiline_field(
                     ui,
                     "chat-message",
@@ -994,61 +1037,61 @@ pub fn composer(ui: &mut egui::Ui, username: &mut String, draft: &mut String, re
 /// bar. Dragging it moves the window; the buttons on the right control it.
 pub fn title_bar(ui: &mut egui::Ui, title: &str) {
     let height = 38.;
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), height),
-        egui::Sense::click_and_drag(),
-    );
-    let painter = ui.painter();
-    painter.rect_filled(rect, 0., SURFACE);
-    painter.text(
-        egui::pos2(rect.left() + 14., rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        title,
-        egui::FontId::proportional(13.5),
-        INK,
-    );
-    if response.dragged() {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-    }
-    let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-    let button = |ui: &mut egui::Ui, label: &str, cmd, hot| {
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(46., height), egui::Sense::click());
-        if response.hovered() {
-            ui.painter()
-                .rect_filled(rect, 0., if hot { DANGER } else { HOVER });
-        }
-        let color = if response.hovered() && hot {
-            ON_PRIMARY
-        } else {
-            MUTED
-        };
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            egui::FontId::proportional(13.),
-            color,
-        );
-        if response.clicked() {
-            ui.ctx().send_viewport_cmd(cmd);
-        }
-    };
     ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            button(ui, "\u{2715}", egui::ViewportCommand::Close, true);
-            button(
-                ui,
-                if maximized { "\u{2750}" } else { "\u{2610}" },
-                egui::ViewportCommand::Maximized(!maximized),
-                false,
+        ui.spacing_mut().item_spacing.x = 0.;
+        let button_width = 46.;
+        let width = (ui.available_width() - button_width * 3.).max(0.);
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
+        let painter = ui.painter();
+        painter.rect_filled(rect, 0., SURFACE);
+        painter.text(
+            egui::pos2(rect.left() + 14., rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            title,
+            egui::FontId::proportional(13.5),
+            INK,
+        );
+        if response.dragged() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+        let button = |ui: &mut egui::Ui, label: &str, cmd, hot| {
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(button_width, height), egui::Sense::click());
+            ui.painter().rect_filled(rect, 0., SURFACE);
+            if response.hovered() {
+                ui.painter()
+                    .rect_filled(rect, 0., if hot { DANGER } else { HOVER });
+            }
+            let color = if response.hovered() && hot {
+                ON_PRIMARY
+            } else {
+                MUTED
+            };
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(13.),
+                color,
             );
-            button(
-                ui,
-                "\u{2500}",
-                egui::ViewportCommand::Minimized(true),
-                false,
-            );
-        });
+            if response.clicked() {
+                ui.ctx().send_viewport_cmd(cmd);
+            }
+        };
+        button(
+            ui,
+            "\u{2500}",
+            egui::ViewportCommand::Minimized(true),
+            false,
+        );
+        button(
+            ui,
+            if maximized { "\u{2750}" } else { "\u{2610}" },
+            egui::ViewportCommand::Maximized(!maximized),
+            false,
+        );
+        button(ui, "\u{2715}", egui::ViewportCommand::Close, true);
     });
 }

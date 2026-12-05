@@ -13,7 +13,7 @@ body, h1, h2, p, ul { margin: 0; }
     padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
 header, .brand, header nav, .action-row, .queue-heading, #file-pager, #upload-queue-pager,
-.download-item, .progress-info, .progress-stats, #queued-files li, .chat-msg-header,
+.section-heading, .download-item, .progress-info, .progress-stats, #queued-files li, .chat-msg-header,
 #chat-toggle-inner, #chat-input-row, #chat-user-row { display: flex; align-items: center; gap: .5rem; }
 header, .queue-heading, #file-pager, #upload-queue-pager, .action-row, header nav { flex-wrap: wrap; }
 header { justify-content: space-between; column-gap: 1rem; padding-block: .5rem 1.5rem; }
@@ -38,10 +38,12 @@ header nav a { padding: .55rem .7rem; color: var(--focus); text-underline-offset
     background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
 }
 .card > h2, .modal-content > h2 { margin-bottom: 1rem; }
+.section-heading { justify-content: space-between; gap: 1rem; margin-bottom: .65rem; }
+.section-heading h2 { margin: 0; }
+.section-description { color: var(--muted); margin: -.25rem 0 1rem; max-width: 60ch; }
 button, input, textarea { font: inherit; }
-/* Scrollbars stay usable but are not drawn. */
-* { scrollbar-width: none; }
-*::-webkit-scrollbar { width: 0; height: 0; display: none; }
+/* Keep overflow discoverable without letting scrollbars dominate the UI. */
+* { scrollbar-width: thin; scrollbar-color: var(--outline) transparent; }
 button, .download-btn {
     display: inline-flex; align-items: center; justify-content: center;
     min-height: 40px; padding: .4rem .9rem; border: 1px solid var(--outline);
@@ -73,7 +75,8 @@ input:not([type=file]), textarea {
 .chat-time, .chat-anon, #drop-area p { color: var(--muted); }
 .empty-msg { padding: 1rem; border: 1px dashed var(--line); border-radius: 8px; }
 .list-container, #file-pager, .progress-item { margin-bottom: .75rem; }
-.download-item, #queued-files li { justify-content: space-between; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.download-item, #queued-files li { justify-content: space-between; gap: .75rem; padding: .75rem 0; border-bottom: 1px solid var(--line); }
+.file-info { display: grid; gap: .15rem; flex: 1; }
 .file-name, #queued-files li span, .progress-info > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-name { display: block; font-weight: 600; }
 .file-size, .chat-time, .progress-stats { font-size: .83rem; font-variant-numeric: tabular-nums; }
@@ -108,6 +111,7 @@ input:not([type=file]), textarea {
 #chat-messages:empty::before { content: 'No messages yet. Start the conversation below.'; margin-block: auto; color: var(--muted); }
 .chat-msg { flex: none; max-width: min(100%, 70ch); background: var(--raised); border-radius: 12px; padding: .55rem .8rem; cursor: pointer; }
 .chat-msg:hover { background: var(--hover); }
+.chat-msg::after { content: 'Tap to copy'; display: block; margin-top: .3rem; color: var(--muted); font-size: .72rem; opacity: .8; }
 .chat-username { color: var(--primary); font-weight: 650; overflow-wrap: anywhere; }
 .chat-msg-header { flex-wrap: wrap; margin-bottom: .2rem; font-size: .87rem; }
 .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -120,13 +124,19 @@ input:not([type=file]), textarea {
 .modal-input { flex: 1; }
 .modal-buttons { margin-top: 1rem; }
 .password-error { display: none; color: var(--danger); }
-#notification-container { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); z-index: 2; pointer-events: none; }
-.notification { max-width: min(24rem, 90vw); margin-bottom: .5rem; padding: .65rem 1rem; border-radius: 12px; border: 1px solid var(--primary); background: var(--surface); overflow-wrap: anywhere; }
+#notification-container { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none; }
+.notification { max-width: min(24rem, 90vw); margin-bottom: .5rem; padding: .65rem 1rem; border-radius: 12px; border: 1px solid var(--primary); background: var(--surface); overflow-wrap: anywhere; pointer-events: auto; cursor: pointer; }
 .notification.error { border-color: var(--danger); }
 @keyframes fadeOut { to { opacity: 0; } }
 @media (max-width: 680px) {
     .combined-layout { grid-template-columns: minmax(0, 1fr); }
     header { align-items: start; }
+    header nav { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
+    header nav a { text-align: center; padding-inline: .25rem; }
+    .container { padding-inline: max(12px, env(safe-area-inset-left)); }
+    .card { padding: 1rem; border-radius: 12px; }
+    .file-name, #queued-files li span { white-space: normal; overflow-wrap: anywhere; }
+    .download-item { align-items: flex-start; }
 }
 @media (pointer: coarse) {
     button, .download-btn, input:not([type=file]), textarea { min-height: 48px; }

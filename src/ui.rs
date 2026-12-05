@@ -3,7 +3,7 @@ use crate::{
     host_settings::{HostSettings, Protocol},
     server::{self, Running},
     share::{Draft, Room},
-    widgets::{self, card, switch, FOCUS, INK, MUTED, ON_PRIMARY, PRIMARY},
+    widgets::{self, card, switch, FOCUS, MUTED, PRIMARY},
 };
 use eframe::egui::{self, RichText};
 use std::{
@@ -31,6 +31,24 @@ fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
             *notice = copy_text(ui, pem);
         }
     });
+}
+
+pub(crate) fn file_size(bytes: u64) -> String {
+    const UNITS: [(&str, u64); 4] = [
+        ("GiB", 1024 * 1024 * 1024),
+        ("MiB", 1024 * 1024),
+        ("KiB", 1024),
+        ("B", 1),
+    ];
+    let (unit, scale) = UNITS
+        .into_iter()
+        .find(|(_, scale)| bytes >= *scale)
+        .unwrap_or(("B", 1));
+    if scale == 1 {
+        format!("{bytes} {unit}")
+    } else {
+        format!("{:.1} {unit}", bytes as f64 / scale as f64)
+    }
 }
 
 /// A device-friendly filename for an exported certificate.
@@ -196,7 +214,7 @@ impl Dashboard {
                 if widgets::text_field(
                     ui,
                     "host-port",
-                    egui::TextEdit::singleline(&mut self.port).desired_width(64.),
+                    egui::TextEdit::singleline(&mut self.port).desired_width(88.),
                     false,
                 )
                 .changed()
@@ -207,14 +225,15 @@ impl Dashboard {
                 }
             });
             ui.vertical(|ui| {
-                ui.colored_label(widgets::MUTED, "Room password");
+                ui.set_min_width((ui.available_width() - 110.).clamp(160., 320.));
+                ui.colored_label(widgets::MUTED, "Room password · optional");
                 widgets::text_field(
                     ui,
                     "host-password",
                     egui::TextEdit::singleline(&mut self.password)
                         .password(true)
-                        .hint_text("Optional")
-                        .desired_width(144.),
+                        .hint_text("Leave empty for an open room")
+                        .desired_width(ui.available_width()),
                     true,
                 );
             });
@@ -230,48 +249,35 @@ impl Dashboard {
             }
         }
         ui.colored_label(widgets::MUTED, "HTTP versions");
-        // The four choices share one row so the selector always fits.
-        ui.columns(Protocol::ALL.len(), |columns| {
-            for (column, (protocol, label)) in columns
-                .iter_mut()
-                .zip(Protocol::ALL.into_iter().zip(Protocol::LABELS))
-            {
-                let available = protocol.available(self.settings.https);
-                let selected = self.settings.protocol == protocol;
-                let text = RichText::new(label).color(if selected {
-                    ON_PRIMARY
-                } else if available {
-                    INK
-                } else {
-                    MUTED
-                });
-                let response = column
-                    .scope(|ui| {
-                        ui.set_min_width(ui.available_width());
-                        if selected {
-                            let visuals = &mut ui.visuals_mut().widgets;
-                            visuals.inactive.weak_bg_fill = PRIMARY;
-                            visuals.hovered.weak_bg_fill = INK;
-                            visuals.active.weak_bg_fill = MUTED;
-                        }
-                        ui.add_enabled(available, egui::Button::new(text).corner_radius(10))
-                    })
-                    .inner;
-                let clicked = response.clicked();
-                if !available {
-                    response.on_disabled_hover_text("This version requires HTTPS");
-                } else if protocol == Protocol::Http3 {
-                    response.on_hover_text(
-                        "Require HTTP/3 over UDP; HTTP/2 and HTTP/1.1 still serve over TCP",
-                    );
-                } else if protocol == Protocol::Auto {
-                    response
-                        .on_hover_text("HTTP/3 when UDP is available, plus HTTP/2 and HTTP/1.1");
+        let selected = Protocol::LABELS[Protocol::ALL
+            .iter()
+            .position(|protocol| *protocol == self.settings.protocol)
+            .unwrap_or(0)];
+        egui::ComboBox::from_id_salt("http-version")
+            .selected_text(selected)
+            .width(ui.available_width().min(300.))
+            .show_ui(ui, |ui| {
+                for (protocol, label) in Protocol::ALL.into_iter().zip(Protocol::LABELS) {
+                    let available = protocol.available(self.settings.https);
+                    let response = ui
+                        .add_enabled_ui(available, |ui| {
+                            ui.selectable_value(&mut self.settings.protocol, protocol, label)
+                        })
+                        .inner;
+                    if !available {
+                        response.on_disabled_hover_text("This version requires HTTPS");
+                    } else if protocol == Protocol::Http3 {
+                        response.on_hover_text("Require HTTP/3 over UDP, with TCP fallback");
+                    } else if protocol == Protocol::Auto {
+                        response.on_hover_text("Use every transport supported by this room");
+                    }
                 }
-                if clicked {
-                    self.settings.protocol = protocol;
-                }
-            }
+            });
+        ui.weak(match self.settings.protocol {
+            Protocol::Auto => "Automatic · HTTP/3, HTTP/2 and HTTP/1.1 as available",
+            Protocol::Http1 => "HTTP/1.1 over TCP",
+            Protocol::Http2 => "HTTP/2 over TCP · requires HTTPS",
+            Protocol::Http3 => "HTTP/3 over UDP · requires HTTPS",
         });
         if self.settings.https {
             ui.collapsing("Host certificate", |ui| self.manage_certificate(ui));
@@ -398,7 +404,11 @@ impl Dashboard {
         });
         ui.add_space(8.);
         if files.is_empty() {
-            ui.weak("Files you add or receive will appear here.");
+            widgets::empty_state(
+                ui,
+                "Your library is empty",
+                "Add files or a folder. Files received from peers also appear here.",
+            );
             return;
         }
         const PAGE_SIZE: usize = 32;
@@ -407,59 +417,107 @@ impl Dashboard {
         ui.horizontal_wrapped(|ui| {
             switch(ui, &mut self.settings.compact, "Compact view");
             if pages > 1 {
-                if ui
-                    .add_enabled(self.page > 0, egui::Button::new("Previous"))
-                    .clicked()
-                {
-                    self.page -= 1;
-                }
-                ui.label(format!("{} / {pages}", self.page + 1));
-                if ui
-                    .add_enabled(self.page + 1 < pages, egui::Button::new("Next"))
-                    .clicked()
-                {
-                    self.page += 1;
-                }
+                widgets::pager(ui, &mut self.page, pages);
             }
         });
         for f in files.iter().skip(self.page * PAGE_SIZE).take(PAGE_SIZE) {
             let frame = if self.settings.compact {
-                egui::Frame::NONE
+                egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4))
             } else {
                 egui::Frame::new()
                     .fill(widgets::RAISED)
-                    .inner_margin(10)
+                    .inner_margin(12)
                     .corner_radius(12)
             };
             frame.show(ui, |ui| {
+                let mut save = false;
+                let mut remove = false;
                 ui.horizontal_wrapped(|ui| {
-                    ui.strong(&f.name);
-                    let size = if f.size >= 1024 * 1024 * 1024 {
-                        format!("{:.1} GiB", f.size as f64 / 1073741824.)
-                    } else if f.size >= 1024 * 1024 {
-                        format!("{:.1} MiB", f.size as f64 / 1048576.)
-                    } else if f.size >= 1024 {
-                        format!("{:.1} KiB", f.size as f64 / 1024.)
-                    } else {
-                        format!("{} B", f.size)
-                    };
-                    ui.colored_label(widgets::MUTED, size);
-                    if ui.button("Save as…").clicked() {
-                        if let Some(source) = self.docs.room.file(&f.name) {
-                            documents::pick(
-                                self.docs.clone(),
-                                documents::Selection::Save(f.name.clone(), source),
-                            );
-                        }
-                    }
-                    if ui
+                    ui.vertical(|ui| {
+                        ui.set_max_width((ui.available_width() - 12.).max(120.));
+                        ui.add(egui::Label::new(RichText::new(&f.name).strong()).wrap());
+                        ui.colored_label(widgets::MUTED, file_size(f.size));
+                    });
+                    // Actions share the row when there is room and move below
+                    // the filename on a phone instead of clipping it.
+                    save = ui.button("Save as…").clicked();
+                    remove = ui
                         .button(RichText::new("Remove").color(widgets::DANGER))
-                        .clicked()
-                    {
-                        self.docs.room.remove(&f.name);
-                    }
+                        .clicked();
                 });
+                if save {
+                    if let Some(source) = self.docs.room.file(&f.name) {
+                        documents::pick(
+                            self.docs.clone(),
+                            documents::Selection::Save(f.name.clone(), source),
+                        );
+                    }
+                }
+                if remove {
+                    self.docs.room.remove(&f.name);
+                }
             });
+        }
+    }
+
+    fn updates(&mut self, ui: &mut egui::Ui) {
+        widgets::section(ui, "Preferences", "Updates");
+        ui.colored_label(
+            MUTED,
+            format!("Installed version  v{}", crate::updates::VERSION),
+        );
+        ui.add_space(8.);
+        if self.updates.checking() {
+            widgets::spinner(ui, 22.);
+        }
+        ui.add(egui::Label::new(&self.updates.status).wrap());
+        if self.updates.available.is_some() {
+            ui.add_space(4.);
+            ui.label(
+                RichText::new("A newer version is ready.")
+                    .color(PRIMARY)
+                    .strong(),
+            );
+            ui.weak("Download the package for this device from the release page. Your current installation is never replaced automatically.");
+        }
+        ui.add_space(8.);
+        if let Some(url) = self.updates.release_url() {
+            ui.horizontal_wrapped(|ui| {
+                ui.hyperlink_to("View release and downloads", url.clone());
+                if ui.button("Copy release link").clicked() {
+                    self.notice = copy_text(ui, &url);
+                }
+            });
+        }
+        ui.separator();
+        ui.label(RichText::new("Update preferences").strong());
+        let auto = switch(
+            ui,
+            &mut self.updates.prefs.automatic,
+            "Check automatically on startup",
+        )
+        .changed();
+        let channel = switch(
+            ui,
+            &mut self.updates.prefs.previews,
+            "Include prerelease versions",
+        )
+        .changed();
+        if auto || channel {
+            if let Err(e) = self.updates.save() {
+                self.notice = e.to_string();
+            }
+        }
+        ui.add_space(4.);
+        if channel
+            || ui
+                .add_enabled(
+                    !self.updates.checking() && option_env!("EMWS_REPOSITORY").is_some(),
+                    egui::Button::new("Check for updates"),
+                )
+                .clicked()
+        {
+            self.updates.check(&self.runtime);
         }
     }
 
@@ -475,6 +533,7 @@ impl Dashboard {
         let height = (ui.available_height() - 8.).max(120.);
         // The messages are borrowed rather than cloned on every frame.
         let history = &self.history;
+        let mut copied = false;
         egui::ScrollArea::vertical()
             .id_salt("conversation")
             .max_height(height)
@@ -485,9 +544,12 @@ impl Dashboard {
                     ui.weak("No messages yet. Start the conversation below.");
                 }
                 for msg in history {
-                    widgets::bubble(ui, msg);
+                    copied |= widgets::bubble(ui, msg);
                 }
             });
+        if copied {
+            self.notice = "Message copied".into();
+        }
     }
 
     fn composer(&mut self, ui: &mut egui::Ui) {
@@ -519,6 +581,9 @@ impl eframe::App for Dashboard {
         let before = self.settings.clone();
         self.updates.poll();
         self.peer.poll();
+        for text in self.peer.take_notices() {
+            self.toasts.push(text.clone(), crate::toast::tone_of(&text));
+        }
         let startup = self.starting.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(result) => Some(result),
             Err(mpsc::TryRecvError::Empty) => None,
@@ -567,19 +632,32 @@ impl eframe::App for Dashboard {
                     .is_some_and(|bottom| safe.bottom() < bottom),
             );
         }
-        let narrow = safe.width() < 560.;
+        let narrow = safe.width() < 600.;
         let current_tab = self.tab;
-        let navigation = |ui: &mut egui::Ui, tab: &mut usize| {
-            // Files, Chat, Connect, Updates: the order people reach for most.
+        let mut content_bottom = safe.bottom();
+        let navigation = |ui: &mut egui::Ui, tab: &mut usize, vertical: bool| {
+            // Files, Chat, Connect, Updates: one order on every screen.
             let items = [
                 ("Files", *tab == 0),
                 ("Chat", *tab == 1),
                 ("Connect", *tab == 3),
                 ("Updates", *tab == 2),
             ];
-            if let Some(index) =
-                widgets::segmented(ui, "tabs", &items, if narrow { 46. } else { 38. })
-            {
+            let clicked = if vertical {
+                let mut clicked = None;
+                for (index, (label, selected)) in items.iter().enumerate() {
+                    if ui
+                        .add_sized([144., 44.], egui::SelectableLabel::new(*selected, *label))
+                        .clicked()
+                    {
+                        clicked = Some(index);
+                    }
+                }
+                clicked
+            } else {
+                widgets::segmented(ui, "tabs", &items, 46.)
+            };
+            if let Some(index) = clicked {
                 *tab = [0, 1, 3, 2][index];
             }
         };
@@ -593,143 +671,145 @@ impl eframe::App for Dashboard {
             .show(ctx, |outer| {
                 outer.scope_builder(egui::UiBuilder::new().max_rect(safe), |ui| {
                     ui.set_clip_rect(safe);
-                    egui::TopBottomPanel::bottom("navigation")
-                        .exact_height(if narrow { 60. } else { 48. })
-                        .show_inside(ui, |ui| {
-                            ui.add_space(5.);
-                            navigation(ui, &mut self.tab);
-                        });
-                    if current_tab == 3 {
-                        egui::TopBottomPanel::bottom("nearby-peers")
-                            .exact_height(42.)
-                            .show_inside(ui, |ui| self.peer.show_nearby(ui));
-                    }
-                    // On the chat tab the composer is pinned above the tab bar,
-                    // so it stays in reach while the conversation scrolls.
-                    if current_tab == 1 {
-                        let composer = egui::TopBottomPanel::bottom("chat-composer")
-                            .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
+                    if !narrow {
+                        egui::SidePanel::left("navigation")
+                            .exact_width(164.)
+                            .frame(egui::Frame::NONE.fill(widgets::SURFACE))
                             .show_inside(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                card().show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    self.composer(ui)
+                                ui.add_space(18.);
+                                ui.horizontal(|ui| {
+                                    ui.image((self.logo.id(), egui::vec2(36., 36.)));
+                                    ui.label(RichText::new("EMWebShare").strong().size(18.));
+                                });
+                                ui.add_space(24.);
+                                ui.vertical(|ui| navigation(ui, &mut self.tab, true));
+                                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                                    ui.add_space(18.);
+                                    ui.colored_label(MUTED, "Private, local sharing");
                                 });
                             });
-                        let _ = composer;
                     }
-                    egui::CentralPanel::default().show_inside(ui, |ui| {
-                        if narrow {
-                            ui.spacing_mut().interact_size.y = 48.;
-                            ui.spacing_mut().button_padding = egui::vec2(10., 6.);
-                        }
-                        if current_tab == 1 {
-                            // The chat tab does not scroll as a page: the card
-                            // fills the area and the conversation scrolls inside it.
-                            card().show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.set_min_height(ui.available_height());
-                                self.chat(ui);
-                            });
-                        } else {
-                            widgets::form_scroll_area()
-                                .id_salt(("page", current_tab))
-                                .show(ui, |ui| {
-                                    ui.spacing_mut().item_spacing = egui::vec2(10., 9.);
-                                    ui.add_space(12.);
-                                    ui.horizontal(|ui| {
-                                        ui.image((self.logo.id(), egui::vec2(48., 48.)));
-                                        ui.vertical(|ui| {
-                                            ui.label(
-                                                RichText::new("Local workspace")
-                                                    .small()
-                                                    .color(FOCUS),
-                                            );
-                                            ui.heading(
-                                                RichText::new("EMWebShare")
-                                                    .strong()
-                                                    .size(if narrow { 24. } else { 30. }),
-                                            );
-                                        });
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show_inside(ui, |ui| {
+                            if narrow {
+                                egui::TopBottomPanel::bottom("navigation")
+                                    .exact_height(58.)
+                                    .frame(egui::Frame::NONE.fill(widgets::SURFACE))
+                                    .show_inside(ui, |ui| {
+                                        ui.add_space(6.);
+                                        navigation(ui, &mut self.tab, false);
                                     });
-                                    if current_tab == 0 {
-                                        card().show(ui, |ui| {
-                                            ui.set_min_width(ui.available_width());
-                                            self.sponsors.show(ui, &self.runtime);
-                                        });
-                                        card().show(ui, |ui| {
-                                            ui.set_min_width(ui.available_width());
-                                            widgets::section(ui, "This device", "Host a room");
-                                            self.connection(ui);
-                                        });
-                                    }
-                                    if self.updates.available.is_some()
-                                        && current_tab != 2
-                                        && ui.button(&*self.updates.status).clicked()
-                                    {
-                                        self.tab = 2;
-                                    }
-                                    if current_tab == 0 {
-                                        card().show(ui, |ui| {
-                                            ui.set_min_width(ui.available_width());
-                                            self.files(ui);
-                                        });
-                                    } else if current_tab == 3 {
-                                        card().show(ui, |ui| {
-                                            ui.set_min_width(ui.available_width());
-                                            self.peer.show(ui, &self.runtime, &self.docs.room);
-                                        });
-                                    } else {
-                                        card().show(ui, |ui| {
-                                            widgets::section(ui, "Preferences", "Release channel");
-                                            ui.monospace(format!(
-                                                "Installed  v{}",
-                                                crate::updates::VERSION
-                                            ));
-                                            let auto = switch(
-                                                ui,
-                                                &mut self.updates.prefs.automatic,
-                                                "Check on startup",
-                                            )
-                                            .changed();
-                                            let channel = switch(
-                                                ui,
-                                                &mut self.updates.prefs.previews,
-                                                "Include prereleases",
-                                            )
-                                            .changed();
-                                            if auto || channel {
-                                                if let Err(e) = self.updates.save() {
-                                                    self.notice = e.to_string();
-                                                }
+                            }
+                            if current_tab == 3 {
+                                egui::TopBottomPanel::bottom("nearby-peers")
+                                    .exact_height(42.)
+                                    .show_inside(ui, |ui| self.peer.show_nearby(ui));
+                            }
+                            // On the chat tab the composer is pinned above the tab bar,
+                            // so it stays in reach while the conversation scrolls.
+                            if current_tab == 1 {
+                                let composer = egui::TopBottomPanel::bottom("chat-composer")
+                                    .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
+                                    .show_inside(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        egui::Frame::new()
+                                            .fill(widgets::SURFACE)
+                                            .inner_margin(egui::Margin::symmetric(14, 10))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(ui.available_width());
+                                                self.composer(ui);
+                                            });
+                                    });
+                                let _ = composer;
+                            }
+                            egui::CentralPanel::default().show_inside(ui, |ui| {
+                                content_bottom = ui.max_rect().bottom();
+                                if narrow {
+                                    ui.spacing_mut().interact_size.y = 48.;
+                                    ui.spacing_mut().button_padding = egui::vec2(10., 6.);
+                                }
+                                if current_tab == 1 {
+                                    // The chat tab does not scroll as a page: the card
+                                    // fills the area and the conversation scrolls inside it.
+                                    card().show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.set_min_height(ui.available_height());
+                                        self.chat(ui);
+                                    });
+                                } else {
+                                    widgets::form_scroll_area()
+                                        .id_salt(("page", current_tab))
+                                        .show(ui, |ui| {
+                                            ui.spacing_mut().item_spacing = egui::vec2(10., 9.);
+                                            ui.add_space(if narrow { 10. } else { 18. });
+                                            if narrow {
+                                                ui.horizontal(|ui| {
+                                                    ui.image((
+                                                        self.logo.id(),
+                                                        egui::vec2(32., 32.),
+                                                    ));
+                                                    ui.vertical(|ui| {
+                                                        ui.spacing_mut().item_spacing.y = 0.;
+                                                        ui.label(
+                                                            RichText::new("LOCAL WORKSPACE")
+                                                                .small()
+                                                                .color(FOCUS),
+                                                        );
+                                                        ui.label(
+                                                            RichText::new("EMWebShare")
+                                                                .strong()
+                                                                .size(21.),
+                                                        );
+                                                    });
+                                                });
                                             }
-                                            if channel
-                                                || ui
-                                                    .add_enabled(
-                                                        !self.updates.checking()
-                                                            && option_env!("EMWS_REPOSITORY")
-                                                                .is_some(),
-                                                        egui::Button::new("Check now"),
-                                                    )
-                                                    .clicked()
+                                            ui.add_space(8.);
+                                            if current_tab == 0 {
+                                                card().show(ui, |ui| {
+                                                    ui.set_min_width(ui.available_width());
+                                                    self.sponsors.show(ui, &self.runtime);
+                                                });
+                                                card().show(ui, |ui| {
+                                                    ui.set_min_width(ui.available_width());
+                                                    widgets::section(
+                                                        ui,
+                                                        "This device",
+                                                        "Host a room",
+                                                    );
+                                                    self.connection(ui);
+                                                });
+                                            }
+                                            if self.updates.available.is_some()
+                                                && current_tab != 2
+                                                && ui.button(&*self.updates.status).clicked()
                                             {
-                                                self.updates.check(&self.runtime);
+                                                self.tab = 2;
                                             }
-                                            ui.label(&self.updates.status);
-                                            if let Some(url) = self.updates.release_url() {
-                                                ui.hyperlink_to(
-                                                    "View release and downloads",
-                                                    url.clone(),
-                                                );
-                                                if ui.button("Copy release link").clicked() {
-                                                    self.notice = copy_text(ui, &url);
-                                                }
+                                            if current_tab == 0 {
+                                                card().show(ui, |ui| {
+                                                    ui.set_min_width(ui.available_width());
+                                                    self.files(ui);
+                                                });
+                                            } else if current_tab == 3 {
+                                                card().show(ui, |ui| {
+                                                    ui.set_min_width(ui.available_width());
+                                                    self.peer.show(
+                                                        ui,
+                                                        &self.runtime,
+                                                        &self.docs.room,
+                                                    );
+                                                });
+                                            } else {
+                                                card().show(ui, |ui| {
+                                                    ui.set_min_width(ui.available_width());
+                                                    self.updates(ui);
+                                                });
                                             }
                                         });
-                                    }
-                                });
-                        }
-                    });
+                                }
+                            });
+                        });
                 });
             });
         if current_tab != self.tab {
@@ -746,7 +826,10 @@ impl eframe::App for Dashboard {
                 .fixed_pos(egui::pos2(area.left(), area.top()))
                 .show(ctx, |ui| {
                     ui.set_clip_rect(area);
-                    let bottom = area.bottom() - if narrow { 62. } else { 56. };
+                    let bottom = content_bottom
+                        - if current_tab == 1 { 146. } else { 0. }
+                        - if current_tab == 3 { 42. } else { 0. }
+                        - 8.;
                     self.toasts.show(ctx, ui, bottom);
                 });
         }

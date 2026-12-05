@@ -41,6 +41,21 @@ function showNotification(msg, isError) {
     d.className = 'notification' + (isError ? ' error' : '');
     d.textContent = msg;
     c.appendChild(d);
+    d.tabIndex = 0;
+    d.setAttribute('role', isError ? 'alert' : 'button');
+    d.setAttribute('aria-label', msg + '. Copy and dismiss.');
+    d.title = 'Copy and dismiss';
+    function dismiss() {
+        fallbackCopy(msg);
+        if (d.parentNode) d.parentNode.removeChild(d);
+    }
+    d.addEventListener('click', dismiss);
+    d.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            dismiss();
+        }
+    });
     setTimeout(function () {
         d.style.animation = 'fadeOut 0.35s forwards';
         setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 350);
@@ -495,6 +510,13 @@ function initChat() {
         body.hidden = !chatOpen;
     };
 
+    var shortcut = document.getElementById('chat-shortcut');
+    if (shortcut) shortcut.addEventListener('click', function () {
+        chatOpen = true;
+        toggle.setAttribute('aria-expanded', 'true');
+        body.hidden = false;
+    });
+
     // Start polling — fallback alongside real-time SSE
     startChatPolling();
 }
@@ -577,6 +599,9 @@ function appendChatMessage(m) {
     var box = document.getElementById('chat-messages');
     var div = document.createElement('div');
     div.className = 'chat-msg';
+    div.tabIndex = 0;
+    div.setAttribute('role', 'button');
+    div.setAttribute('aria-label', 'Copy message');
 
     var hasUser = m.username && m.username.trim();
     div.innerHTML =
@@ -603,6 +628,11 @@ function appendChatMessage(m) {
     div.addEventListener('click', function () {
         var sel = window.getSelection ? window.getSelection().toString() : '';
         if (sel && sel.length > 0) return;
+        doCopy();
+    });
+    div.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
         doCopy();
     });
 
