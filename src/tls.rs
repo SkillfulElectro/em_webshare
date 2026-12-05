@@ -167,17 +167,6 @@ pub struct Identity {
     pub ca: String,
 }
 
-impl Clone for Identity {
-    fn clone(&self) -> Self {
-        Self {
-            tls: self.tls.clone(),
-            chain: self.chain.clone(),
-            key: self.key.clone_key(),
-            ca: self.ca.clone(),
-        }
-    }
-}
-
 pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<Identity> {
     fs::create_dir_all(dir)?;
     let ca = ensure_ca(dir)?;

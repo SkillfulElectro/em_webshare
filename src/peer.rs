@@ -1,4 +1,4 @@
-use crate::share::{transfer_buffer, Entry, Message, Shared};
+use crate::share::{transfer_buffer, Entry, History, Shared};
 use anyhow::{ensure, Context, Result};
 use base64::Engine;
 use reqwest::{header, multipart, Client, Url};
@@ -7,7 +7,6 @@ use rustls::{
     pki_types::{CertificateDer, ServerName, UnixTime},
     DigitallySignedStruct, SignatureScheme,
 };
-use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::bytes::{Buf, Bytes};
@@ -22,12 +21,6 @@ pub struct Peer {
     /// TCP's head-of-line blocking on a lossy wireless link. Only HTTPS rooms
     /// offer it, since HTTP/3 is encrypted by design.
     quic: Option<crate::http3::Client>,
-}
-
-#[derive(Deserialize)]
-pub struct History {
-    pub messages: Vec<Message>,
-    pub total: u64,
 }
 
 #[derive(Debug)]

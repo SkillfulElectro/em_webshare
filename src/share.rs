@@ -242,6 +242,12 @@ pub struct Draft {
     pub message: String,
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct History {
+    pub messages: Vec<Message>,
+    pub total: u64,
+}
+
 pub struct Room {
     dir: TempDir,
     files: RwLock<Catalog>,
@@ -438,12 +444,15 @@ impl Room {
             username: draft.username.trim().to_owned(),
             message: draft.message,
         };
-        let json = serde_json::to_string(&msg)?;
+        if self.events.receiver_count() != 0 {
+            let _ = self
+                .events
+                .send(("chat_message", serde_json::to_string(&msg)?));
+        }
         history.1.push_back(msg);
         if history.1.len() > 500 {
             history.1.pop_front();
         }
-        let _ = self.events.send(("chat_message", json));
         drop(history);
         drop(files);
         self.changes.send_replace(());

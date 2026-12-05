@@ -54,7 +54,7 @@ impl Endpoint {
         self.endpoint.close(0u32.into(), b"room stopped");
     }
 
-    fn configure(&self, identity: &Identity) -> io::Result<()> {
+    pub fn configure(&self, identity: &Identity) -> io::Result<()> {
         // HTTP/3 requires the `h3` ALPN, which `with_single_cert` does not set.
         let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::ring::default_provider(),
@@ -198,13 +198,7 @@ impl Client {
 }
 
 /// Accepts QUIC connections until the endpoint is dropped, running each on its own task.
-pub async fn serve(
-    endpoint: Endpoint,
-    identity: &Identity,
-    service: axum::Router,
-) -> io::Result<()> {
-    endpoint.configure(identity)?;
-    let endpoint = Arc::new(endpoint);
+pub async fn serve(endpoint: Endpoint, service: axum::Router) -> io::Result<()> {
     while let Some(incoming) = endpoint.endpoint.accept().await {
         let service = service.clone();
         tokio::spawn(async move {

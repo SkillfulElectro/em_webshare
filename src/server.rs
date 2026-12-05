@@ -311,7 +311,7 @@ fn routes(api: Api) -> Router {
             get(
                 |State(api): State<Api>, Query(p): Query<Params>| async move {
                     let (total, messages) = api.room.history(p.offset);
-                    Json(serde_json::json!({"messages": messages, "total": total}))
+                    Json(crate::share::History { messages, total })
                 },
             ),
         )
@@ -913,15 +913,14 @@ async fn http3_serves_the_same_room_as_tcp() -> anyhow::Result<()> {
         pem: identity.ca.clone().into(),
         failures: Default::default(),
     });
-    // The chain ends with the room's CA; clone it before moving the identity.
     let ca = identity
         .chain
         .last()
         .expect("chain includes the CA")
         .clone();
     let server_endpoint = endpoint.clone();
-    let server =
-        tokio::spawn(async move { crate::http3::serve(endpoint, &identity, router).await });
+    endpoint.configure(&identity)?;
+    let server = tokio::spawn(crate::http3::serve(endpoint, router));
     // A QUIC client that trusts only the room's own CA.
     let mut roots = rustls::RootCertStore::empty();
     roots.add(ca)?;
@@ -1027,15 +1026,8 @@ async fn native_peer_streams_quic_in_tcp_pinned_rooms() -> anyhow::Result<()> {
                 router.clone().into_make_service_with_connect_info(),
                 axum_server::Handle::new(),
             ));
-            let udp_task = tokio::spawn({
-                let endpoint = endpoint.clone();
-                let identity = if mismatched_quic {
-                    other.clone()
-                } else {
-                    identity.clone()
-                };
-                async move { crate::http3::serve(endpoint, &identity, router).await }
-            });
+            endpoint.configure(if mismatched_quic { &other } else { &identity })?;
+            let udp_task = tokio::spawn(crate::http3::serve(endpoint.clone(), router));
 
             assert!(Peer::connect(&url, "pass", &other.ca, false).await.is_err());
             let peer = Peer::connect(&url, "pass", &identity.ca, false).await?;
@@ -1182,6 +1174,13 @@ pub async fn start(
         .unwrap_or_default()
         .into();
     let quic_port = quic.as_ref().and_then(|endpoint| endpoint.local_port());
+    if let Some(endpoint) = &quic {
+        endpoint.configure(
+            identity
+                .as_ref()
+                .context("HTTP/3 requires a host identity")?,
+        )?;
+    }
     // Browsers are only pointed at HTTP/3 when the selected version includes
     // it; a peer finds the port through `x-emws-quic` in every HTTPS room.
     let browser_h3 = protocol.quic();
@@ -1207,33 +1206,17 @@ pub async fn start(
     let tls = identity
         .as_ref()
         .map(|identity| tcp_tls(identity, protocol));
-    let quic_identity = identity.clone();
-    let quic_router = router.clone();
-    // `Running` keeps the endpoint for shutdown; the task serves from a clone.
     let quic_server = quic.clone();
     let task = tokio::spawn(async move {
         let _foreground = foreground;
         let tcp_fut = async move { serve_tcp(tcp, tls, protocol, service, control).await };
-        let quic = quic_server.map(|endpoint| {
-            let router = quic_router.clone();
-            let identity = quic_identity.clone();
-            async move {
-                match identity {
-                    Some(identity) => crate::http3::serve(endpoint, &identity, router).await,
-                    // QUIC is only bound for HTTPS rooms, which always have one.
-                    None => Ok(()),
-                }
+        if let Some(endpoint) = quic_server {
+            tokio::select! {
+                result = tcp_fut => result,
+                result = crate::http3::serve(endpoint, router) => result,
             }
-        });
-        match quic {
-            // Both listeners share the port; the room ends when either stops.
-            Some(quic) => {
-                tokio::select! {
-                    result = tcp_fut => result,
-                    result = quic => result,
-                }
-            }
-            None => tcp_fut.await,
+        } else {
+            tcp_fut.await
         }
     });
     // Nearby devices see the room's first address and whether it offers

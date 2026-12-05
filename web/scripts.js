@@ -238,8 +238,6 @@ function loadFileList(silent) {
         });
 }
 
-function streamConnected() { return eventSource && eventSource.readyState === EventSource.OPEN; }
-
 var serverUploadItems = Object.create(null);
 
 function handleServerUploadProgress(data) {
@@ -424,10 +422,12 @@ function uploadSingleFile(file, div, done) {
     xhr.send(file);
 }
 
-var eventSource = null, wasConnected = false, reconnectTimer;
+var eventSource = null, wasConnected = false, reconnectTimer, fallbackTimer;
 
 function disconnectSSE() {
     clearTimeout(reconnectTimer);
+    clearTimeout(fallbackTimer);
+    clearTimeout(chatRetryTimer);
     if (eventSource) eventSource.close();
     eventSource = null;
 }
@@ -437,13 +437,24 @@ function connectSSE() {
     if (pwModalActive) return;
     var stream = eventSource = new EventSource('/api/events');
 
+    function pollWhileConnecting() {
+        if (stream !== eventSource) return;
+        loadFileList(true);
+        pollChat();
+        fallbackTimer = setTimeout(pollWhileConnecting, 3000);
+    }
+    fallbackTimer = setTimeout(pollWhileConnecting, 3000);
+
     stream.onopen = function () {
+        if (stream !== eventSource) return;
+        clearTimeout(fallbackTimer);
         if (wasConnected) {
             resetRoomView();
             showNotification('Reconnected');
         } else {
             scheduleFileRefresh();
-            pollChat();
+            if (chatRequest) chatSyncQueued = true;
+            else pollChat();
         }
         wasConnected = true;
     };
@@ -470,16 +481,17 @@ function connectSSE() {
         document.getElementById('download-progress-container').replaceChildren();
         serverUploadItems = Object.create(null);
         disconnectSSE();
-        reconnectTimer = setTimeout(connectSSE, 3000);
+        reconnectTimer = setTimeout(function () {
+            loadFileList(true);
+            pollChat();
+            connectSSE();
+        }, 3000);
     };
-}
-
-function startPolling() {
-    setInterval(function () { if (!streamConnected()) loadFileList(true); }, 3000);
 }
 
 var chatUsername = '';
 var chatOffset = 0, chatTarget = 0, chatRequest = null;
+var chatRetryTimer, chatSyncQueued = false;
 
 try { chatUsername = localStorage.getItem('emwebshare_username') || ''; } catch (e) {}
 
@@ -538,18 +550,13 @@ function initChat() {
         toggle.setAttribute('aria-expanded', 'true');
         body.hidden = false;
     });
-
-    pollChat();
-    setInterval(function () {
-        if (!streamConnected() || chatOffset < chatTarget) pollChat();
-    }, 15000);
 }
 
 function renderIncomingChatMessage(m) {
     if (m.id <= chatOffset) return;
     chatTarget = Math.max(chatTarget, m.id);
     if (m.id === chatOffset + 1) {
-        appendChatMessage(m);
+        appendChatMessages([m]);
         chatOffset = m.id;
     }
     if (chatOffset < chatTarget) pollChat();
@@ -557,9 +564,12 @@ function renderIncomingChatMessage(m) {
 
 function pollChat() {
     if (pwModalActive || chatRequest !== null) return;
+    clearTimeout(chatRetryTimer);
     var generation = roomGeneration;
     var target = chatTarget;
-    chatRequest = fetch('/api/chat/history?offset=' + chatOffset)
+    var offset = chatOffset;
+    var retry = false;
+    chatRequest = fetch('/api/chat/history?offset=' + offset)
         .then(function (r) {
             if (r.status === 401 && generation === roomGeneration) askPassword();
             if (!r.ok) throw new Error('Failed to load chat');
@@ -567,27 +577,36 @@ function pollChat() {
         })
         .then(function (data) {
             if (generation !== roomGeneration) return;
-            for (var m of data.messages) {
-                if (m.id > chatOffset) {
-                    appendChatMessage(m);
-                    chatOffset = m.id;
-                }
+            if (data.total < offset) {
+                resetRoomView();
+                return;
             }
+            var messages = data.messages.filter(function (m) { return m.id > chatOffset; });
+            if (messages.length) appendChatMessages(messages);
             chatOffset = Math.max(chatOffset, data.total);
-        }).catch(function () {}).finally(function () {
+        }).catch(function () { retry = true; }).finally(function () {
             if (generation !== roomGeneration) return;
             chatRequest = null;
-            if (chatTarget > target && chatOffset < chatTarget) pollChat();
+            if (pwModalActive) return;
+            if (chatSyncQueued || (chatTarget > target && chatOffset < chatTarget)) {
+                chatSyncQueued = false;
+                pollChat();
+            } else if (retry || chatOffset < chatTarget) {
+                chatRetryTimer = setTimeout(pollChat, 5000);
+            }
         });
 }
 
 function resetRoomView() {
     roomGeneration++;
+    clearTimeout(chatRetryTimer);
+    chatSyncQueued = false;
     document.getElementById('download-progress-container').replaceChildren();
     serverUploadItems = Object.create(null);
     chatRequest = null;
     chatOffset = chatTarget = 0;
     document.getElementById('chat-messages').replaceChildren();
+    document.getElementById('chat-send-btn').disabled = false;
     currentFilePage = null;
     requestedFilePage = 0;
     document.getElementById('file-pager').hidden = true;
@@ -603,6 +622,7 @@ function sendChatMessage() {
     if (send.disabled || !msg.trim()) return;
     send.disabled = true;
 
+    var generation = roomGeneration;
     var user = chatUsername.trim();
 
     var payload = JSON.stringify({ username: user, message: msg });
@@ -611,15 +631,18 @@ function sendChatMessage() {
         headers: { 'Content-Type': 'application/json' },
         body: payload
     }).then(function (r) {
+        if (generation !== roomGeneration) return;
+        if (r.status === 401) { askPassword(); return; }
         if (!r.ok) throw new Error('Send failed');
         if (input.value === msg) { input.value = ''; autoResizeChatInput(input); }
     }).catch(function () {
-        showNotification('Failed to send message', true);
-    }).finally(function () { send.disabled = false; });
+        if (generation === roomGeneration) showNotification('Failed to send message', true);
+    }).finally(function () {
+        if (generation === roomGeneration) send.disabled = false;
+    });
 }
 
-function appendChatMessage(m) {
-    var box = document.getElementById('chat-messages');
+function chatBubble(m) {
     var div = document.createElement('div');
     div.className = 'chat-msg';
     div.tabIndex = 0;
@@ -653,9 +676,15 @@ function appendChatMessage(m) {
         doCopy();
     });
 
+    return div;
+}
+
+function appendChatMessages(messages) {
+    var box = document.getElementById('chat-messages');
     var follow = box.scrollHeight - box.clientHeight - box.scrollTop < 32;
-    box.appendChild(div);
-    while (box.children.length > 300) box.removeChild(box.firstChild);
+    var visible = messages.slice(-300);
+    while (box.children.length + visible.length > 300) box.removeChild(box.firstChild);
+    box.append(...visible.map(chatBubble));
     if (follow) box.scrollTop = box.scrollHeight;
 }
 
@@ -667,9 +696,8 @@ document.addEventListener('DOMContentLoaded', function () {
         .catch(function () {});
     loadFileList(false);
     connectSSE();
-    startPolling();
     initChat();
-
+    pollChat();
 
     document.getElementById('refresh-btn').onclick = function () { loadFileList(false); };
     function turnPage(delta) {

@@ -1168,9 +1168,18 @@ pub fn copy_text(ui: &egui::Ui, text: &str) {
     }
 }
 
-/// The name field sits above the message box, and the send control is an icon.
-pub fn composer(ui: &mut egui::Ui, username: &mut String, draft: &mut String, ready: bool) -> bool {
-    text_field(
+pub struct ComposerResponse {
+    pub name_changed: bool,
+    pub send: bool,
+}
+
+pub fn composer(
+    ui: &mut egui::Ui,
+    username: &mut String,
+    draft: &mut String,
+    ready: bool,
+) -> ComposerResponse {
+    let name = text_field(
         ui,
         "chat-name",
         egui::TextEdit::singleline(username)
@@ -1208,7 +1217,10 @@ pub fn composer(ui: &mut egui::Ui, username: &mut String, draft: &mut String, re
         )
         .clicked();
     });
-    send
+    ComposerResponse {
+        name_changed: name.changed(),
+        send,
+    }
 }
 
 /// The window title bar for desktop platforms. It is painted in the app's own

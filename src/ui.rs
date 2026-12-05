@@ -84,7 +84,7 @@ pub struct Dashboard {
     port: String,
     password: String,
     message: String,
-    username: String,
+    settings_dirty: bool,
     tab: usize,
     tab_since: f64,
     tab_seen: usize,
@@ -118,7 +118,6 @@ impl Dashboard {
                 format!("Could not read host settings: {e}"),
             ),
         };
-        let username = settings.username.clone();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -140,7 +139,7 @@ impl Dashboard {
         Ok(Self {
             logo,
             sponsors,
-            peer: crate::peer_ui::Connections::new(&dir),
+            peer: crate::peer_ui::Connections::new(&dir, &runtime, cc.egui_ctx.clone()),
             page: 0,
             confirm_rotation: false,
             updates,
@@ -158,7 +157,7 @@ impl Dashboard {
             port: settings.port.to_string(),
             password: String::new(),
             message: String::new(),
-            username,
+            settings_dirty: false,
             tab: 0,
             tab_since: f64::NEG_INFINITY,
             tab_seen: 0,
@@ -229,6 +228,7 @@ impl Dashboard {
                 .changed()
                 {
                     if let Ok(port) = self.port.parse() {
+                        self.settings_dirty |= self.settings.port != port;
                         self.settings.port = port;
                     }
                 }
@@ -247,6 +247,7 @@ impl Dashboard {
             });
         });
         if switch(ui, &mut self.settings.https, "Use HTTPS").changed() {
+            self.settings_dirty = true;
             // HTTP/2 and HTTP/3 need TLS, so turning HTTPS off must not leave a
             // version selected that a browser cannot use on a plain room.
             let fallback = self.settings.protocol.sanitized(self.settings.https);
@@ -272,6 +273,7 @@ impl Dashboard {
                             ui.selectable_value(&mut self.settings.protocol, protocol, label)
                         })
                         .inner;
+                    self.settings_dirty |= response.changed();
                     if !available {
                         response.on_disabled_hover_text("This version requires HTTPS");
                     } else if protocol == Protocol::Http3 {
@@ -437,7 +439,7 @@ impl Dashboard {
         let pages = files.len().div_ceil(PAGE_SIZE);
         self.page = self.page.min(pages - 1);
         ui.horizontal_wrapped(|ui| {
-            switch(ui, &mut self.settings.compact, "Compact view");
+            self.settings_dirty |= switch(ui, &mut self.settings.compact, "Compact view").changed();
             if pages > 1 {
                 widgets::pager(ui, &mut self.page, pages);
             }
@@ -571,9 +573,11 @@ impl Dashboard {
     }
 
     fn composer(&mut self, ui: &mut egui::Ui) {
-        if widgets::composer(ui, &mut self.username, &mut self.message, true) {
+        let composer = widgets::composer(ui, &mut self.settings.username, &mut self.message, true);
+        self.settings_dirty |= composer.name_changed;
+        if composer.send {
             match self.docs.room.post(Draft {
-                username: self.username.clone(),
+                username: self.settings.username.clone(),
                 message: self.message.clone(),
             }) {
                 Ok(()) => self.message.clear(),
@@ -596,7 +600,6 @@ impl eframe::App for Dashboard {
         }
         #[cfg(target_os = "android")]
         let _ = widgets::take_keyboard_field(ctx);
-        let before = self.settings.clone();
         self.updates.poll();
         self.peer.poll();
         let startup = self.starting.as_ref().and_then(|rx| match rx.try_recv() {
@@ -883,8 +886,7 @@ impl eframe::App for Dashboard {
                 let _ = crate::android_host::copy_text(&text);
             }
         }
-        self.settings.username = self.username.clone();
-        if before != self.settings {
+        if std::mem::take(&mut self.settings_dirty) {
             if let Err(e) = self.settings.save(&self.dir) {
                 self.notice = format!("Could not save host settings: {e}");
             }

@@ -1,6 +1,6 @@
 use crate::{
-    peer::{History, Peer},
-    share::{Entry, Message, Shared},
+    peer::Peer,
+    share::{Entry, History, Message, Shared},
     widgets,
 };
 use eframe::egui;
@@ -79,7 +79,7 @@ pub struct Connections {
 }
 
 impl Connections {
-    pub fn new(dir: &Path) -> Self {
+    pub fn new(dir: &Path, rt: &Runtime, ctx: egui::Context) -> Self {
         let saved_path = dir.join("saved-rooms.json");
         let (saved, saved_notice) = match load_rooms(&saved_path) {
             Ok(rooms) => (rooms, String::new()),
@@ -91,7 +91,7 @@ impl Connections {
             saved,
             saved_path,
             saved_notice,
-            discovery: crate::discovery::Discovery::listen().ok(),
+            discovery: crate::discovery::Discovery::listen(rt, move || ctx.request_repaint()).ok(),
         }
     }
 
@@ -226,21 +226,17 @@ impl Connections {
     }
 
     pub fn show_nearby(&mut self, ui: &mut egui::Ui) {
-        let hosts = self
-            .discovery
-            .as_ref()
-            .map(|d| d.hosts())
-            .unwrap_or_default();
+        let hosts = self.discovery.as_ref().and_then(|d| d.hosts());
         let mut chosen = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.;
             ui.label("Nearby");
+            let Some(hosts) = hosts else {
+                ui.weak("Discovery unavailable");
+                return;
+            };
             if hosts.is_empty() {
-                ui.weak(if self.discovery.is_some() {
-                    "No rooms found"
-                } else {
-                    "Discovery unavailable"
-                });
+                ui.weak("No rooms found");
                 return;
             }
             egui::ScrollArea::horizontal()
@@ -250,7 +246,7 @@ impl Connections {
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for host in hosts {
+                        for host in hosts.iter() {
                             ui.push_id(&host.address, |ui| {
                                 let label = if host.quic {
                                     format!("{} · HTTP/3", host.name)
@@ -281,22 +277,18 @@ impl Connections {
         }
     }
 
-    /// Keep discovery fresh even while a peer session is connected.
     pub fn repaint_after(&self, visible: bool) -> Option<Duration> {
         if !visible {
             return None;
         }
-        let discovery = self.discovery.as_ref().map(|_| Duration::from_secs(1));
-        let history = self
-            .sessions
+        self.sessions
             .get(self.active)
             .filter(|session| session.peer.is_some())
             .filter(|session| session.pending_history.is_none())
             .map(|session| match session.last_poll {
                 Some(last) => Duration::from_secs(3).saturating_sub(last.elapsed()),
                 None => Duration::ZERO,
-            });
-        discovery.into_iter().chain(history).min()
+            })
     }
 }
 
@@ -323,10 +315,17 @@ impl Connection {
             match rx.try_recv() {
                 Ok(Ok(history)) => {
                     self.pending_history = None;
-                    self.cursor = history.total;
-                    self.messages.extend(history.messages);
-                    self.messages
-                        .drain(..self.messages.len().saturating_sub(500));
+                    if history.total < self.cursor {
+                        // A restarted host answers the old offset with an empty page.
+                        self.messages.clear();
+                        self.cursor = 0;
+                        self.last_poll = None;
+                    } else {
+                        self.cursor = history.total;
+                        self.messages.extend(history.messages);
+                        self.messages
+                            .drain(..self.messages.len().saturating_sub(500));
+                    }
                 }
                 Ok(Err(error)) => {
                     self.pending_history = None;
@@ -585,7 +584,9 @@ impl Connection {
             &mut self.username,
             &mut self.draft,
             self.pending.is_none(),
-        ) {
+        )
+        .send
+        {
             let (p, name, msg) = (peer.clone(), self.username.clone(), self.draft.clone());
             self.run(ui.ctx(), rt, async move {
                 p.post(&name, &msg).await?;
@@ -608,6 +609,33 @@ impl Connection {
             });
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn restarted_host_reloads_chat_from_the_beginning() {
+    let (tx, rx) = oneshot::channel();
+    let mut session = Connection {
+        cursor: 7,
+        messages: vec![Message {
+            id: 7,
+            username: String::new(),
+            time: String::new(),
+            message: "Old room".into(),
+        }],
+        pending_history: Some(rx),
+        last_poll: Some(Instant::now()),
+        ..Connection::default()
+    };
+    assert!(tx
+        .send(Ok(History {
+            total: 2,
+            messages: vec![]
+        }))
+        .is_ok());
+    session.poll();
+    assert_eq!(session.cursor, 0);
+    assert!(session.messages.is_empty() && session.last_poll.is_none());
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const scripts = readFileSync(resolve(__dirname, '../../web/scripts.js'), 'utf8');
 
-function room() {
+function room({ renderChat = false } = {}) {
     const elements = new Map();
     const timers = new Map();
     const requests = [];
@@ -52,7 +52,7 @@ function room() {
         }
     });
     vm.runInContext(scripts, context);
-    context.appendChatMessage = message => messages.push(message.id);
+    if (!renderChat) context.appendChatMessages = batch => messages.push(...batch.map(message => message.id));
     context.renderFileList = page => pages.push(page.page);
     return { context, elements, timers, requests, streams, messages, pages };
 }
@@ -86,6 +86,42 @@ test('a room reset ignores older history and clears the file pager immediately',
     assert.deepEqual(messages, [1, 2]);
 });
 
+test('opening SSE catches up even when the initial history request is still running', async () => {
+    const { context, requests, messages, streams, timers } = room();
+    context.pollChat();
+    context.connectSSE();
+    streams[0].onopen();
+    requests[0].reply(chat(1));
+    await settle();
+    assert.equal(requests[1].url, '/api/chat/history?offset=1');
+    requests[1].reply(chat(2));
+    await settle();
+    assert.deepEqual(messages, [1, 2]);
+    // Run the single file refresh queued on open. An idle stream needs no timer.
+    assert.equal(timers.size, 1);
+    const [[id, refresh]] = timers;
+    timers.delete(id);
+    refresh();
+    requests[2].reply({ page: 0 });
+    await settle();
+    assert.equal(timers.size, 0);
+});
+
+test('a failed history request retries without waiting for another message', async () => {
+    const { context, requests, messages, timers } = room();
+    context.pollChat();
+    requests[0].reply(null, 503);
+    await settle();
+    assert.equal(timers.size, 1);
+    const [[id, retry]] = timers;
+    timers.delete(id);
+    retry();
+    requests[1].reply(chat(1));
+    await settle();
+    assert.deepEqual(messages, [1]);
+    assert.equal(timers.size, 0);
+});
+
 test('a page change during a refresh renders only the requested page', async () => {
     const { context, requests, pages } = room();
     context.loadFileList(true);
@@ -97,6 +133,40 @@ test('a page change during a refresh renders only the requested page', async () 
     requests[1].reply({ page: 1 });
     await settle();
     assert.deepEqual(pages, [1]);
+});
+
+test('catch-up renders only the retained bubbles, in order, without moving a reader', async () => {
+    const { context, requests } = room({ renderChat: true });
+    const box = context.document.getElementById('chat-messages');
+    Object.assign(box, { scrollHeight: 400, clientHeight: 100, scrollTop: 30 });
+    context.pollChat();
+    const messages = Array.from({ length: 500 }, (_, i) => ({ id: i + 1, message: 'chat:' + (i + 1) }));
+    requests[0].reply({ total: 500, messages });
+    await settle();
+    assert.equal(box.children.length, 300);
+    assert.match(box.children[0].innerHTML, /chat:201</);
+    assert.match(box.children[299].innerHTML, /chat:500</);
+    assert.equal(box.scrollTop, 30);
+    assert.equal(context.chatOffset, 500);
+});
+
+test('an old send completion cannot clear a draft in a new room', async () => {
+    const { context, requests } = room();
+    const field = context.document.getElementById('chat-input');
+    field.value = 'hello';
+    context.sendChatMessage();
+    context.resetRoomView();
+    context.sendChatMessage();
+    const send = context.document.getElementById('chat-send-btn');
+    assert.equal(requests[2].url, '/api/chat');
+    requests[0].reply(null, 201);
+    await settle();
+    assert.equal(field.value, 'hello');
+    assert.equal(send.disabled, true);
+    requests[2].reply(null, 201);
+    await settle();
+    assert.equal(field.value, '');
+    assert.equal(send.disabled, false);
 });
 
 test('the login dialog cancels a scheduled stream reconnect', async () => {

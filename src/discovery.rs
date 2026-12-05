@@ -2,23 +2,15 @@
 //! list nearby rooms. A beacon carries only what the host screen already shows:
 //! its address, whether it uses HTTPS, and whether it offers HTTP/3. It never
 //! carries the room password or any file name.
-//!
-//! Both halves use plain threads rather than the async runtime: the list is
-//! created while building the window, before any runtime is running, so a
-//! `tokio::spawn` there would panic.
-use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     io,
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, OnceLock,
-    },
-    thread,
-    time::{Duration, Instant},
+    net::{Ipv4Addr, SocketAddrV4, UdpSocket},
+    sync::{Arc, OnceLock},
+    time::Duration,
 };
+use tokio::{runtime::Runtime, sync::watch, time::Instant};
 
 /// The port every EMWebShare host listens on for beacons.
 const DISCOVERY_PORT: u16 = 37771;
@@ -72,61 +64,111 @@ pub struct Host {
     pub quic: bool,
 }
 
-type Entries = HashMap<String, (Host, Instant)>;
+#[derive(Default)]
+struct Nearby(HashMap<String, (Host, Instant)>);
+
+impl Nearby {
+    fn observe(&mut self, host: Host, now: Instant) -> bool {
+        if let Some((previous, deadline)) = self.0.get_mut(&host.address) {
+            *deadline = now + ALIVE_FOR;
+            if *previous == host {
+                return false;
+            }
+            *previous = host;
+        } else {
+            self.0.insert(host.address.clone(), (host, now + ALIVE_FOR));
+        }
+        true
+    }
+
+    fn expire(&mut self, now: Instant) -> bool {
+        let before = self.0.len();
+        self.0.retain(|_, (_, deadline)| *deadline > now);
+        self.0.len() != before
+    }
+
+    fn next_expiry(&self) -> Option<Instant> {
+        self.0.values().map(|(_, deadline)| *deadline).min()
+    }
+
+    fn snapshot(&self) -> Arc<[Host]> {
+        let mut live: Vec<_> = self.0.values().map(|(host, _)| host.clone()).collect();
+        live.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.address.cmp(&b.address)));
+        live.into()
+    }
+}
 
 /// The nearby hosts known to this device, shared by the listener and the UI.
-#[derive(Clone, Default)]
 pub struct Discovery {
-    hosts: Arc<Mutex<Entries>>,
+    hosts: watch::Receiver<Arc<[Host]>>,
+    listener: tokio::task::JoinHandle<()>,
 }
 
 impl Discovery {
     /// Starts listening for beacons. A failure simply leaves the list empty and
     /// rooms are still reachable by their typed address.
-    pub fn listen() -> io::Result<Self> {
+    pub fn listen(rt: &Runtime, changed: impl Fn() + Send + 'static) -> io::Result<Self> {
         let socket = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT))?;
-        socket.set_broadcast(true)?;
-        // A short timeout keeps the thread interruptible at shutdown.
-        socket.set_read_timeout(Some(Duration::from_millis(500)))?;
-        let discovery = Self::default();
-        let hosts = Arc::downgrade(&discovery.hosts);
-        thread::Builder::new()
-            .name("emws-discovery".into())
-            .spawn(move || {
-                let mut buffer = [0u8; 1024];
-                while hosts.strong_count() > 0 {
-                    let Ok((len, _)) = socket.recv_from(&mut buffer) else {
-                        continue;
-                    };
-                    let Ok(beacon) = serde_json::from_slice::<Beacon>(&buffer[..len]) else {
-                        continue;
-                    };
-                    let Some(host) = beacon.into_remote_host() else {
-                        continue;
-                    };
-                    let Some(hosts) = hosts.upgrade() else { break };
-                    hosts
-                        .lock()
-                        .insert(host.address.clone(), (host, Instant::now()));
+        socket.set_nonblocking(true)?;
+        let _enter = rt.enter();
+        let socket = tokio::net::UdpSocket::from_std(socket)?;
+        let (tx, hosts) = watch::channel::<Arc<[Host]>>(Arc::from([]));
+        let listener = rt.spawn(async move {
+            let mut nearby = Nearby::default();
+            // Receive a whole UDP datagram on Windows too; oversized beacons are ignored.
+            let mut buffer = vec![0u8; u16::MAX as usize];
+            loop {
+                let receive = socket.recv_from(&mut buffer);
+                let packet = match nearby.next_expiry() {
+                    Some(deadline) => tokio::time::timeout_at(deadline, receive).await.ok(),
+                    None => Some(receive.await),
+                };
+                let now = Instant::now();
+                let mut dirty = nearby.expire(now);
+                match packet {
+                    Some(Ok((len, _))) if len <= 1024 => {
+                        if let Some(host) = serde_json::from_slice::<Beacon>(&buffer[..len])
+                            .ok()
+                            .and_then(Beacon::into_remote_host)
+                        {
+                            dirty |= nearby.observe(host, now);
+                        }
+                    }
+                    Some(Err(e)) if e.kind() == io::ErrorKind::Interrupted => (),
+                    Some(Err(_)) => break,
+                    Some(Ok(_)) | None => (),
                 }
-            })?;
-        Ok(discovery)
+                if dirty {
+                    tx.send_replace(nearby.snapshot());
+                    changed();
+                }
+            }
+            drop(tx);
+            changed();
+        });
+        Ok(Self { hosts, listener })
     }
 
     /// Recently announced hosts, in a stable order across beacon refreshes.
-    pub fn hosts(&self) -> Vec<Host> {
-        let mut hosts = self.hosts.lock();
-        hosts.retain(|_, (_, seen)| seen.elapsed() < ALIVE_FOR);
-        let mut live: Vec<Host> = hosts.values().map(|(host, _)| host.clone()).collect();
-        live.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.address.cmp(&b.address)));
-        live
+    pub fn hosts(&self) -> Option<Arc<[Host]>> {
+        if self.hosts.has_changed().is_err() {
+            None
+        } else {
+            Some(self.hosts.borrow().clone())
+        }
+    }
+}
+
+impl Drop for Discovery {
+    fn drop(&mut self) {
+        self.listener.abort();
     }
 }
 
 /// Announces a room while it runs. Sending failures are ignored: a network
 /// without broadcast still leaves the room reachable by its address.
 pub struct Announce {
-    stop: Arc<AtomicBool>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl Announce {
@@ -142,36 +184,22 @@ impl Announce {
         let payload = serde_json::to_vec(&beacon)?;
         let socket = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))?;
         socket.set_broadcast(true)?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let running = stop.clone();
-        thread::Builder::new()
-            .name("emws-announce".into())
-            .spawn(move || {
-                // The local broadcast address reaches every host on the same
-                // Wi-Fi or Ethernet segment.
-                let target = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::BROADCAST, DISCOVERY_PORT));
-                // One packet arrives at once, so the list fills without waiting.
-                let _ = socket.send_to(&payload, target);
-                // Short sleeps let a shuttered room stop announcing promptly
-                // instead of holding the socket for the whole interval.
-                let mut waited = Duration::ZERO;
-                while !running.load(Ordering::Relaxed) {
-                    thread::sleep(Duration::from_millis(250));
-                    waited += Duration::from_millis(250);
-                    if waited < EVERY || running.load(Ordering::Relaxed) {
-                        continue;
-                    }
-                    waited = Duration::ZERO;
-                    let _ = socket.send_to(&payload, target);
-                }
-            })?;
-        Ok(Self { stop })
+        socket.set_nonblocking(true)?;
+        let socket = tokio::net::UdpSocket::from_std(socket)?;
+        let target = SocketAddrV4::new(Ipv4Addr::BROADCAST, DISCOVERY_PORT);
+        let task = tokio::spawn(async move {
+            loop {
+                let _ = socket.send_to(&payload, target).await;
+                tokio::time::sleep(EVERY).await;
+            }
+        });
+        Ok(Self { task })
     }
 }
 
 impl Drop for Announce {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.task.abort();
     }
 }
 
@@ -243,20 +271,25 @@ mod tests {
     }
 
     #[test]
-    fn stale_hosts_leave_the_list() {
-        let discovery = Discovery::default();
-        discovery.hosts.lock().insert(
-            "http://192.168.1.10:8000".into(),
-            (
-                Host {
-                    name: "Phone".into(),
-                    address: "http://192.168.1.10:8000".into(),
-                    https: false,
-                    quic: false,
-                },
-                Instant::now() - ALIVE_FOR - Duration::from_secs(1),
-            ),
-        );
-        assert!(discovery.hosts().is_empty());
+    fn repeat_beacons_extend_lifetime_without_changing_the_list() {
+        let mut nearby = Nearby::default();
+        let mut host = Host {
+            name: "Phone".into(),
+            address: "http://192.0.2.1:8000".into(),
+            https: false,
+            quic: false,
+        };
+        let now = Instant::now();
+        assert_eq!(nearby.next_expiry(), None);
+        assert!(nearby.observe(host.clone(), now));
+        assert!(!nearby.observe(host.clone(), now + EVERY));
+        assert!(!nearby.expire(now + ALIVE_FOR));
+        host.name = "Other name".into();
+        assert!(nearby.observe(host.clone(), now + ALIVE_FOR));
+        assert_eq!(&*nearby.snapshot(), &[host]);
+        let expiry = now + ALIVE_FOR * 2;
+        assert_eq!(nearby.next_expiry(), Some(expiry));
+        assert!(nearby.expire(expiry));
+        assert_eq!(nearby.next_expiry(), None);
     }
 }
