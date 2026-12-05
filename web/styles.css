@@ -6,6 +6,10 @@
 }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* Standard short transitions; layout itself never animates, so controls sit
+   in their final place from the first painted frame. */
+button, .download-btn, .card, a { transition: background-color .13s ease, border-color .13s ease, color .13s ease; }
+img { display: block; }
 body, h1, h2, p, ul { margin: 0; }
 .container {
     max-width: 64rem;
@@ -24,17 +28,21 @@ h1 { font-size: clamp(1.6rem, 4vw, 2rem); }
 h2, #chat-toggle-title { font-size: 1.35rem; font-weight: 700; }
 .eyebrow { display: block; color: var(--focus); font-size: .8rem; font-weight: 650; letter-spacing: .035em; }
 .eyebrow + h2, #chat-toggle-title { margin-top: .25rem; }
-.sponsor-card { display: flex; align-items: center; gap: .65rem; width: 100%; height: 94px; margin-bottom: 1rem; padding: 10px; border-radius: 12px; overflow: hidden; }
-.sponsor-link { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; height: 72px; color: var(--ink); text-decoration: none; border-radius: 8px; }
+/* The sponsor row keeps one fixed height whatever the campaign says. Its
+   padding must beat `.card`'s, which is declared later in this file. */
+.card.sponsor-card { display: flex; align-items: center; gap: .65rem; width: 100%; height: 96px; margin-bottom: 1rem; padding: 10px; border-radius: 12px; overflow: hidden; }
+.sponsor-link { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; align-self: stretch; color: var(--ink); text-decoration: none; border-radius: 8px; padding-inline: 6px; }
 .sponsor-link:hover { background: var(--hover); }
 .sponsor-link > img { flex: 0 0 72px; width: 72px; height: 40px; object-fit: contain; border-radius: 8px; }
-.sponsor-copy { display: grid; grid-template-rows: repeat(3, 18px); align-items: center; min-width: 0; flex: 1; }
-#sponsor-title, #sponsor-message, .sponsor-eyebrow { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#sponsor-title { font-size: 1rem; }
-#sponsor-message { color: var(--muted); font-size: .8rem; }
-.sponsor-eyebrow { color: var(--focus); font-size: .68rem; font-weight: 650; letter-spacing: .035em; text-transform: uppercase; }
+.sponsor-copy { display: grid; grid-template-rows: 22px 20px 18px; align-content: center; min-width: 0; flex: 1 1 auto; }
+#sponsor-title, #sponsor-message, .sponsor-eyebrow { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Explicit line heights fit inside the grid rows above, so text can never be
+   clipped by the fixed card height. */
+#sponsor-title { font-size: .95rem; line-height: 22px; }
+#sponsor-message { color: var(--muted); font-size: .8rem; line-height: 20px; }
+.sponsor-eyebrow { color: var(--focus); font-size: .68rem; line-height: 18px; font-weight: 650; letter-spacing: .035em; text-transform: uppercase; }
 .sponsor-tools { display: flex; flex: 0 0 auto; gap: 4px; }
-.sponsor-card .icon-btn { width: 36px; min-width: 36px; min-height: 36px; }
+.card.sponsor-card .icon-btn { width: 36px; min-width: 36px; min-height: 36px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 header nav a { padding: .55rem .7rem; color: var(--focus); text-underline-offset: .2em; }
 .combined-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
@@ -81,7 +89,20 @@ input:not([type=file]), textarea {
 .chat-time, .chat-anon, #drop-area p { color: var(--muted); }
 .empty-msg { padding: 1rem; border: 1px dashed var(--line); border-radius: 8px; }
 .list-container, #file-pager, .progress-item { margin-bottom: .75rem; }
-.download-item, #queued-files li { justify-content: space-between; gap: .75rem; padding: .75rem 0; border-bottom: 1px solid var(--line); }
+.download-item, #queued-files li { gap: .75rem; padding: .75rem 0; border-bottom: 1px solid var(--line); }
+#queued-files li { justify-content: space-between; }
+/* A file row is assembled in one insert, with every part already at its final
+   size: a fixed badge, an elastic name column and a fixed button. Nothing can
+   reflow or pop in after the list is painted. */
+.download-item { display: flex; align-items: center; justify-content: flex-start; }
+.file-badge {
+    flex: 0 0 40px; display: inline-flex; align-items: center; justify-content: center;
+    width: 40px; height: 40px; border-radius: 9px;
+    background: var(--raised); border: 1px solid var(--line);
+    color: var(--focus); font-size: .62rem; font-weight: 700; letter-spacing: .02em;
+    overflow: hidden;
+}
+.download-item .download-btn { flex: 0 0 auto; }
 .file-info { display: grid; gap: .15rem; flex: 1; }
 .file-name, #queued-files li span, .progress-info > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-name { display: block; font-weight: 600; }
@@ -138,6 +159,20 @@ input:not([type=file]), textarea {
 .notification button { border: 0; background: transparent; box-shadow: none; }
 .notification-copy { min-width: 0; padding: .45rem .5rem !important; overflow-wrap: anywhere; text-align: left !important; font-weight: 400 !important; }
 .notification-close { flex: 0 0 36px; width: 36px; min-width: 36px !important; min-height: 36px !important; padding: 0 !important; color: var(--muted); font-size: 1.4rem !important; }
+@media (max-width: 480px) {
+    /* Keep real room for the sponsor text on small phones without shrinking
+       the tap targets of its sound and refresh controls. */
+    .sponsor-link > img { flex-basis: 44px; width: 44px; height: 30px; }
+    .card.sponsor-card { gap: .4rem; }
+    /* Two wrapped lines keep the campaign message readable instead of
+       reducing it to an ellipsis on a narrow screen. */
+    .sponsor-copy { grid-template-rows: 22px auto 18px; }
+    #sponsor-message {
+        white-space: normal; overflow-wrap: anywhere; line-height: 16px;
+        display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    }
+    .sponsor-eyebrow { font-size: .62rem; letter-spacing: .01em; line-height: 18px; }
+}
 @media (max-width: 680px) {
     .combined-layout { grid-template-columns: minmax(0, 1fr); }
     header { align-items: start; }
@@ -151,6 +186,8 @@ input:not([type=file]), textarea {
 @media (pointer: coarse) {
     button, .download-btn, input:not([type=file]), textarea { min-height: 48px; }
     button, .download-btn { min-width: 48px; }
+    /* Keep the sponsor controls comfortably tappable on touch screens. */
+    .card.sponsor-card .icon-btn { width: 40px; min-width: 40px; min-height: 40px; }
     header nav a { display: inline-flex; align-items: center; min-height: 48px; }
 }
 @media (prefers-reduced-motion: reduce) {

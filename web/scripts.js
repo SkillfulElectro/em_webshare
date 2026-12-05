@@ -158,6 +158,15 @@ function askPassword() { showPasswordModal(function () { loadFileList(false); })
 
 var currentFilePage = null, requestedFilePage = 0, roomGeneration = 0;
 
+// A fixed-size badge, not an image: it has its final size the moment the row
+// is inserted, so nothing reflows or pops in when a file list arrives.
+function fileBadge(name) {
+    var dot = name.lastIndexOf('.');
+    var ext = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1) : '';
+    var label = /^[A-Za-z0-9]{1,4}$/.test(ext) ? ext.toUpperCase() : '';
+    return '<span class="file-badge" aria-hidden="true">' + escapeHtml(label) + '</span>';
+}
+
 function renderFileList(result) {
     var previous = currentFilePage;
     currentFilePage = result;
@@ -175,7 +184,7 @@ function renderFileList(result) {
 
     document.getElementById('download-list').innerHTML = result.files.map(function (file) {
         var name = escapeHtml(file.name);
-        return '<div class="download-item"><div class="file-info">' +
+        return '<div class="download-item">' + fileBadge(file.name) + '<div class="file-info">' +
             '<span class="file-name" title="' + name + '">' + name + '</span>' +
             '<span class="file-size">' + formatSize(file.size) + '</span></div>' +
             '<a class="download-btn" aria-label="Download ' + name + '" download="' + name +

@@ -93,6 +93,10 @@ pub struct Dashboard {
     message: String,
     username: String,
     tab: usize,
+    /// When the visible page last changed, for the short fade-in.
+    tab_since: f64,
+    /// The page that `tab_since` refers to.
+    tab_seen: usize,
     notice: String,
     toasts: crate::toast::Toasts,
     history: Vec<crate::share::Message>,
@@ -153,6 +157,8 @@ impl Dashboard {
             message: String::new(),
             username: username,
             tab: 0,
+            tab_since: f64::NEG_INFINITY,
+            tab_seen: 0,
             settings,
             notice,
             toasts: crate::toast::Toasts::default(),
@@ -433,6 +439,9 @@ impl Dashboard {
                 let mut save = false;
                 let mut remove = false;
                 ui.horizontal_wrapped(|ui| {
+                    if !self.settings.compact {
+                        widgets::file_badge(ui, &f.name);
+                    }
                     ui.vertical(|ui| {
                         ui.set_max_width((ui.available_width() - 12.).max(120.));
                         ui.add(egui::Label::new(RichText::new(&f.name).strong()).wrap());
@@ -477,15 +486,22 @@ impl Dashboard {
             });
             ui.add(egui::Label::new(&self.updates.status).truncate());
         });
-        ui.allocate_ui(egui::vec2(ui.available_width(), 24.), |ui| {
-            if self.updates.available.is_some() {
-                ui.label(
-                    RichText::new("A newer version is ready. Download it from the release page.")
-                        .color(PRIMARY)
-                        .strong(),
-                );
-            }
-        });
+        // One fixed slot for the release notice. Text is measured and elided
+        // inside it, so a notice can neither be clipped nor move the controls
+        // below it.
+        let (notice_rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.), egui::Sense::hover());
+        if self.updates.available.is_some() {
+            let text = "A newer version is ready. Download it from the release page.";
+            let galley = ui.painter().layout_no_wrap(
+                crate::widgets::elide_text(ui.painter(), text, 15., notice_rect.width()),
+                egui::FontId::proportional(15.),
+                PRIMARY,
+            );
+            let y = notice_rect.center().y - galley.size().y / 2.;
+            ui.painter()
+                .galley(egui::pos2(notice_rect.left(), y), galley, PRIMARY);
+        }
         let release_url = self.updates.release_url();
         ui.horizontal(|ui| {
             ui.set_min_height(38.);
@@ -652,13 +668,12 @@ impl eframe::App for Dashboard {
             ];
             let clicked = if vertical {
                 let mut clicked = None;
+                let width = ui.available_width();
                 for (index, (label, selected)) in items.iter().enumerate() {
-                    if ui
-                        .add_sized([144., 44.], egui::SelectableLabel::new(*selected, *label))
-                        .clicked()
-                    {
+                    if widgets::nav_item(ui, *label, *selected, width) {
                         clicked = Some(index);
                     }
+                    ui.add_space(2.);
                 }
                 clicked
             } else {
@@ -681,7 +696,11 @@ impl eframe::App for Dashboard {
                     if !narrow {
                         egui::SidePanel::left("navigation")
                             .exact_width(164.)
-                            .frame(egui::Frame::NONE.fill(widgets::SURFACE))
+                            .frame(
+                                egui::Frame::NONE
+                                    .fill(widgets::SURFACE)
+                                    .inner_margin(egui::Margin::symmetric(10, 0)),
+                            )
                             .show_inside(ui, |ui| {
                                 ui.add_space(18.);
                                 ui.horizontal(|ui| {
@@ -699,9 +718,6 @@ impl eframe::App for Dashboard {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::NONE)
                         .show_inside(ui, |ui| {
-                            // Navigation is already laid out: render its newly
-                            // selected page now, not one repaint later.
-                            let current_tab = self.tab;
                             if narrow {
                                 egui::TopBottomPanel::bottom("navigation")
                                     .exact_height(58.)
@@ -711,6 +727,10 @@ impl eframe::App for Dashboard {
                                         navigation(ui, &mut self.tab, false);
                                     });
                             }
+                            // Read the selection *after* the navigation is laid
+                            // out, so a tap renders its page in this same frame
+                            // instead of one repaint later.
+                            let current_tab = self.tab;
                             if current_tab == 3 {
                                 egui::TopBottomPanel::bottom("nearby-peers")
                                     .exact_height(42.)
@@ -735,6 +755,34 @@ impl eframe::App for Dashboard {
                             }
                             egui::CentralPanel::default().show_inside(ui, |ui| {
                                 content_bottom = ui.max_rect().bottom();
+                                // Page-change fade: paint opacity only. The
+                                // new page is dimmed on its very first frame
+                                // and nothing is moved, resized or slid in.
+                                let now = ctx.input(|i| i.time);
+                                if current_tab != self.tab_seen {
+                                    self.tab_seen = current_tab;
+                                    self.tab_since = now;
+                                }
+                                let fade = if cfg!(test) {
+                                    1.0
+                                } else {
+                                    let age = now - self.tab_since;
+                                    if age >= 0.13 {
+                                        // Exactly 1.0, so the frame loop stops
+                                        // instead of chasing a rounding error.
+                                        1.0
+                                    } else {
+                                        let t = (age as f32 / 0.13).clamp(0., 1.);
+                                        let eased = 1. - (1. - t) * (1. - t);
+                                        // Legible immediately; the fade only
+                                        // softens the change.
+                                        0.86 + 0.14 * eased
+                                    }
+                                };
+                                if fade < 1.0 {
+                                    ctx.request_repaint_after(FRAME);
+                                }
+                                ui.multiply_opacity(fade);
                                 if narrow {
                                     ui.spacing_mut().interact_size.y = 48.;
                                     ui.spacing_mut().button_padding = egui::vec2(10., 6.);
@@ -776,10 +824,9 @@ impl eframe::App for Dashboard {
                                             }
                                             ui.add_space(8.);
                                             if current_tab == 0 {
-                                                card().show(ui, |ui| {
-                                                    ui.set_min_width(ui.available_width());
-                                                    self.sponsors.show(ui, &self.runtime);
-                                                });
+                                                // The sponsor draws its own card, so
+                                                // it is not nested inside another.
+                                                self.sponsors.show(ui, &self.runtime);
                                                 card().show(ui, |ui| {
                                                     ui.set_min_width(ui.available_width());
                                                     widgets::section(
@@ -828,20 +875,14 @@ impl eframe::App for Dashboard {
             }
             ctx.request_repaint();
         }
-        // Toasts float above the page in their own layer, above the tab bar.
+        // Toasts float in their own compact layer. The overlay only occupies
+        // the notice card, so the page underneath stays touchable.
         if !self.toasts.is_empty() {
-            let area = safe;
-            egui::Area::new(egui::Id::new("toasts"))
-                .order(egui::Order::Foreground)
-                .fixed_pos(egui::pos2(area.left(), area.top()))
-                .show(ctx, |ui| {
-                    ui.set_clip_rect(area);
-                    let bottom = content_bottom
-                        - if self.tab == 1 { 146. } else { 0. }
-                        - if self.tab == 3 { 42. } else { 0. }
-                        - 8.;
-                    self.toasts.show(ctx, ui, bottom);
-                });
+            // `content_bottom` is already the bottom of the page area: the tab
+            // bar, chat composer and nearby panel are laid out above it. Only a
+            // small inset is needed, so a notice never covers a control.
+            let bottom = content_bottom - 8.;
+            self.toasts.show(ctx, safe, bottom);
         }
         #[cfg(target_os = "android")]
         {
@@ -911,6 +952,8 @@ impl eframe::App for Dashboard {
         let animating = self.starting.is_some()
             || self.peer.busy()
             || self.running.as_ref().is_some_and(|s| s.task.is_finished())
+            || self.sponsors.loading()
+            || self.updates.checking()
             || self.tab == 1 && self.docs.room.chat_version() != self.cursor;
         let deadline = if animating {
             Some(FRAME)

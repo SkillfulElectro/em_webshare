@@ -31,6 +31,9 @@ pub fn theme(ctx: &egui::Context) {
     }
     ctx.set_visuals(visuals);
     ctx.style_mut(|style| {
+        // Standard, short transitions for widgets and programmatic scrolling.
+        // They are time-based, so a slow frame skips ahead instead of dragging.
+        style.animation_time = 0.13;
         style.spacing.interact_size = egui::vec2(48., 38.);
         style.spacing.item_spacing = egui::vec2(8., 8.);
         style.spacing.button_padding = egui::vec2(12., 7.);
@@ -254,10 +257,11 @@ fn reveal_keyboard_field(ui: &egui::Ui, rect: egui::Rect) {
 }
 
 pub fn form_scroll_area() -> egui::ScrollArea {
-    // Apply scroll-to-field requests before the next layout. egui 0.31
-    // advances animated offsets after positioning the content for that frame.
-    // This switch only affects programmatic scrolling, not touch momentum.
-    egui::ScrollArea::vertical().animated(!cfg!(any(target_os = "android", test)))
+    // Page content must be where it belongs on the very first frame: a
+    // campaign, artwork or status line that changes size must not make the
+    // page glide or jump. `animated` only affects programmatic offsets, so
+    // touch momentum and wheel scrolling keep their kinetic feel.
+    egui::ScrollArea::vertical().animated(false)
 }
 
 #[cfg(test)]
@@ -647,6 +651,45 @@ pub fn section(ui: &mut egui::Ui, eyebrow: &str, title: &str) {
     ui.heading(RichText::new(title).color(INK));
 }
 
+/// A fixed-size tile naming a file's type. It is allocated before the name, so
+/// a row has its final geometry from the first frame and nothing shifts when
+/// the list arrives.
+pub fn file_badge(ui: &mut egui::Ui, name: &str) {
+    let size = egui::vec2(40., 40.);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        9.,
+        // A file row is filled with `RAISED`, so the badge uses the darker
+        // canvas colour to read as a distinct tile.
+        CANVAS,
+        (1.0_f32, LINE),
+        egui::StrokeKind::Inside,
+    );
+    let label = extension_label(name);
+    if !label.is_empty() {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(10.5),
+            FOCUS,
+        );
+    }
+}
+
+/// The short uppercase type shown on a badge, empty when a name has none.
+pub fn extension_label(name: &str) -> String {
+    let Some((_, ext)) = name.rsplit_once('.') else {
+        return String::new();
+    };
+    if ext.is_empty() || ext.len() > 4 || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return String::new();
+    }
+    ext.to_ascii_uppercase()
+}
+
 /// A segmented control: one rounded track with the active segment filled.
 ///
 /// It reads as a single control and makes the selection obvious, which is
@@ -698,10 +741,47 @@ pub fn segmented(
     clicked
 }
 
-/// A square button showing a painted symbol instead of text. `label` is read
-/// aloud to accessibility services and shown on hover.
-pub fn icon_button(ui: &mut egui::Ui, icon: Icon, label: &str, enabled: bool) -> egui::Response {
-    icon_button_on(ui, icon, label, enabled, None)
+/// One row in the desktop navigation rail: a rounded, full-width target with a
+/// small accent bar for the current page.
+pub fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool, width: f32) -> bool {
+    let height = 42.;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+    });
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, 9., SELECTED);
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(rect.left() + 1., rect.top() + 9.),
+                egui::vec2(3., height - 18.),
+            ),
+            1.5,
+            PRIMARY,
+        );
+    } else if response.hovered() {
+        painter.rect_filled(rect, 9., HOVER);
+    }
+    painter.text(
+        egui::pos2(rect.left() + 16., rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(15.),
+        if selected { PRIMARY } else { MUTED },
+    );
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            9.,
+            egui::Stroke::new(1.0_f32, FOCUS),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
 }
 
 /// `fill` overrides the tile colour, so a primary action can stand out.
@@ -749,6 +829,93 @@ fn icon_button_on(
     } else {
         response.on_disabled_hover_text(label)
     }
+}
+
+/// Registers an icon button inside an exact rectangle owned by the caller.
+/// Painting happens separately with `paint_icon_button`, so a custom row can
+/// draw its own background first and keep a stable paint order.
+pub fn icon_button_at(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    key: &'static str,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let enabled = enabled && ui.is_enabled();
+    let response = ui.interact(
+        rect,
+        ui.id().with(key),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    if enabled {
+        response.on_hover_text(label)
+    } else {
+        response.on_disabled_hover_text(label)
+    }
+}
+
+/// Paints a tile registered by `icon_button_at`.
+pub fn paint_icon_button(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    response: &egui::Response,
+    icon: Icon,
+    enabled: bool,
+) {
+    let enabled = enabled && ui.is_enabled();
+    let fill = if enabled && response.hovered() {
+        HOVER
+    } else {
+        RAISED
+    };
+    ui.painter().rect_filled(rect, 8., fill);
+    if enabled && (response.hovered() || response.has_focus()) {
+        ui.painter().rect_stroke(
+            rect,
+            8.,
+            egui::Stroke::new(1.0_f32, FOCUS),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let color = if enabled { INK } else { MUTED };
+    paint_icon(ui.painter(), rect, icon, color);
+}
+
+/// Shortens `text` with a trailing ellipsis so it fits `width` on one row.
+///
+/// Measuring with the real font keeps the result exact on every platform,
+/// scale and font fallback, unlike clipping a laid-out paragraph. Custom rows
+/// use this to keep fixed geometry without hiding words under a neighbour.
+pub fn elide_text(painter: &egui::Painter, text: &str, size: f32, width: f32) -> String {
+    let font = egui::FontId::proportional(size);
+    let fits = |s: &str| {
+        painter
+            .layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            <= width
+    };
+    if fits(text) {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut low = 0;
+    let mut high = chars.len();
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        let candidate: String = chars[..mid].iter().collect::<String>() + "…";
+        if fits(&candidate) {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    chars[..low].iter().collect::<String>() + "…"
 }
 
 /// Draws one of the symbols in `Icon` inside `rect` using plain line segments.
@@ -858,8 +1025,17 @@ struct Knob {
 /// first frame snaps to the target, so a freshly shown switch never slides.
 fn knob(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
     let now = ctx.input(|i| i.time);
+    let goal = if on { 1. } else { 0. };
     let (value, moving) = ctx.data_mut(|data| {
         let state = data.get_temp_mut_or_default::<Knob>(id);
+        // A switch shown for the first time must already be in its real
+        // position. Only later user changes animate.
+        if state.target.is_none() {
+            state.target = Some(on);
+            state.since = None;
+            state.value = goal;
+            return (goal, false);
+        }
         let start = if state.target != Some(on) {
             state.target = Some(on);
             state.since = Some(now);
@@ -868,11 +1044,9 @@ fn knob(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
             state.value
         };
         let since = state.since.unwrap_or(now);
-        let t = ((now - since) as f32 / 0.12).clamp(0., 1.);
+        let t = ((now - since) as f32 / 0.13).clamp(0., 1.);
         let eased = 1. - (1. - t) * (1. - t);
-        let goal = if on { 1. } else { 0. };
-        let from = if on { start } else { start };
-        let v = from + (goal - from) * eased;
+        let v = start + (goal - start) * eased;
         state.value = v;
         let moving = t < 1.;
         if !moving {
