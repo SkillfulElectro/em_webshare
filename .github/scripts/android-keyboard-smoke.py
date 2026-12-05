@@ -1,8 +1,7 @@
 """Drive the signed APK on Android 12 and check the IME editor handshake.
 
-OCR is only used to find buttons, because egui draws its own widgets and
-Android's view hierarchy exposes no bounds for them. Every assertion is made
-against Android's own input-method state.
+OCR locates egui controls that aren't exposed in Android's view hierarchy
+and confirms a persistent notice is visible during an input-method check.
 """
 
 import csv
@@ -47,24 +46,6 @@ def words():
         stderr=subprocess.DEVNULL, check=True, timeout=30,
     ).stdout.decode()
     return [row for row in csv.DictReader(io.StringIO(tsv), delimiter="\t") if row["text"].strip()]
-
-
-def tap_text(pattern, below=0, tries=10):
-    for _ in range(tries):
-        found = words()
-        for word in found:
-            if int(word["top"]) + int(word["height"]) < below:
-                continue
-            if not re.search(pattern, word["text"], re.I):
-                continue
-            x = int(word["left"]) + int(word["width"]) // 2
-            y = int(word["top"]) + int(word["height"]) // 2
-            print(f"tap {word['text']!r} at {x},{y}", flush=True)
-            adb("shell", "input", "tap", str(x), str(y))
-            return True
-        time.sleep(0.5)
-    print(f"no {pattern!r} on screen: {[w['text'] for w in found]}", flush=True)
-    return False
 
 
 def tap_below(pattern, offset, tries=10):
@@ -168,9 +149,6 @@ def main(apk):
     width, height = max(width, physical[0]), max(height, physical[1])
     print(f"screen {width}x{height}", flush=True)
 
-    # The tab bar sits at the bottom: Files, Chat, Connect, Updates, so
-    # Connect is the third of four circles. OCR cannot be used here because it
-    # splits each short label across lines.
     # The tab bar reads Files, Chat, Connect, Updates.
     tap_fraction(width, height, 0.5, 0.952, "Connect tab")
     time.sleep(1.5)
@@ -251,6 +229,38 @@ def main(apk):
     if "secret123" in text:
         raise AssertionError(f"password was shown as plain text: {text!r}")
     print("second field opens after closing the keyboard; password masked", flush=True)
+
+    # host.example uses plain HTTP. Without approval, Connect raises a sticky
+    # notice without sending a network request. The form must remain usable.
+    # Start the swipes to the right of the certificate field to scroll the form.
+    scroll_x = str(int(width * 0.92))
+    for _ in range(4):
+        button = next((word for word in words()
+                       if word["text"].lower() == "connect" and int(word["top"]) < height * 0.85), None)
+        if button is not None:
+            x = int(button["left"]) + int(button["width"]) // 2
+            y = int(button["top"]) + int(button["height"]) // 2
+            adb("shell", "input", "tap", str(x), str(y))
+            break
+        adb("shell", "input", "swipe", scroll_x, str(int(height * 0.72)),
+            scroll_x, str(int(height * 0.43)), "450")
+        time.sleep(0.7)
+    else:
+        raise AssertionError("Connect action could not be found above the navigation")
+
+    for _ in range(5):
+        if any(re.search(r"approval", word["text"], re.I) for word in words()):
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("plain HTTP approval notice was not visible")
+    # Return to the address field if finding Connect scrolled it out of view.
+    adb("shell", "input", "swipe", scroll_x, str(int(height * 0.30)),
+        scroll_x, str(int(height * 0.70)), "450")
+    time.sleep(0.7)
+    tap_address()
+    wait_for(lambda s: shown(s, True) and serving_our_editor(s),
+             "keyboard opens while a notice is visible")
     print("Android 12 keyboard and focus checks passed", flush=True)
 
 

@@ -1141,7 +1141,7 @@ pub fn focus_ring(ui: &egui::Ui, response: &egui::Response, radius: f32) {
 pub fn copy_text(ui: &egui::Ui, text: &str) {
     #[cfg(target_os = "android")]
     {
-        let _ = crate::android_host::copy_text(text);
+        let _ = crate::android_host::copy_text(text, false);
     }
     #[cfg(not(target_os = "android"))]
     {

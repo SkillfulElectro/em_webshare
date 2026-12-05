@@ -48,6 +48,7 @@ public final class ShareActivity extends NativeActivity {
     private static native void documentsFinished();
     private static native void safeInsetsChanged(int left, int top, int right, int bottom);
     private static native void animationsChanged(boolean enabled);
+    private static native void reportNotice(String message);
     private static native void keyboardEdit(long activation, int action, String text, int before, int after);
     private static native void imeHiddenBySystem();
     private static final int FILES = 41, FOLDER = 42, SAVE = 43;
@@ -83,7 +84,7 @@ public final class ShareActivity extends NativeActivity {
         try {
             SharingService.update(this, hosts > 0, peers, visible);
         } catch (IllegalStateException | SecurityException unavailable) {
-            if (visible) toast("Android could not keep this session in the foreground");
+            if (visible) reportNotice("Android could not keep this session in the foreground");
         }
         if (visible && hosts + peers > 0 && Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -527,13 +528,13 @@ public final class ShareActivity extends NativeActivity {
         }
     }
 
-    public void copyShareText(String text) {
+    public void copyShareText(String text, boolean showConfirmation) {
         runOnUiThread(() -> {
             ClipboardManager clipboard = getSystemService(ClipboardManager.class);
             try {
                 clipboard.setPrimaryClip(ClipData.newPlainText("EMWebShare", text));
-                if (android.os.Build.VERSION.SDK_INT < 33) toast("Copied to clipboard");
-            } catch (RuntimeException error) { toast("Could not copy to clipboard"); }
+                if (showConfirmation && Build.VERSION.SDK_INT < 33) reportNotice("Copied to clipboard");
+            } catch (RuntimeException error) { reportNotice("Could not copy to clipboard"); }
         });
     }
 
@@ -547,10 +548,6 @@ public final class ShareActivity extends NativeActivity {
 
     public String deviceName() {
         return Build.MODEL != null && !Build.MODEL.isEmpty() ? Build.MODEL : "Android";
-    }
-
-    private void toast(String message) {
-        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private static void addAddress(LinkedHashSet<String> addresses, InetAddress ip) {

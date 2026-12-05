@@ -32,7 +32,7 @@ struct Live {
     hovered: bool,
 }
 
-/// Compact in-app notices; tap the message to copy or the close button to dismiss.
+/// Notices shown in a reserved status strip. Tap the message to copy it.
 #[derive(Default)]
 pub struct Toasts {
     queue: Vec<Toast>,
@@ -65,154 +65,121 @@ impl Toasts {
         self.queue.push(toast);
     }
 
-    pub fn info(&mut self, text: impl Into<String>) {
-        self.push(text, Tone::Info);
+    /// Reserve the same space with or without a notice. In a short viewport
+    /// (for example, with a landscape keyboard open), give editing priority.
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        if ui.available_height() < DISMISS_WIDTH + 64. {
+            if let Some(live) = &mut self.live {
+                live.hovered = false;
+            }
+            return;
+        }
+        egui::TopBottomPanel::bottom("notice-strip")
+            .exact_height(DISMISS_WIDTH)
+            .frame(egui::Frame::NONE.fill(crate::widgets::SURFACE))
+            .show_separator_line(false)
+            .show_inside(ui, |ui| self.show_strip(ui));
     }
 
-    pub fn success(&mut self, text: impl Into<String>) {
-        self.push(text, Tone::Success);
-    }
-
-    pub fn error(&mut self, text: impl Into<String>) {
-        self.push(text, Tone::Error);
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.queue.is_empty() && self.live.is_none()
-    }
-
-    /// Only the card owns a layer, leaving the rest of the page interactive.
-    pub fn show(&mut self, ctx: &egui::Context, screen: egui::Rect, bottom: f32) -> bool {
+    fn show_strip(&mut self, ui: &mut egui::Ui) {
+        let now = Instant::now();
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| !live.hovered && !live.toast.tone.sticky() && now >= live.deadline)
+        {
+            self.live = None;
+        }
         if self.live.is_none() {
             let Some(toast) = self.queue.first().cloned() else {
-                return false;
+                return;
             };
             self.queue.remove(0);
             self.live = Some(Live {
                 toast,
-                deadline: Instant::now() + LIFETIME,
+                deadline: now + LIFETIME,
                 hovered: false,
             });
         }
 
-        let live = self.live.as_ref().unwrap();
-        let chrome_width = 44. + DISMISS_WIDTH;
-        let max_text = (screen.width() - chrome_width - 16.).clamp(1., 390.);
-        let galley = ctx.fonts(|fonts| {
+        let live = self.live.as_mut().unwrap();
+        let strip = ui.max_rect();
+        let divider = (strip.right() - DISMISS_WIDTH).max(strip.left());
+        let copy_rect = egui::Rect::from_min_max(strip.min, egui::pos2(divider, strip.bottom()));
+        let close_rect = strip.with_min_x(divider);
+        let copy = ui.interact(copy_rect, ui.id().with("copy"), egui::Sense::click());
+        let close = ui.interact(close_rect, ui.id().with("close"), egui::Sense::click());
+        copy.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                true,
+                format!("Copy notice: {}", live.toast.text),
+            )
+        });
+        close.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Dismiss notice")
+        });
+        if copy.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+        }
+
+        let text_left = strip.left() + 30.;
+        let max_text = (copy_rect.right() - text_left - 8.).max(1.);
+        let galley = ui.fonts(|fonts| {
             let mut job = egui::text::LayoutJob::simple(
                 live.toast.text.clone(),
                 egui::FontId::proportional(14.5),
                 crate::widgets::INK,
                 max_text,
             );
-            job.wrap.max_rows = 3;
+            job.wrap.max_rows = 2;
             fonts.layout_job(job)
         });
-        let size = egui::vec2(
-            galley.size().x + chrome_width,
-            (galley.size().y + 24.).max(DISMISS_WIDTH),
+        let accent = match live.toast.tone {
+            Tone::Info => crate::widgets::FOCUS,
+            Tone::Success => crate::widgets::PRIMARY,
+            Tone::Warning => crate::widgets::WARNING,
+            Tone::Error => crate::widgets::DANGER,
+        };
+        let painter = ui.painter();
+        painter.hline(
+            strip.x_range(),
+            strip.top() + 0.5,
+            (1., crate::widgets::LINE),
         );
-        let pos = egui::pos2(
-            (screen.center().x - size.x / 2.).max(screen.left() + 8.),
-            (bottom - size.y - 12.).max(screen.top() + 8.),
+        painter.circle_filled(egui::pos2(strip.left() + 16., strip.center().y), 4., accent);
+        ui.painter_at(copy_rect).galley(
+            egui::pos2(text_left, copy_rect.center().y - galley.size().y / 2.),
+            galley,
+            crate::widgets::INK,
         );
-        let rect = egui::Rect::from_min_size(pos, size);
+        crate::widgets::focus_ring(ui, &copy, 6.);
+        crate::widgets::focus_ring(ui, &close, 6.);
+        let center = close_rect.center();
+        for diagonal in [egui::vec2(6., 6.), egui::vec2(6., -6.)] {
+            painter.line_segment(
+                [center - diagonal, center + diagonal],
+                (1.8, crate::widgets::MUTED),
+            );
+        }
 
-        let mut close_clicked = false;
-        let mut copy_clicked = false;
-        let mut hovering = false;
-        egui::Area::new(egui::Id::new("toast-card"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(rect.min)
-            .movable(false)
-            .fade_in(false)
-            .default_size(size)
-            .constrain_to(screen)
-            .show(ctx, |ui| {
-                ui.set_clip_rect(screen);
-                let (card, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                let copy_rect = egui::Rect::from_min_max(
-                    card.min,
-                    egui::pos2(card.right() - DISMISS_WIDTH, card.bottom()),
-                );
-                let close_rect =
-                    egui::Rect::from_min_max(egui::pos2(copy_rect.right(), card.top()), card.max);
-                let copy = ui.interact(copy_rect, ui.id().with("copy"), egui::Sense::click());
-                let close = ui.interact(close_rect, ui.id().with("close"), egui::Sense::click());
-                copy.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &live.toast.text)
-                });
-                close.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Dismiss notice")
-                });
-                close_clicked = close.clicked();
-                copy_clicked = copy.clicked();
-                hovering = copy.has_focus()
-                    || close.has_focus()
-                    || (!cfg!(target_os = "android") && (copy.hovered() || close.hovered()));
-
-                let accent = match live.toast.tone {
-                    Tone::Info => crate::widgets::FOCUS,
-                    Tone::Success => crate::widgets::PRIMARY,
-                    Tone::Warning => crate::widgets::WARNING,
-                    Tone::Error => crate::widgets::DANGER,
-                };
-                let painter = ui.painter();
-                painter.rect_filled(card, 8., crate::widgets::SURFACE);
-                painter.rect_stroke(
-                    card,
-                    8.,
-                    egui::Stroke::new(1.0_f32, crate::widgets::OUTLINE),
-                    egui::StrokeKind::Inside,
-                );
-                painter.circle_filled(card.min + egui::vec2(18., card.height() / 2.), 5., accent);
-                painter.galley(
-                    egui::pos2(card.left() + 32., card.center().y - galley.size().y / 2.),
-                    galley,
-                    crate::widgets::INK,
-                );
-                crate::widgets::focus_ring(ui, &copy, 8.);
-                crate::widgets::focus_ring(ui, &close, 8.);
-                let close_center = close_rect.center();
-                for (from, to) in [
-                    (egui::vec2(-6., -6.), egui::vec2(6., 6.)),
-                    (egui::vec2(-6., 6.), egui::vec2(6., -6.)),
-                ] {
-                    painter.line_segment(
-                        [close_center + from, close_center + to],
-                        egui::Stroke::new(1.8_f32, crate::widgets::MUTED),
-                    );
-                }
-            });
-
-        let live = self.live.as_mut().unwrap();
-        let now = Instant::now();
+        let hovering = copy.has_focus()
+            || close.has_focus()
+            || (!cfg!(target_os = "android") && (copy.hovered() || close.hovered()));
         if live.hovered && !hovering {
             live.deadline = now + LIFETIME;
         }
         live.hovered = hovering;
-        let expired = !hovering && !live.toast.tone.sticky() && now >= live.deadline;
-        if copy_clicked {
-            copy(ctx, &live.toast.text);
+        if copy.clicked() {
+            crate::widgets::copy_text(ui, &live.toast.text);
         }
-        if close_clicked || copy_clicked || expired {
+        if close.clicked() || copy.clicked() {
             self.live = None;
-            ctx.request_repaint();
+            ui.ctx().request_repaint();
         } else if !hovering && !live.toast.tone.sticky() {
-            ctx.request_repaint_after(live.deadline.saturating_duration_since(now));
+            ui.ctx()
+                .request_repaint_after(live.deadline.saturating_duration_since(now));
         }
-        !self.is_empty()
-    }
-}
-
-fn copy(_ctx: &egui::Context, text: &str) {
-    #[cfg(target_os = "android")]
-    {
-        let _ = crate::android_host::copy_text(text);
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        _ctx.copy_text(text.to_owned());
     }
 }
 
@@ -231,6 +198,7 @@ pub fn tone_of(text: &str) -> Tone {
         "denied",
         "untrusted",
         "expired",
+        "requires explicit approval",
     ];
     if failure.iter().any(|word| lower.contains(word)) || lower.starts_with("no ") {
         Tone::Error
@@ -265,6 +233,10 @@ mod tests {
         assert_eq!(tone_of("Could not save rooms: denied"), Tone::Error);
         assert_eq!(tone_of("Enter a port from 0 to 65535"), Tone::Info);
         assert_eq!(
+            tone_of("Plain HTTP requires explicit approval"),
+            Tone::Error
+        );
+        assert_eq!(
             tone_of("HTTP/2 and HTTP/3 need HTTPS, so the room now uses HTTP/1.1"),
             Tone::Warning
         );
@@ -273,72 +245,109 @@ mod tests {
     #[test]
     fn empty_and_repeated_messages_do_not_stack() {
         let mut toasts = Toasts::default();
-        toasts.info("   ");
-        assert!(toasts.is_empty());
-        toasts.info("Sharing stopped");
-        toasts.info("Sharing stopped");
+        toasts.push("   ", Tone::Info);
+        assert!(toasts.queue.is_empty());
+        toasts.push("Sharing stopped", Tone::Info);
+        toasts.push("Sharing stopped", Tone::Info);
         assert_eq!(toasts.queue.len(), 1);
         let long: String = "x".repeat(1000);
-        toasts.error(long);
+        toasts.push(long, Tone::Error);
         assert!(toasts.queue[1].text.chars().count() <= MAX_CHARS + 1);
     }
 
+    fn frame(
+        ctx: &egui::Context,
+        toasts: &mut Toasts,
+        height: f32,
+        events: Vec<egui::Event>,
+    ) -> (egui::Rect, bool) {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320., height));
+        let mut content = egui::Rect::NOTHING;
+        let mut clicked = false;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        toasts.show(ui);
+                        content = ui.available_rect_before_wrap();
+                        let rect = content.with_min_y(content.bottom() - 48.);
+                        clicked |= ui.put(rect, egui::Button::new("Page action")).clicked();
+                    });
+            },
+        );
+        (content, clicked)
+    }
+
     #[test]
-    fn a_toast_appears_and_expires() {
+    fn the_strip_keeps_the_same_space_when_a_notice_appears_or_expires() {
         let ctx = egui::Context::default();
         let mut toasts = Toasts::default();
-        toasts.success("Sent");
-        fn frame(ctx: &egui::Context, toasts: &mut Toasts) -> bool {
-            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400., 700.));
-            let mut live = false;
-            let _ = ctx.run(
-                egui::RawInput {
-                    screen_rect: Some(screen),
-                    ..Default::default()
-                },
-                |ctx| {
-                    live = toasts.show(ctx, screen, 600.);
-                },
-            );
-            live
-        }
-        assert!(frame(&ctx, &mut toasts));
-        if let Some(live) = toasts.live.as_mut() {
-            live.deadline = Instant::now() - Duration::from_secs(1);
-        }
-        assert!(!frame(&ctx, &mut toasts));
+        let (empty, _) = frame(&ctx, &mut toasts, 600., vec![]);
+        assert_eq!(empty.bottom(), 600. - DISMISS_WIDTH);
+        toasts.push("Long notice text ".repeat(12), Tone::Success);
+        assert_eq!(frame(&ctx, &mut toasts, 600., vec![]).0, empty);
+        toasts.live.as_mut().unwrap().deadline = Instant::now() - Duration::from_secs(1);
+        assert_eq!(frame(&ctx, &mut toasts, 600., vec![]).0, empty);
         assert!(toasts.live.is_none());
     }
 
     #[test]
-    fn errors_stay_until_tapped() {
+    fn a_sticky_notice_leaves_the_page_action_tappable_and_can_be_dismissed() {
         let ctx = egui::Context::default();
         let mut toasts = Toasts::default();
-        toasts.error("Could not start sharing");
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400., 700.));
-        let mut shown = false;
-        let _ = ctx.run(
-            egui::RawInput {
-                screen_rect: Some(screen),
-                ..Default::default()
-            },
-            |ctx| {
-                shown = toasts.show(ctx, screen, 600.);
-            },
+        toasts.push("Could not start sharing", Tone::Error);
+        let (content, _) = frame(&ctx, &mut toasts, 600., vec![]);
+        toasts.live.as_mut().unwrap().deadline = Instant::now() - Duration::from_secs(1);
+        let click = |pos| {
+            [true, false].map(|pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            })
+        };
+        let pos = egui::pos2(content.center().x, content.bottom() - 24.);
+        let [press, release] = click(pos);
+        frame(
+            &ctx,
+            &mut toasts,
+            600.,
+            vec![egui::Event::PointerMoved(pos), press],
         );
-        assert!(shown);
-        for second in 1..12 {
-            let _ = ctx.run(
-                egui::RawInput {
-                    time: Some(second as f64),
-                    screen_rect: Some(screen),
-                    ..Default::default()
-                },
-                |ctx| {
-                    shown = toasts.show(ctx, screen, 600.);
-                },
-            );
-        }
-        assert!(shown, "an error must not expire on its own");
+        assert!(frame(&ctx, &mut toasts, 600., vec![release]).1);
+        assert!(toasts.live.is_some(), "an error must not expire on its own");
+
+        let pos = egui::pos2(content.right() - DISMISS_WIDTH / 2., content.bottom() + 24.);
+        let [press, release] = click(pos);
+        frame(
+            &ctx,
+            &mut toasts,
+            600.,
+            vec![egui::Event::PointerMoved(pos), press],
+        );
+        assert!(!frame(&ctx, &mut toasts, 600., vec![release]).1);
+        assert!(
+            toasts.live.is_none(),
+            "the dismiss button clears the notice"
+        );
+    }
+
+    #[test]
+    fn a_short_viewport_gives_the_page_room_without_losing_the_notice() {
+        let ctx = egui::Context::default();
+        let mut toasts = Toasts::default();
+        toasts.push("Could not start sharing", Tone::Error);
+        assert_eq!(frame(&ctx, &mut toasts, 100., vec![]).0.bottom(), 100.);
+        assert!(toasts.live.is_none());
+        assert_eq!(frame(&ctx, &mut toasts, 600., vec![]).0.bottom(), 552.);
+        assert!(toasts.live.is_some());
+        assert_eq!(frame(&ctx, &mut toasts, 100., vec![]).0.bottom(), 100.);
+        assert!(toasts.live.is_some());
     }
 }

@@ -11,6 +11,7 @@ use std::{
     net::Ipv4Addr,
     sync::{
         atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
         OnceLock,
     },
 };
@@ -18,6 +19,7 @@ use std::{
 static SAFE_INSETS: Mutex<[i32; 4]> = parking_lot::const_mutex([0; 4]);
 static REPAINT: Mutex<Option<(egui::Context, tokio::runtime::Handle)>> =
     parking_lot::const_mutex(None);
+static NOTICES: Mutex<Option<Sender<String>>> = parking_lot::const_mutex(None);
 static VM: OnceLock<JavaVM> = OnceLock::new();
 /// A global reference to the live Activity, handed over by Java on start.
 static ACTIVITY: Mutex<Option<GlobalRef>> = parking_lot::const_mutex(None);
@@ -35,6 +37,28 @@ struct Keyboard {
 
 pub fn set_repaint(target: Option<(egui::Context, tokio::runtime::Handle)>) {
     *REPAINT.lock() = target;
+}
+
+pub fn set_notice_sender(sender: Option<Sender<String>>) {
+    *NOTICES.lock() = sender;
+}
+
+#[no_mangle]
+extern "system" fn Java_com_FC_EmWebShare_ShareActivity_reportNotice(
+    mut env: JNIEnv,
+    _: jni::objects::JClass,
+    text: JString,
+) {
+    let Ok(text) = env.get_string(&text) else {
+        return;
+    };
+    let sent = NOTICES
+        .lock()
+        .as_ref()
+        .is_some_and(|tx| tx.send(text.into()).is_ok());
+    if sent {
+        repaint();
+    }
 }
 
 pub(crate) fn repaint() {
@@ -335,14 +359,14 @@ fn exception_message(env: &mut JNIEnv<'_>) -> String {
     }
 }
 
-pub fn copy_text(text: &str) -> Result<()> {
+pub fn copy_text(text: &str, show_confirmation: bool) -> Result<()> {
     with_activity(|env, activity| {
         let text = env.new_string(text)?;
         env.call_method(
             activity,
             "copyShareText",
-            "(Ljava/lang/String;)V",
-            &[JValue::Object(&text)],
+            "(Ljava/lang/String;Z)V",
+            &[JValue::Object(&text), JValue::Bool(show_confirmation as u8)],
         )?;
         Ok(())
     })
