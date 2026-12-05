@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 const LIFETIME: Duration = Duration::from_millis(2600);
 const MAX_CHARS: usize = 240;
+const DISMISS_WIDTH: f32 = 48.;
 
 /// The tone of a toast. Errors stay until dismissed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -95,7 +96,8 @@ impl Toasts {
         }
 
         let live = self.live.as_ref().unwrap();
-        let max_text = (screen.width() - 104.).clamp(1., 390.);
+        let chrome_width = 44. + DISMISS_WIDTH;
+        let max_text = (screen.width() - chrome_width - 16.).clamp(1., 390.);
         let galley = ctx.fonts(|fonts| {
             let mut job = egui::text::LayoutJob::simple(
                 live.toast.text.clone(),
@@ -106,7 +108,10 @@ impl Toasts {
             job.wrap.max_rows = 3;
             fonts.layout_job(job)
         });
-        let size = egui::vec2(galley.size().x + 88., galley.size().y.max(22.) + 24.);
+        let size = egui::vec2(
+            galley.size().x + chrome_width,
+            (galley.size().y + 24.).max(DISMISS_WIDTH),
+        );
         let pos = egui::pos2(
             (screen.center().x - size.x / 2.).max(screen.left() + 8.),
             (bottom - size.y - 12.).max(screen.top() + 8.),
@@ -128,7 +133,7 @@ impl Toasts {
                 let (card, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                 let copy_rect = egui::Rect::from_min_max(
                     card.min,
-                    egui::pos2(card.right() - 44., card.bottom()),
+                    egui::pos2(card.right() - DISMISS_WIDTH, card.bottom()),
                 );
                 let close_rect =
                     egui::Rect::from_min_max(egui::pos2(copy_rect.right(), card.top()), card.max);
@@ -142,7 +147,9 @@ impl Toasts {
                 });
                 close_clicked = close.clicked();
                 copy_clicked = copy.clicked();
-                hovering = !cfg!(target_os = "android") && (copy.hovered() || close.hovered());
+                hovering = copy.has_focus()
+                    || close.has_focus()
+                    || (!cfg!(target_os = "android") && (copy.hovered() || close.hovered()));
 
                 let accent = match live.toast.tone {
                     Tone::Info => crate::widgets::FOCUS,
@@ -159,7 +166,13 @@ impl Toasts {
                     egui::StrokeKind::Inside,
                 );
                 painter.circle_filled(card.min + egui::vec2(18., card.height() / 2.), 5., accent);
-                painter.galley(card.min + egui::vec2(32., 12.), galley, crate::widgets::INK);
+                painter.galley(
+                    egui::pos2(card.left() + 32., card.center().y - galley.size().y / 2.),
+                    galley,
+                    crate::widgets::INK,
+                );
+                crate::widgets::focus_ring(ui, &copy, 8.);
+                crate::widgets::focus_ring(ui, &close, 8.);
                 let close_center = close_rect.center();
                 for (from, to) in [
                     (egui::vec2(-6., -6.), egui::vec2(6., 6.)),

@@ -445,13 +445,24 @@ impl Sponsors {
             .unwrap_or_else(|| CONTACT.into());
         let texture = self.texture.as_ref().unwrap_or(&self.fallback).id();
 
-        let narrow = ui.available_width() < 380.;
-        let height = if narrow { 92. } else { 76. };
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), height),
-            egui::Sense::hover(),
-        );
+        let width = ui.available_width();
+        let narrow = width < 380.;
+        let control = if cfg!(target_os = "android") {
+            48.
+        } else {
+            36.
+        };
+        let stacked = width < 300.;
         let pad = 8.;
+        let gap = 4.;
+        let height = if stacked {
+            2. * (control + pad) + gap
+        } else if narrow {
+            92.
+        } else {
+            76.
+        };
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
         let inner = rect.shrink(pad);
         let art_size = if narrow {
             egui::vec2(44., 30.)
@@ -462,13 +473,23 @@ impl Sponsors {
             egui::pos2(inner.left(), inner.center().y - art_size.y / 2.),
             art_size,
         );
-        let control = if narrow { 32. } else { 36. };
-        let gap = 4.;
         let refresh_rect = egui::Rect::from_min_size(
-            egui::pos2(inner.right() - control, inner.center().y - control / 2.),
+            egui::pos2(
+                inner.right() - control,
+                if stacked {
+                    inner.bottom() - control
+                } else {
+                    inner.center().y - control / 2.
+                },
+            ),
             egui::vec2(control, control),
         );
-        let sound_rect = refresh_rect.translate(egui::vec2(-(control + gap), 0.));
+        let step = control + gap;
+        let sound_rect = refresh_rect.translate(if stacked {
+            egui::vec2(0., -step)
+        } else {
+            egui::vec2(-step, 0.)
+        });
         let link_rect =
             egui::Rect::from_min_max(rect.min, egui::pos2(sound_rect.left() - 4., rect.bottom()));
 
@@ -508,6 +529,8 @@ impl Sponsors {
         if visit.hovered() {
             painter.rect_filled(link_rect.shrink(2.), 8., crate::widgets::RAISED);
         }
+        visit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, &title));
+        crate::widgets::focus_ring(ui, &visit, 8.);
         painter.image(
             texture,
             art_rect,

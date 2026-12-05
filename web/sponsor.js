@@ -60,7 +60,6 @@
     }
     async function artwork(c) {
         if (artRequest) artRequest.abort();
-        art.onerror = null;
         art.src = '/sponsor.png';
         if (artUrl) URL.revokeObjectURL(artUrl);
         artUrl = null;
@@ -72,8 +71,16 @@
             if (request.signal.aborted || header.byteLength < 24 || header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a || header.getUint32(12) !== 0x49484452) return;
             const w = header.getUint32(16), h = header.getUint32(20);
             if (!w || !h || w > 1024 || h > 512) return;
-            art.onerror = () => { art.onerror = null; art.src = '/sponsor.png'; };
-            art.src = artUrl = URL.createObjectURL(blob.slice(0, blob.size, 'image/png'));
+            const candidate = URL.createObjectURL(blob.slice(0, blob.size, 'image/png'));
+            try {
+                const image = new Image();
+                image.src = candidate;
+                await image.decode();
+                if (request.signal.aborted) return;
+                art.src = artUrl = candidate;
+            } finally {
+                if (artUrl !== candidate) URL.revokeObjectURL(candidate);
+            }
         } catch (_) { /* Keep bundled artwork. */ }
     }
     function select() {

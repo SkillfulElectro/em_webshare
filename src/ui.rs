@@ -9,10 +9,7 @@ use eframe::egui::{self, RichText};
 use std::{
     path::PathBuf,
     sync::{mpsc, Arc},
-    time::Duration,
 };
-
-const FRAME: Duration = Duration::from_millis(16);
 
 type Sharing = (Running, mpsc::Receiver<anyhow::Result<()>>);
 
@@ -595,6 +592,17 @@ impl eframe::App for Dashboard {
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         #[cfg(target_os = "android")]
+        {
+            let duration = if crate::motion::enabled() {
+                crate::motion::SECONDS as f32
+            } else {
+                0.
+            };
+            if ctx.style().animation_time != duration {
+                ctx.style_mut(|style| style.animation_time = duration);
+            }
+        }
+        #[cfg(target_os = "android")]
         if self.touch_input.needs_cleanup() {
             ctx.request_repaint();
         }
@@ -669,7 +677,7 @@ impl eframe::App for Dashboard {
                 }
                 clicked
             } else {
-                widgets::segmented(ui, "tabs", &items, 46.)
+                widgets::segmented(ui, "tabs", &items, 48.)
             };
             if let Some(index) = clicked {
                 *tab = [0, 1, 3, 2][index];
@@ -744,22 +752,13 @@ impl eframe::App for Dashboard {
                                     self.tab_seen = current_tab;
                                     self.tab_since = now;
                                 }
-                                let fade = if cfg!(test) {
-                                    1.0
-                                } else {
-                                    let age = now - self.tab_since;
-                                    if age >= 0.13 {
-                                        1.0
-                                    } else {
-                                        let t = (age as f32 / 0.13).clamp(0., 1.);
-                                        let eased = 1. - (1. - t) * (1. - t);
-                                        0.86 + 0.14 * eased
+                                if crate::motion::enabled() {
+                                    let eased = crate::motion::ease(now - self.tab_since);
+                                    if eased < 1. {
+                                        ui.multiply_opacity(0.86 + 0.14 * eased);
+                                        ctx.request_repaint_after(crate::motion::FRAME);
                                     }
-                                };
-                                if fade < 1.0 {
-                                    ctx.request_repaint_after(FRAME);
                                 }
-                                ui.multiply_opacity(fade);
                                 if narrow {
                                     ui.spacing_mut().interact_size.y = 48.;
                                     ui.spacing_mut().button_padding = egui::vec2(10., 6.);

@@ -244,6 +244,43 @@ function loadFileList(silent) {
 
 var serverUploadItems = Object.create(null);
 
+// Both local and incoming transfers use the same meter. Create and find its
+// nodes once; subsequent progress events change only text and the painted fill.
+function transferRow(filename, incoming) {
+    var row = document.createElement('div');
+    row.className = incoming ? 'progress-item server-upload' : 'progress-item';
+    row.innerHTML = '<div class="progress-info"><span></span><span class="progress-percent"></span>' +
+        (incoming ? '' : '<button type="button" class="cancel-btn" aria-label="Cancel upload" title="Cancel upload">×</button>') +
+        '</div><div class="progress-bar-container" role="progressbar"><div class="progress-bar-fill"></div></div>' +
+        '<div class="progress-stats"><span></span><span></span></div>';
+    var title = row.querySelector('.progress-info > span');
+    title.title = filename;
+    title.textContent = filename;
+    var meter = row.querySelector('.progress-bar-container');
+    meter.setAttribute('aria-label', (incoming ? 'Incoming: ' : 'Uploading: ') + filename);
+    var fill = row.querySelector('.progress-bar-fill');
+    var percent = row.querySelector('.progress-percent');
+    var stats = row.querySelectorAll('.progress-stats span');
+    var lastPercent;
+    function update(loaded, total, speed) {
+        // Only the host's response confirms completion, even when all bytes have left the device.
+        var next = total > 0 ? Math.min(99, Math.round(loaded * 100 / total)) : null;
+        if (next !== lastPercent) {
+            if (next === null) meter.removeAttribute('aria-valuenow');
+            else meter.setAttribute('aria-valuenow', String(next));
+            fill.style.transform = 'scaleX(' + (next ?? 0) / 100 + ')';
+            percent.textContent = next === null ? '—' : next + '%';
+            lastPercent = next;
+        }
+        var bytes = total > 0 ? formatSize(loaded) + ' / ' + formatSize(total) : formatSize(loaded);
+        var rate = speed > 0 ? formatSpeed(speed) : '—';
+        if (!incoming && total > 0 && loaded >= total) rate = 'Waiting for host…';
+        if (stats[0].textContent !== bytes) stats[0].textContent = bytes;
+        if (stats[1].textContent !== rate) stats[1].textContent = rate;
+    }
+    return { row, update };
+}
+
 function handleServerUploadProgress(data) {
     var fname = data.filename || '';
     if (!fname) return;
@@ -253,41 +290,23 @@ function handleServerUploadProgress(data) {
     if (data.done) {
         var ex = serverUploadItems[key];
         if (ex) {
-            ex.remove();
+            ex.row.remove();
             delete serverUploadItems[key];
         }
         return;
     }
 
     var item = serverUploadItems[key];
+    var now = performance.now();
+    var loaded = data.loaded || 0;
     if (!item) {
-        var d = document.createElement('div');
-        d.className = 'progress-item server-upload';
-        // Incoming progress is read-only; the transfer belongs to another client.
-        d.innerHTML =
-            '<div class="progress-info">' +
-                '<span>' + escapeHtml(truncateFilename(fname)) + '</span>' +
-                '<span class="progress-percent">0%</span>' +
-            '</div>' +
-            '<div class="progress-bar-container">' +
-                '<div class="progress-bar-fill server-fill glow" style="width:0%"></div>' +
-            '</div>' +
-            '<div class="progress-stats"><span>-- / --</span><span>--</span></div>';
-        container.appendChild(d);
-        d._t0 = Date.now(); d._b0 = data.loaded || 0;
-        item = serverUploadItems[key] = d;
+        item = serverUploadItems[key] = transferRow(fname, true);
+        item.started = now;
+        item.firstBytes = loaded;
+        container.appendChild(item.row);
     }
-
-    var loaded = data.loaded || 0, total = data.total || 0;
-    var p     = total > 0 ? Math.min(99, Math.round(loaded * 100 / total)) : 0;
-    var speed = (Date.now() - item._t0) > 400
-            ? (loaded - item._b0) / ((Date.now() - item._t0) / 1000) : 0;
-
-    item.querySelector('.progress-bar-fill').style.width = p + '%';
-    item.querySelector('.progress-percent').textContent  = p + '%';
-    var sp = item.querySelectorAll('.progress-stats span');
-    sp[0].textContent = total > 0 ? formatSize(loaded) + ' / ' + formatSize(total) : formatSize(loaded);
-    sp[1].textContent = speed > 0 ? formatSpeed(speed) : '--';
+    var elapsed = now - item.started;
+    item.update(loaded, data.total, elapsed > 400 ? (loaded - item.firstBytes) * 1000 / elapsed : 0);
 }
 
 var uploadQueue = [];
@@ -353,31 +372,18 @@ function processUploadQueue() {
     }
     uploading = true;
     renderWaitingUploads();
-    var div = document.createElement('div');
-    div.className = 'progress-item';
-    div.innerHTML =
-        '<div class="progress-info">' +
-            '<span>&#11014;&nbsp;' + escapeHtml(truncateFilename(file.name)) + '</span>' +
-            '<span class="progress-percent">0%</span>' +
-            '<button class="cancel-btn" title="Cancel upload">&#10005;</button>' +
-        '</div>' +
-        '<div class="progress-bar-container">' +
-            '<div class="progress-bar-fill glow" style="width:0%"></div>' +
-        '</div>' +
-        '<div class="progress-stats"><span>--</span><span>--</span></div>';
-    document.getElementById('upload-progress-container').replaceChildren(div);
-    uploadSingleFile(file, div, function () {
-        div.remove();
+    var transfer = transferRow(file.name, false);
+    transfer.update(0, file.size, 0);
+    document.getElementById('upload-progress-container').replaceChildren(transfer.row);
+    uploadSingleFile(file, transfer, function () {
+        transfer.row.remove();
         uploading = false;
         processUploadQueue();
     });
 }
 
-function uploadSingleFile(file, div, done) {
-    var fill = div.querySelector('.progress-bar-fill');
-    var pct  = div.querySelector('.progress-percent');
-    var ss   = div.querySelectorAll('.progress-stats span');
-    var t0   = Date.now(), cleaned = false;
+function uploadSingleFile(file, transfer, done) {
+    var t0 = performance.now(), cleaned = false;
 
     function cleanup() {
         if (cleaned) return; cleaned = true;
@@ -387,7 +393,7 @@ function uploadSingleFile(file, div, done) {
     var xhr = new XMLHttpRequest();
     xhr.open('PUT', '/api/upload?file=' + encodeURIComponent(file.name), true);
     xhr.setRequestHeader('X-File-Size', String(file.size));
-    div.querySelector('.cancel-btn').onclick = function () {
+    transfer.row.querySelector('.cancel-btn').onclick = function () {
         xhr.abort();
         showNotification('Cancelled: ' + truncateFilename(file.name));
         cleanup();
@@ -403,13 +409,8 @@ function uploadSingleFile(file, div, done) {
 
     xhr.upload.onprogress = function (e) {
         if (cleaned) return;
-        if (!e.lengthComputable || e.loaded === 0) return;
-        // Only the server's response confirms completion.
-        var p = Math.min(99, Math.round(e.loaded * 100 / e.total));
-        var speed = (Date.now() - t0) > 0 ? e.loaded / ((Date.now() - t0) / 1000) : 0;
-        fill.style.width = p + '%'; pct.textContent = p + '%';
-        ss[0].textContent = formatSize(e.loaded) + ' / ' + formatSize(e.total);
-        ss[1].textContent = formatSpeed(speed);
+        var elapsed = performance.now() - t0;
+        transfer.update(e.loaded, file.size, elapsed > 0 ? e.loaded * 1000 / elapsed : 0);
     };
     xhr.onload  = function () {
         if (cleaned) return;
@@ -500,11 +501,13 @@ var chatRetryTimer, chatSyncQueued = false;
 try { chatUsername = localStorage.getItem('emwebshare_username') || ''; } catch (e) {}
 
 function autoResizeChatInput(el) {
+    if (typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content')) return;
     el.style.height = 'auto';
     var maxH = 140;
-    var next = Math.min(el.scrollHeight, maxH);
-    el.style.height = next + 'px';
-    el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
+    // scrollHeight includes padding but excludes the two 1px borders.
+    var height = el.scrollHeight + 2;
+    el.style.height = Math.min(height, maxH) + 'px';
+    el.style.overflowY = height > maxH ? 'auto' : 'hidden';
 }
 
 function initChat() {
@@ -535,9 +538,11 @@ function initChat() {
 
     sendBtn.onclick = sendChatMessage;
     chatInput.onkeydown = function (e) {
-        if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !isTouch) {
+        // WebKit can report isComposing=false on the candidate-acceptance key.
+        if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 &&
+            !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !isTouch) {
             e.preventDefault();
-            sendChatMessage();
+            if (!e.repeat) sendChatMessage();
         }
     };
 

@@ -5,6 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const scripts = readFileSync(resolve(__dirname, '../../web/scripts.js'), 'utf8');
+const sponsor = readFileSync(resolve(__dirname, '../../web/sponsor.js'), 'utf8');
 
 function room({ renderChat = false } = {}) {
     const elements = new Map();
@@ -23,9 +24,12 @@ function room({ renderChat = false } = {}) {
         return {
             children: [],
             style: {},
+            attributes: new Map(),
             append(...children) { this.children.push(...children); },
+            appendChild(child) { this.children.push(child); },
             replaceChildren(...children) { this.children = children; },
-            setAttribute() {},
+            setAttribute(name, value) { this.attributes.set(name, value); },
+            removeAttribute(name) { this.attributes.delete(name); },
             addEventListener(type, callback) { this[type] = callback; },
             remove() { this.removed = true; },
             showModal() { this.open = true; },
@@ -43,6 +47,7 @@ function room({ renderChat = false } = {}) {
         },
         EventSource: Stream,
         AbortController,
+        performance,
         setTimeout(callback) { timers.set(++timerId, callback); return timerId; },
         clearTimeout(id) { timers.delete(id); },
         fetch(url, options) {
@@ -236,4 +241,132 @@ test('a replacement toast cancels the old timer and can be dismissed', () => {
     toast.children[1].click();
     assert.equal(toast.removed, true);
     assert.equal(timers.size, 0);
+});
+
+function transferNodes(context) {
+    const nodes = new Map();
+    const query = selector => {
+        if (!nodes.has(selector)) nodes.set(selector, context.document.createElement('span'));
+        return nodes.get(selector);
+    };
+    const row = context.document.createElement('div');
+    row.querySelector = query;
+    row.querySelectorAll = selector => [query(selector + ':1'), query(selector + ':2')];
+    context.document.createElement = () => row;
+    return { row, query };
+}
+
+test('local upload keeps its full file name and waits for confirmation before completing', () => {
+    const { context } = room();
+    const { row, query } = transferNodes(context);
+    const name = 'A long <draft> file name.zip';
+    const transfer = context.transferRow(name, false);
+    const meter = query('.progress-bar-container');
+    const fill = query('.progress-bar-fill');
+    assert.match(row.innerHTML, /aria-label="Cancel upload"/);
+    assert.equal(query('.progress-info > span').textContent, name);
+    assert.equal(meter.attributes.get('aria-label'), 'Uploading: ' + name);
+    transfer.update(0, 500, 0);
+    assert.equal(meter.attributes.get('aria-valuenow'), '0');
+    transfer.update(250, 500, 100);
+    assert.equal(fill.style.transform, 'scaleX(0.5)');
+    transfer.update(500, 500, 100);
+    assert.equal(meter.attributes.get('aria-valuenow'), '99');
+    assert.equal(query('.progress-stats span:2').textContent, 'Waiting for host…');
+});
+
+test('incoming transfer reuses its row and handles an unknown total', () => {
+    const { context } = room();
+    const { row, query } = transferNodes(context);
+    const list = context.document.getElementById('download-progress-container');
+    const update = { id: 'transfer', filename: 'draft.zip', loaded: 50, total: 0 };
+    context.handleServerUploadProgress(update);
+    const meter = query('.progress-bar-container');
+    assert.doesNotMatch(row.innerHTML, /Cancel upload/);
+    assert.equal(meter.attributes.has('aria-valuenow'), false);
+    assert.equal(query('.progress-percent').textContent, '—');
+    context.handleServerUploadProgress({ ...update, total: 100 });
+    assert.equal(meter.attributes.get('aria-valuenow'), '50');
+    assert.equal(list.children.length, 1);
+    context.handleServerUploadProgress({ ...update, done: true });
+    assert.equal(row.removed, true);
+});
+
+test('desktop browser Enter does not send on repeat or IME confirmation', () => {
+    const { context, requests } = room();
+    context.window = { matchMedia: () => ({ matches: false }) };
+    context.initChat();
+    const input = context.document.getElementById('chat-input');
+    input.value = 'draft';
+    function key(props) {
+        let prevented = false;
+        input.onkeydown({ key: 'Enter', preventDefault() { prevented = true; }, ...props });
+        return prevented;
+    }
+    assert.equal(key({ isComposing: true }), false);
+    assert.equal(key({ keyCode: 229 }), false);
+    assert.equal(key({ shiftKey: true }), false);
+    assert.equal(key({ ctrlKey: true }), false);
+    assert.equal(key({ repeat: true }), true);
+    assert.equal(requests.length, 0);
+    assert.equal(key({}), true);
+    assert.equal(requests[0].url, '/api/chat');
+});
+
+test('chat autogrow leaves layout to supporting browsers and reads fallback height once', () => {
+    const { context } = room();
+    let reads = 0;
+    const input = { style: {}, get scrollHeight() { ++reads; return 139; } };
+    context.CSS = { supports: () => true };
+    context.autoResizeChatInput(input);
+    assert.equal(reads, 0);
+    context.CSS = { supports: () => false };
+    context.autoResizeChatInput(input);
+    assert.equal(reads, 1);
+    assert.deepEqual(input.style, { height: '140px', overflowY: 'auto' });
+});
+
+test('sponsor keeps bundled art until the current campaign image decodes', async () => {
+    const { context } = room();
+    const art = context.document.getElementById('sponsor-art');
+    const refresh = context.document.getElementById('sponsor-refresh');
+    const root = 'https://raw.githubusercontent.com/SkillfulElectro/em_webshare/main/';
+    const decodes = [];
+    const revoked = [];
+    let revision = 0;
+    let blobId = 0;
+    const pngHeader = Buffer.from('89504e470d0a1a0a0000000d494844520000004800000028', 'hex');
+    Object.assign(context, {
+        window: { addEventListener() {} },
+        Blob, TextEncoder,
+        URL: class extends URL {
+            static createObjectURL() { return 'blob:' + ++blobId; }
+            static revokeObjectURL(url) { revoked.push(url); }
+        },
+        Image: class {
+            decode() { return new Promise(resolve => decodes.push(resolve)); }
+        },
+        async fetch(url) {
+            const body = url.endsWith('sponsors.json') ? JSON.stringify({ sponsors: [{
+                id: String(++revision), title: 'Campaign ' + revision,
+                destination_url: 'https://example.org/', icon_url: root + 'sponsor-media/art.png'
+            }] }) : pngHeader;
+            return new Response(body);
+        }
+    });
+    vm.runInContext(sponsor, context);
+    await settle();
+    assert.equal(art.src, '/sponsor.png');
+    assert.equal(decodes.length, 1);
+
+    await refresh.onclick();
+    await settle();
+    assert.equal(decodes.length, 2);
+    decodes[0]();
+    await settle();
+    assert.equal(art.src, '/sponsor.png');
+    assert.deepEqual(revoked, ['blob:1']);
+    decodes[1]();
+    await settle();
+    assert.equal(art.src, 'blob:2');
 });

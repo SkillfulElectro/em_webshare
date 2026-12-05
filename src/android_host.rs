@@ -197,6 +197,24 @@ pub fn safe_insets() -> [i32; 4] {
     *SAFE_INSETS.lock()
 }
 
+static ANIMATIONS_ENABLED: AtomicBool = AtomicBool::new(true);
+
+#[no_mangle]
+extern "system" fn Java_com_FC_EmWebShare_ShareActivity_animationsChanged(
+    _: JNIEnv,
+    _: jni::objects::JClass,
+    enabled: jni::sys::jboolean,
+) {
+    let enabled = enabled != 0;
+    if ANIMATIONS_ENABLED.swap(enabled, Ordering::Relaxed) != enabled {
+        repaint();
+    }
+}
+
+pub fn animations_enabled() -> bool {
+    ANIMATIONS_ENABLED.load(Ordering::Relaxed)
+}
+
 /// Set when Android hides the keyboard without the app asking, such as the
 /// Back button or the keyboard's own close button.
 static IME_CLOSED: AtomicBool = AtomicBool::new(false);

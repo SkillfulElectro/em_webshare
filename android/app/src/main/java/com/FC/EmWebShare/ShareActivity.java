@@ -47,6 +47,7 @@ public final class ShareActivity extends NativeActivity {
     private static native void documentResult(int descriptor, String name);
     private static native void documentsFinished();
     private static native void safeInsetsChanged(int left, int top, int right, int bottom);
+    private static native void animationsChanged(boolean enabled);
     private static native void keyboardEdit(long activation, int action, String text, int before, int after);
     private static native void imeHiddenBySystem();
     private static final int FILES = 41, FOLDER = 42, SAVE = 43;
@@ -106,6 +107,16 @@ public final class ShareActivity extends NativeActivity {
         // keyboard without needing another tap.
         keyboard.pauseShow();
         super.onStop();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // Returning from Accessibility settings must update egui as well.
+        boolean enabled = Build.VERSION.SDK_INT >= 26
+                ? android.animation.ValueAnimator.areAnimatorsEnabled()
+                : android.provider.Settings.Global.getFloat(getContentResolver(),
+                        android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f;
+        animationsChanged(enabled);
     }
 
     @Override protected void onDestroy() {

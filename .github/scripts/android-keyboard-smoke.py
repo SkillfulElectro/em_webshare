@@ -151,6 +151,8 @@ def shown(state, visible):
 
 def main(apk):
     adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
+    # Also exercise launching and changing tabs with Android's Remove animations setting.
+    adb("shell", "settings", "put", "global", "animator_duration_scale", "0")
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
     adb("install", "-r", apk)

@@ -33,7 +33,7 @@ pub fn theme(ctx: &egui::Context) {
     ctx.style_mut(|style| {
         // Standard, short transitions for widgets and programmatic scrolling.
         // They are time-based, so a slow frame skips ahead instead of dragging.
-        style.animation_time = 0.13;
+        style.animation_time = crate::motion::SECONDS as f32;
         style.spacing.interact_size = egui::vec2(48., 38.);
         style.spacing.item_spacing = egui::vec2(8., 8.);
         style.spacing.button_padding = egui::vec2(12., 7.);
@@ -260,8 +260,11 @@ pub fn form_scroll_area() -> egui::ScrollArea {
     // Page content must be where it belongs on the very first frame: a
     // campaign, artwork or status line that changes size must not make the
     // page glide or jump. `animated` only affects programmatic offsets, so
-    // touch momentum and wheel scrolling keep their kinetic feel.
-    egui::ScrollArea::vertical().animated(false)
+    // touch momentum and wheel scrolling keep their kinetic feel. Reserve the
+    // scrollbar gutter even on short pages, so content never slides sideways.
+    egui::ScrollArea::vertical()
+        .animated(false)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
 }
 
 #[cfg(test)]
@@ -631,8 +634,8 @@ pub fn primary(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response 
         let visuals = &mut ui.visuals_mut().widgets;
         for (widget, fill) in [
             (&mut visuals.inactive, PRIMARY),
-            (&mut visuals.hovered, INK),
-            (&mut visuals.active, MUTED),
+            (&mut visuals.hovered, PRIMARY_HOVER),
+            (&mut visuals.active, PRIMARY_PRESSED),
         ] {
             widget.weak_bg_fill = fill;
             widget.bg_fill = fill;
@@ -724,7 +727,7 @@ pub fn segmented(
             painter.rect_stroke(
                 inner,
                 height / 2. - 3.,
-                egui::Stroke::new(1.0_f32, FOCUS),
+                egui::Stroke::new(if response.has_focus() { 2. } else { 1. }, FOCUS),
                 egui::StrokeKind::Inside,
             );
         }
@@ -809,6 +812,8 @@ fn icon_button_on(
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     let (tile, color) = match (enabled, fill) {
+        (true, Some(_)) if response.is_pointer_button_down_on() => (PRIMARY_PRESSED, ON_PRIMARY),
+        (true, Some(_)) if response.hovered() => (PRIMARY_HOVER, ON_PRIMARY),
         (true, Some(fill)) => (fill, ON_PRIMARY),
         (true, None) => {
             let visuals = ui.style().interact(&response);
@@ -820,11 +825,11 @@ fn icon_button_on(
         ),
     };
     ui.painter().rect_filled(rect, 8., tile);
-    if enabled && response.hovered() {
+    if enabled && (response.hovered() || response.has_focus()) {
         ui.painter().rect_stroke(
-            rect,
+            rect.shrink(1.),
             8.,
-            egui::Stroke::new(1.0_f32, FOCUS),
+            egui::Stroke::new(2.0_f32, if fill.is_some() { ON_PRIMARY } else { FOCUS }),
             egui::StrokeKind::Inside,
         );
     }
@@ -1001,9 +1006,13 @@ pub fn spinner(ui: &mut egui::Ui, size: f32) {
     if !ui.is_rect_visible(rect) {
         return;
     }
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(32));
-    let time = ui.input(|input| input.time);
+    let time = if crate::motion::enabled() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(32));
+        ui.input(|input| input.time)
+    } else {
+        0.
+    };
     let start = time * std::f64::consts::TAU;
     let end = start + 220f64.to_radians();
     let points = (0..20)
@@ -1019,53 +1028,6 @@ pub fn spinner(ui: &mut egui::Ui, size: f32) {
     ));
 }
 
-#[derive(Clone, Default)]
-struct Knob {
-    value: f32,
-    target: Option<bool>,
-    since: Option<f64>,
-}
-
-/// Eases the switch knob and asks for the next frame only while it moves. The
-/// first frame snaps to the target, so a freshly shown switch never slides.
-fn knob(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
-    let now = ctx.input(|i| i.time);
-    let goal = if on { 1. } else { 0. };
-    let (value, moving) = ctx.data_mut(|data| {
-        let state = data.get_temp_mut_or_default::<Knob>(id);
-        // A switch shown for the first time must already be in its real
-        // position. Only later user changes animate.
-        if state.target.is_none() {
-            state.target = Some(on);
-            state.since = None;
-            state.value = goal;
-            return (goal, false);
-        }
-        let start = if state.target != Some(on) {
-            state.target = Some(on);
-            state.since = Some(now);
-            state.value
-        } else {
-            state.value
-        };
-        let since = state.since.unwrap_or(now);
-        let t = ((now - since) as f32 / 0.13).clamp(0., 1.);
-        let eased = 1. - (1. - t) * (1. - t);
-        let v = start + (goal - start) * eased;
-        state.value = v;
-        let moving = t < 1.;
-        if !moving {
-            state.since = None;
-            state.value = goal;
-        }
-        (state.value, moving)
-    });
-    if moving {
-        ctx.request_repaint_after(std::time::Duration::from_millis(16));
-    }
-    value
-}
-
 #[derive(Clone, Copy)]
 pub enum Icon {
     Speaker(bool),
@@ -1077,7 +1039,7 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     let text = egui::WidgetText::from(label).into_galley(
         ui,
         Some(egui::TextWrapMode::Wrap),
-        (ui.available_width() - 48.).max(1.),
+        (ui.available_width() - 56.).max(1.),
         egui::TextStyle::Button,
     );
     // Only the label and track belong to the toggle. Filling the remaining
@@ -1106,9 +1068,15 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
             egui::StrokeKind::Outside,
         );
     }
-    // The knob eases without egui's built-in animation, which would request
-    // uncapped immediate frames; `Dashboard` schedules the frames instead.
-    let t = knob(ui.ctx(), response.id, *on);
+    let now = ui.input(|i| i.time);
+    let animate = ui.is_rect_visible(rect) && crate::motion::enabled();
+    let (t, moving) = ui.data_mut(|data| {
+        data.get_temp_mut_or_insert_with(response.id, || crate::motion::Toggle::new(*on))
+            .sample(now, *on, animate)
+    });
+    if moving {
+        ui.ctx().request_repaint_after(crate::motion::FRAME);
+    }
     ui.painter().circle_filled(
         egui::pos2(track.left() + 13. + 18. * t, mid),
         10.,
@@ -1145,6 +1113,7 @@ pub fn bubble(ui: &mut egui::Ui, msg: &Message) -> bool {
         .interact(egui::Sense::click());
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Copy message"));
+    focus_ring(ui, &response, 12.);
     if response.hovered() {
         ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Copy);
     }
@@ -1154,6 +1123,18 @@ pub fn bubble(ui: &mut egui::Ui, msg: &Message) -> bool {
         return true;
     }
     false
+}
+
+/// A paint-only focus cue for controls drawn without egui's button widget.
+pub fn focus_ring(ui: &egui::Ui, response: &egui::Response, radius: f32) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect.shrink(1.),
+            radius,
+            (2., FOCUS),
+            egui::StrokeKind::Inside,
+        );
+    }
 }
 
 /// Put `text` on the clipboard on every platform.
@@ -1174,9 +1155,11 @@ pub struct ComposerResponse {
 }
 
 fn message_editor(ui: &mut egui::Ui, draft: &mut String, width: f32) -> bool {
+    let margin = egui::Margin::symmetric(4, 2);
     let edit = egui::TextEdit::multiline(draft)
         .desired_rows(1)
-        .desired_width(width)
+        .margin(margin)
+        .desired_width((width - margin.sum().x).max(1.))
         .hint_text("Write a message…");
     #[cfg(target_os = "android")]
     {
@@ -1310,11 +1293,10 @@ pub fn composer(
     );
     let send = ui
         .horizontal(|ui| {
+            let button_width = ui.spacing().interact_size.x.max(40.);
+            let field_width = ui.available_width() - button_width - ui.spacing().item_spacing.x;
             let enter = ui
-                .add_enabled_ui(ready, |ui| {
-                    let width = (ui.available_width() - ui.spacing().interact_size.x - 8.).max(80.);
-                    message_editor(ui, draft, width)
-                })
+                .add_enabled_ui(ready, |ui| message_editor(ui, draft, field_width))
                 .inner;
             let can_send = ready && !draft.trim().is_empty();
             let clicked =
@@ -1352,7 +1334,7 @@ pub fn title_bar(ui: &mut egui::Ui, title: &str) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        let button = |ui: &mut egui::Ui, label: &str, cmd, hot| {
+        let button = |ui: &mut egui::Ui, label: &str, name: &str, cmd, hot| {
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(button_width, height), egui::Sense::click());
             ui.painter().rect_filled(rect, 0., SURFACE);
@@ -1372,22 +1354,28 @@ pub fn title_bar(ui: &mut egui::Ui, title: &str) {
                 egui::FontId::proportional(13.),
                 color,
             );
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+            focus_ring(ui, &response, 0.);
             if response.clicked() {
                 ui.ctx().send_viewport_cmd(cmd);
             }
+            response.on_hover_text(name);
         };
         button(
             ui,
             "\u{2500}",
+            "Minimize",
             egui::ViewportCommand::Minimized(true),
             false,
         );
         button(
             ui,
             if maximized { "\u{2750}" } else { "\u{2610}" },
+            if maximized { "Restore" } else { "Maximize" },
             egui::ViewportCommand::Maximized(!maximized),
             false,
         );
-        button(ui, "\u{2715}", egui::ViewportCommand::Close, true);
+        button(ui, "\u{2715}", "Close", egui::ViewportCommand::Close, true);
     });
 }
