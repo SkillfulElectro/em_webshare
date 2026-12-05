@@ -12,6 +12,8 @@ import subprocess
 import sys
 import time
 
+from PIL import Image
+
 PACKAGE = "com.FC.EmWebShare"
 
 
@@ -39,13 +41,42 @@ def screenshot(name):
     return data
 
 
-def words():
+def words(png=None):
     tsv = subprocess.run(
         ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
-        input=screenshot("screen"), stdout=subprocess.PIPE,
+        input=png if png is not None else screenshot("screen"), stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, check=True, timeout=30,
     ).stdout.decode()
     return [row for row in csv.DictReader(io.StringIO(tsv), delimiter="\t") if row["text"].strip()]
+
+
+def word_center(word):
+    return (int(word["left"]) + int(word["width"]) // 2,
+            int(word["top"]) + int(word["height"]) // 2)
+
+
+def connect_button(png, form_words):
+    """Find the filled Connect button below the plain HTTP switch. Sparse OCR
+    can skip the dark text on the green button even when it's fully visible."""
+    switch = next((word for word in form_words if word["text"].lower() == "plain"), None)
+    if switch is None:
+        return None
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    width, height = image.size
+    _, switch_y = word_center(switch)
+    x = int(width * 0.15)
+    candidates = []
+    for y in range(switch_y + 26, min(switch_y + 87, int(height * 0.84))):
+        # Sample the left side of the button where the fill dominates the text.
+        green_pixels = 0
+        for column in range(x - 12, x + 13):
+            r, g, b = image.getpixel((column, y))
+            green_pixels += g > 165 and g - r > 45 and g - b > 28
+        if green_pixels >= 18:
+            candidates.append(y)
+    if len(candidates) < 16:
+        return None
+    return x, (candidates[0] + candidates[-1]) // 2
 
 
 def tap_room_field(field, tries=10):
@@ -55,7 +86,7 @@ def tap_room_field(field, tries=10):
         for word in words():
             if word["text"].lower().rstrip(":.") != "password":
                 continue
-            x = int(word["left"]) + int(word["width"]) // 2
+            x, _ = word_center(word)
             top = int(word["top"])
             y = top - 23 if field == "address" else top + int(word["height"]) + 20
             print(f"tap {field} field at {x},{y}", flush=True)
@@ -183,14 +214,8 @@ def main(apk):
     # Close the keyboard so the field is on screen for OCR, then read it.
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     time.sleep(1.5)
-    typed = screenshot("typed")
-    tsv = subprocess.run(
-        ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
-        input=typed, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        check=True, timeout=30,
-    ).stdout.decode()
-    text = " ".join(row["text"] for row in csv.DictReader(io.StringIO(tsv), delimiter="\t"))
-    if "probe" in text.lower():
+    text = " ".join(row["text"] for row in words(screenshot("typed"))).lower()
+    if "probe" in text:
         raise AssertionError(f"password was shown as plain text: {text!r}")
     print("typing reaches the field; password stays masked", flush=True)
 
@@ -219,13 +244,8 @@ def main(apk):
     time.sleep(1.5)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     time.sleep(1.5)
-    final = screenshot("second")
-    tsv = subprocess.run(
-        ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
-        input=final, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        check=True, timeout=30,
-    ).stdout.decode()
-    text = " ".join(row["text"] for row in csv.DictReader(io.StringIO(tsv), delimiter="\t")).lower()
+    final_words = words(screenshot("second"))
+    text = " ".join(row["text"] for row in final_words).lower()
     if "host" not in text or "example" not in text:
         raise AssertionError(f"first field lost its text: {text!r}")
     if "secret123" in text:
@@ -234,14 +254,23 @@ def main(apk):
 
     # host.example uses plain HTTP. Without approval, Connect raises a sticky
     # notice without sending a network request. The form must remain usable.
-    # Start the swipes to the right of the certificate field to scroll the form.
+    # Expand the certificate section so there is scrollable content in both
+    # directions even when the original form nearly fits this viewport.
+    certificate = next((word for word in final_words
+                        if word["text"].lower() == "certificate"), None)
+    if certificate is None:
+        raise AssertionError("host certificate section not found")
+    x, y = word_center(certificate)
+    adb("shell", "input", "tap", str(x), str(y))
+    time.sleep(0.7)
+    # Stay inside the form and to the right of the PEM text box.
     scroll_x = str(int(width * 0.92))
     for _ in range(4):
-        button = next((word for word in words()
-                       if word["text"].lower() == "connect" and int(word["top"]) < height * 0.85), None)
+        png = screenshot("find-connect")
+        button = connect_button(png, words(png))
         if button is not None:
-            x = int(button["left"]) + int(button["width"]) // 2
-            y = int(button["top"]) + int(button["height"]) // 2
+            x, y = button
+            print(f"tap Connect action at {x},{y}", flush=True)
             adb("shell", "input", "tap", str(x), str(y))
             break
         adb("shell", "input", "swipe", scroll_x, str(int(height * 0.72)),
@@ -250,11 +279,16 @@ def main(apk):
     else:
         raise AssertionError("Connect action could not be found above the navigation")
 
-    def approval_visible():
-        return any(re.search(r"approval", word["text"], re.I) for word in words())
+    def approval_visible(rows):
+        return any("approval" in word["text"].lower() for word in rows)
+
+    def password_top(rows):
+        return next((int(word["top"]) for word in rows
+                     if word["text"].lower().rstrip(":.") == "password"), None)
 
     for _ in range(5):
-        if approval_visible():
+        before_scroll = words(screenshot("toast-before-scroll"))
+        if approval_visible(before_scroll):
             break
         time.sleep(0.5)
     else:
@@ -263,8 +297,13 @@ def main(apk):
     adb("shell", "input", "swipe", scroll_x, str(int(height * 0.30)),
         scroll_x, str(int(height * 0.70)), "450")
     time.sleep(0.7)
-    if not approval_visible():
+    after_scroll = words(screenshot("toast-after-scroll"))
+    if not approval_visible(after_scroll):
         raise AssertionError("scrolling the form should leave the approval toast visible")
+    before_y, after_y = password_top(before_scroll), password_top(after_scroll)
+    if after_y is None or (before_y is not None and after_y <= before_y + 10):
+        raise AssertionError(f"form did not scroll while the toast was visible: {before_y} -> {after_y}")
+    print("form scrolls while the approval toast is visible", flush=True)
     tap_address()
     wait_for(lambda s: editing_room_field(s, "address"),
              "keyboard opens while a notice is visible")

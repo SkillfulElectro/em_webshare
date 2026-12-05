@@ -76,10 +76,10 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           sudo usermod -aG kvm "$USER" || true
           ls -l /dev/kvm
-      - name: Install OCR
+      - name: Install screenshot tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y tesseract-ocr
+          sudo apt-get install -y tesseract-ocr python3-pil
       - name: Drive the keyboard on Android 12
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -91,7 +91,7 @@ jobs:
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
             -no-boot-anim -camera-back none -camera-front none
-          script: python3 .github/scripts/android-keyboard-smoke.py "$RUNNER_TEMP/emwebshare.apk"
+          script: /usr/bin/python3 .github/scripts/android-keyboard-smoke.py "$RUNNER_TEMP/emwebshare.apk"
       - name: Upload screen state on failure
         if: failure()
         uses: actions/upload-artifact@v7
