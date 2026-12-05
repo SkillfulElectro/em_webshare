@@ -342,7 +342,7 @@ impl Sponsors {
             .current
             .and_then(|index| self.campaigns[index].audio_url.clone())
             .filter(|url| media_url(url, ".mp3"));
-        let texture = self.texture.as_ref().unwrap_or(&self.fallback);
+        let texture = self.texture.as_ref().unwrap_or(&self.fallback).id();
 
         // Reserve final geometry before drawing. Campaign and artwork changes
         // cannot resize this card or move the sharing controls below it.
@@ -361,7 +361,7 @@ impl Sponsors {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.;
                 ui.add(
-                    egui::Image::new((texture.id(), egui::vec2(72., 40.)))
+                    egui::Image::new((texture, egui::vec2(72., 40.)))
                         .fit_to_exact_size(egui::vec2(72., 40.)),
                 );
                 let width = (ui.available_width() - 82.).max(48.);

@@ -148,7 +148,7 @@ impl Toasts {
         painter.rect_stroke(
             rect,
             8.,
-            egui::Stroke::new(1., crate::widgets::OUTLINE),
+            egui::Stroke::new(1.0_f32, crate::widgets::OUTLINE),
             egui::StrokeKind::Inside,
         );
         painter.circle_filled(rect.min + egui::vec2(18., height / 2.), 5., accent);
@@ -159,14 +159,14 @@ impl Toasts {
                 close_center - egui::vec2(6., 6.),
                 close_center + egui::vec2(6., 6.),
             ],
-            egui::Stroke::new(1.8, crate::widgets::MUTED),
+            egui::Stroke::new(1.8_f32, crate::widgets::MUTED),
         );
         painter.line_segment(
             [
                 close_center + egui::vec2(-6., 6.),
                 close_center + egui::vec2(6., -6.),
             ],
-            egui::Stroke::new(1.8, crate::widgets::MUTED),
+            egui::Stroke::new(1.8_f32, crate::widgets::MUTED),
         );
 
         let expired = !live.toast.tone.sticky()
