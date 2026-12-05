@@ -585,22 +585,6 @@ impl Dashboard {
             }
         }
     }
-
-    fn collect_notices(&mut self) -> bool {
-        let mut received = false;
-        let notices = self
-            .peer
-            .take_notices()
-            .into_iter()
-            .chain(self.notices.try_iter())
-            .chain(std::iter::once(std::mem::take(&mut self.notice)));
-        for text in notices.filter(|text| !text.is_empty()) {
-            let tone = crate::toast::tone_of(&text);
-            self.toasts.push(text, tone);
-            received = true;
-        }
-        received
-    }
 }
 
 impl eframe::App for Dashboard {
@@ -664,7 +648,6 @@ impl eframe::App for Dashboard {
                 Err(e) => format!("Sharing stopped: {e}"),
             };
         }
-        self.collect_notices();
         let safe = safe_rect(ctx);
         #[cfg(target_os = "android")]
         {
@@ -677,6 +660,7 @@ impl eframe::App for Dashboard {
         }
         let narrow = safe.width() < 600.;
         let previous_tab = self.tab;
+        let mut content_bottom = safe.bottom();
         let update_available = self.updates.available.is_some();
         let navigation = |ui: &mut egui::Ui, tab: &mut usize, vertical: bool| {
             let items = [
@@ -763,8 +747,8 @@ impl eframe::App for Dashboard {
                                             });
                                     });
                             }
-                            self.toasts.show(ui);
                             egui::CentralPanel::default().show_inside(ui, |ui| {
+                                content_bottom = ui.max_rect().bottom();
                                 // Fade paint only; widgets and file artwork start in place.
                                 let now = ctx.input(|i| i.time);
                                 if current_tab != self.tab_seen {
@@ -909,10 +893,17 @@ impl eframe::App for Dashboard {
                 self.notice = format!("Could not save host settings: {e}");
             }
         }
-        if self.collect_notices() {
-            // Actions painted below the strip can raise a notice this frame.
-            ctx.request_repaint();
+        let notices = self
+            .peer
+            .take_notices()
+            .into_iter()
+            .chain(self.notices.try_iter())
+            .chain(std::iter::once(std::mem::take(&mut self.notice)));
+        for text in notices {
+            let tone = crate::toast::tone_of(&text);
+            self.toasts.push(text, tone);
         }
+        self.toasts.show(ctx, safe, content_bottom);
         if self.tab != 0 {
             self.sponsors.pause();
         }

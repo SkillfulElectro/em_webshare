@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 const LIFETIME: Duration = Duration::from_millis(2600);
 const MAX_CHARS: usize = 240;
 const DISMISS_WIDTH: f32 = 48.;
+const CARD_ID: &str = "toast-card";
 
 /// The tone of a toast. Errors stay until dismissed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,7 +33,7 @@ struct Live {
     hovered: bool,
 }
 
-/// Notices shown in a reserved status strip. Tap the message to copy it.
+/// Compact in-app toasts. Tap the message to copy it or the close button to dismiss.
 #[derive(Default)]
 pub struct Toasts {
     queue: Vec<Toast>,
@@ -65,23 +66,19 @@ impl Toasts {
         self.queue.push(toast);
     }
 
-    /// Reserve the same space with or without a notice. In a short viewport
-    /// (for example, with a landscape keyboard open), give editing priority.
-    pub fn show(&mut self, ui: &mut egui::Ui) {
-        if ui.available_height() < DISMISS_WIDTH + 64. {
+    /// Paint a card without taking up layout space. Only the card is interactive.
+    pub fn show(&mut self, ctx: &egui::Context, screen: egui::Rect, content_bottom: f32) {
+        let available =
+            egui::Rect::from_min_max(screen.min, egui::pos2(screen.right(), content_bottom))
+                .intersect(screen)
+                .shrink(8.);
+        // Leave the editor usable when the keyboard leaves a very short viewport.
+        if available.height() < 112. || available.width() < 112. {
             if let Some(live) = &mut self.live {
                 live.hovered = false;
             }
             return;
         }
-        egui::TopBottomPanel::bottom("notice-strip")
-            .exact_height(DISMISS_WIDTH)
-            .frame(egui::Frame::NONE.fill(crate::widgets::SURFACE))
-            .show_separator_line(false)
-            .show_inside(ui, |ui| self.show_strip(ui));
-    }
-
-    fn show_strip(&mut self, ui: &mut egui::Ui) {
         let now = Instant::now();
         if self
             .live
@@ -103,17 +100,88 @@ impl Toasts {
         }
 
         let live = self.live.as_mut().unwrap();
-        let strip = ui.max_rect();
-        let divider = (strip.right() - DISMISS_WIDTH).max(strip.left());
-        let copy_rect = egui::Rect::from_min_max(strip.min, egui::pos2(divider, strip.bottom()));
-        let close_rect = strip.with_min_x(divider);
+        let text_inset = 32.;
+        let chrome = text_inset + 12. + DISMISS_WIDTH;
+        let galley = ctx.fonts(|fonts| {
+            let mut job = egui::text::LayoutJob::simple(
+                live.toast.text.clone(),
+                egui::FontId::proportional(14.5),
+                crate::widgets::INK,
+                (available.width() - chrome).min(390.),
+            );
+            job.wrap.max_rows = 3;
+            fonts.layout_job(job)
+        });
+        let size = egui::vec2(
+            galley.size().x + chrome,
+            (galley.size().y + 24.).max(DISMISS_WIDTH),
+        );
+        let card = egui::Rect::from_min_size(
+            egui::pos2(
+                available.center().x - size.x / 2.,
+                available.bottom() - size.y,
+            ),
+            size,
+        );
+        let (copy, close) = egui::Area::new(egui::Id::new(CARD_ID))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .sense(egui::Sense::hover())
+            .fixed_pos(card.min)
+            .default_size(size)
+            // Also clip egui's own background hit region. Don't let its saved
+            // size reposition the new card when the text or viewport changes.
+            .constrain_to(card.intersect(available))
+            .constrain(false)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                // Clip both paint and hit testing to the new card, even if
+                // egui is still using the previous toast's size this frame.
+                let card = egui::Rect::from_min_size(ui.max_rect().min, size);
+                ui.set_clip_rect(card.intersect(available));
+                ui.set_min_size(size);
+                Self::paint_card(ui, card, galley, text_inset, &live.toast)
+            })
+            .inner;
+
+        let hovering = copy.has_focus()
+            || close.has_focus()
+            || (!cfg!(target_os = "android") && (copy.hovered() || close.hovered()));
+        if live.hovered && !hovering {
+            live.deadline = now + LIFETIME;
+        }
+        live.hovered = hovering;
+        if copy.clicked() {
+            #[cfg(target_os = "android")]
+            let _ = crate::android_host::copy_text(&live.toast.text, false);
+            #[cfg(not(target_os = "android"))]
+            ctx.copy_text(live.toast.text.clone());
+        }
+        if close.clicked() || copy.clicked() {
+            self.live = None;
+            ctx.request_repaint();
+        } else if !hovering && !live.toast.tone.sticky() {
+            ctx.request_repaint_after(live.deadline.saturating_duration_since(now));
+        }
+    }
+
+    fn paint_card(
+        ui: &mut egui::Ui,
+        card: egui::Rect,
+        galley: std::sync::Arc<egui::Galley>,
+        text_inset: f32,
+        toast: &Toast,
+    ) -> (egui::Response, egui::Response) {
+        let divider = card.right() - DISMISS_WIDTH;
+        let copy_rect = egui::Rect::from_min_max(card.min, egui::pos2(divider, card.bottom()));
+        let close_rect = card.with_min_x(divider);
         let copy = ui.interact(copy_rect, ui.id().with("copy"), egui::Sense::click());
         let close = ui.interact(close_rect, ui.id().with("close"), egui::Sense::click());
         copy.widget_info(|| {
             egui::WidgetInfo::labeled(
                 egui::WidgetType::Button,
                 true,
-                format!("Copy notice: {}", live.toast.text),
+                format!("Copy notice: {}", toast.text),
             )
         });
         close.widget_info(|| {
@@ -123,33 +191,26 @@ impl Toasts {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
         }
 
-        let text_left = strip.left() + 30.;
-        let max_text = (copy_rect.right() - text_left - 8.).max(1.);
-        let galley = ui.fonts(|fonts| {
-            let mut job = egui::text::LayoutJob::simple(
-                live.toast.text.clone(),
-                egui::FontId::proportional(14.5),
-                crate::widgets::INK,
-                max_text,
-            );
-            job.wrap.max_rows = 2;
-            fonts.layout_job(job)
-        });
-        let accent = match live.toast.tone {
+        let accent = match toast.tone {
             Tone::Info => crate::widgets::FOCUS,
             Tone::Success => crate::widgets::PRIMARY,
             Tone::Warning => crate::widgets::WARNING,
             Tone::Error => crate::widgets::DANGER,
         };
         let painter = ui.painter();
-        painter.hline(
-            strip.x_range(),
-            strip.top() + 0.5,
-            (1., crate::widgets::LINE),
+        painter.rect_filled(card, 8., crate::widgets::SURFACE);
+        painter.rect_stroke(
+            card,
+            8.,
+            (1., crate::widgets::OUTLINE),
+            egui::StrokeKind::Inside,
         );
-        painter.circle_filled(egui::pos2(strip.left() + 16., strip.center().y), 4., accent);
+        painter.circle_filled(egui::pos2(card.left() + 18., card.center().y), 5., accent);
         ui.painter_at(copy_rect).galley(
-            egui::pos2(text_left, copy_rect.center().y - galley.size().y / 2.),
+            egui::pos2(
+                card.left() + text_inset,
+                card.center().y - galley.size().y / 2.,
+            ),
             galley,
             crate::widgets::INK,
         );
@@ -163,23 +224,7 @@ impl Toasts {
             );
         }
 
-        let hovering = copy.has_focus()
-            || close.has_focus()
-            || (!cfg!(target_os = "android") && (copy.hovered() || close.hovered()));
-        if live.hovered && !hovering {
-            live.deadline = now + LIFETIME;
-        }
-        live.hovered = hovering;
-        if copy.clicked() {
-            crate::widgets::copy_text(ui, &live.toast.text);
-        }
-        if close.clicked() || copy.clicked() {
-            self.live = None;
-            ui.ctx().request_repaint();
-        } else if !hovering && !live.toast.tone.sticky() {
-            ui.ctx()
-                .request_repaint_after(live.deadline.saturating_duration_since(now));
-        }
+        (copy, close)
     }
 }
 
@@ -260,11 +305,11 @@ mod tests {
         toasts: &mut Toasts,
         height: f32,
         events: Vec<egui::Event>,
-    ) -> (egui::Rect, bool) {
+    ) -> (egui::Rect, bool, Vec<egui::output::OutputCommand>) {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320., height));
         let mut content = egui::Rect::NOTHING;
         let mut clicked = false;
-        let _ = ctx.run(
+        let output = ctx.run(
             egui::RawInput {
                 screen_rect: Some(screen),
                 events,
@@ -274,22 +319,23 @@ mod tests {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE)
                     .show(ctx, |ui| {
-                        toasts.show(ui);
                         content = ui.available_rect_before_wrap();
-                        let rect = content.with_min_y(content.bottom() - 48.);
+                        let rect =
+                            egui::Rect::from_min_size(egui::pos2(12., 160.), egui::vec2(160., 48.));
                         clicked |= ui.put(rect, egui::Button::new("Page action")).clicked();
                     });
+                toasts.show(ctx, screen, content.bottom());
             },
         );
-        (content, clicked)
+        (content, clicked, output.platform_output.commands)
     }
 
     #[test]
-    fn the_strip_keeps_the_same_space_when_a_notice_appears_or_expires() {
+    fn a_toast_appears_and_expires_without_moving_the_page() {
         let ctx = egui::Context::default();
         let mut toasts = Toasts::default();
-        let (empty, _) = frame(&ctx, &mut toasts, 600., vec![]);
-        assert_eq!(empty.bottom(), 600. - DISMISS_WIDTH);
+        let empty = frame(&ctx, &mut toasts, 600., vec![]).0;
+        assert_eq!(empty.bottom(), 600.);
         toasts.push("Long notice text ".repeat(12), Tone::Success);
         assert_eq!(frame(&ctx, &mut toasts, 600., vec![]).0, empty);
         toasts.live.as_mut().unwrap().deadline = Instant::now() - Duration::from_secs(1);
@@ -298,44 +344,63 @@ mod tests {
     }
 
     #[test]
-    fn a_sticky_notice_leaves_the_page_action_tappable_and_can_be_dismissed() {
+    fn a_sticky_toast_leaves_the_page_action_tappable_and_can_be_dismissed() {
         let ctx = egui::Context::default();
         let mut toasts = Toasts::default();
         toasts.push("Could not start sharing", Tone::Error);
-        let (content, _) = frame(&ctx, &mut toasts, 600., vec![]);
+        frame(&ctx, &mut toasts, 600., vec![]);
+        frame(&ctx, &mut toasts, 600., vec![]);
         toasts.live.as_mut().unwrap().deadline = Instant::now() - Duration::from_secs(1);
-        let click = |pos| {
-            [true, false].map(|pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            })
-        };
-        let pos = egui::pos2(content.center().x, content.bottom() - 24.);
-        let [press, release] = click(pos);
-        frame(
-            &ctx,
-            &mut toasts,
-            600.,
-            vec![egui::Event::PointerMoved(pos), press],
-        );
-        assert!(frame(&ctx, &mut toasts, 600., vec![release]).1);
+        let (clicked, _) = click(&ctx, &mut toasts, egui::pos2(90., 184.));
+        assert!(clicked);
         assert!(toasts.live.is_some(), "an error must not expire on its own");
 
-        let pos = egui::pos2(content.right() - DISMISS_WIDTH / 2., content.bottom() + 24.);
-        let [press, release] = click(pos);
-        frame(
-            &ctx,
-            &mut toasts,
-            600.,
-            vec![egui::Event::PointerMoved(pos), press],
-        );
-        assert!(!frame(&ctx, &mut toasts, 600., vec![release]).1);
+        let card = ctx.memory(|m| m.area_rect(egui::Id::new(CARD_ID))).unwrap();
+        let pos = egui::pos2(card.right() - DISMISS_WIDTH / 2., card.center().y);
+        let (clicked, _) = click(&ctx, &mut toasts, pos);
+        assert!(!clicked);
         assert!(
             toasts.live.is_none(),
             "the dismiss button clears the notice"
         );
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn tapping_the_toast_copies_the_message_and_clears_it() {
+        let ctx = egui::Context::default();
+        let mut toasts = Toasts::default();
+        let message = "Could not start sharing";
+        toasts.push(message, Tone::Error);
+        frame(&ctx, &mut toasts, 600., vec![]);
+        frame(&ctx, &mut toasts, 600., vec![]);
+        let card = ctx.memory(|m| m.area_rect(egui::Id::new(CARD_ID))).unwrap();
+        let (_, commands) = click(&ctx, &mut toasts, card.center());
+        assert!(commands
+            .iter()
+            .any(|c| matches!(c, egui::output::OutputCommand::CopyText(text) if text == message)));
+        assert!(toasts.live.is_none());
+    }
+
+    fn click(
+        ctx: &egui::Context,
+        toasts: &mut Toasts,
+        pos: egui::Pos2,
+    ) -> (bool, Vec<egui::output::OutputCommand>) {
+        let [press, release] = [true, false].map(|pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        frame(
+            ctx,
+            toasts,
+            600.,
+            vec![egui::Event::PointerMoved(pos), press],
+        );
+        let (_, clicked, commands) = frame(ctx, toasts, 600., vec![release]);
+        (clicked, commands)
     }
 
     #[test]
@@ -345,7 +410,7 @@ mod tests {
         toasts.push("Could not start sharing", Tone::Error);
         assert_eq!(frame(&ctx, &mut toasts, 100., vec![]).0.bottom(), 100.);
         assert!(toasts.live.is_none());
-        assert_eq!(frame(&ctx, &mut toasts, 600., vec![]).0.bottom(), 552.);
+        assert_eq!(frame(&ctx, &mut toasts, 600., vec![]).0.bottom(), 600.);
         assert!(toasts.live.is_some());
         assert_eq!(frame(&ctx, &mut toasts, 100., vec![]).0.bottom(), 100.);
         assert!(toasts.live.is_some());

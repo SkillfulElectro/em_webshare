@@ -248,8 +248,11 @@ def main(apk):
     else:
         raise AssertionError("Connect action could not be found above the navigation")
 
+    def approval_visible():
+        return any(re.search(r"approval", word["text"], re.I) for word in words())
+
     for _ in range(5):
-        if any(re.search(r"approval", word["text"], re.I) for word in words()):
+        if approval_visible():
             break
         time.sleep(0.5)
     else:
@@ -258,6 +261,8 @@ def main(apk):
     adb("shell", "input", "swipe", scroll_x, str(int(height * 0.30)),
         scroll_x, str(int(height * 0.70)), "450")
     time.sleep(0.7)
+    if not approval_visible():
+        raise AssertionError("scrolling the form should leave the approval toast visible")
     tap_address()
     wait_for(lambda s: shown(s, True) and serving_our_editor(s),
              "keyboard opens while a notice is visible")
