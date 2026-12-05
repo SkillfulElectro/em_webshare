@@ -141,7 +141,7 @@ impl Connections {
 
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
         // Room tabs sit in their own bar, so they never overlap the form.
-        let bar = egui::Frame::new()
+        egui::Frame::new()
             .fill(crate::widgets::SURFACE)
             .inner_margin(egui::Margin::symmetric(10, 4))
             .corner_radius(12)

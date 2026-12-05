@@ -326,7 +326,17 @@ impl Sponsors {
 
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime) {
         self.update(ui.ctx(), rt);
-        let campaign = self.current.map(|i| &self.campaigns[i]);
+        let title = self.current.map_or_else(
+            || "Sponsor EMWebShare".to_owned(),
+            |index| self.campaigns[index].title.clone(),
+        );
+        let message = self.current.map_or_else(
+            || "Support local file sharing and chat. Ask about a placement on Telegram.".to_owned(),
+            |index| self.campaigns[index].message.clone(),
+        );
+        let destination = self
+            .current
+            .map(|index| self.campaigns[index].destination_url.clone());
         let texture = self.texture.as_ref().unwrap_or(&self.fallback);
         ui.horizontal(|ui| {
             let size = texture.size_vec2();
@@ -334,28 +344,20 @@ impl Sponsors {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.;
                 ui.colored_label(crate::widgets::FOCUS, "SPONSOR");
-                ui.add(
-                    egui::Label::new(campaign.map_or("Sponsor EMWebShare", |c| c.title.as_str()))
-                        .truncate(),
-                );
+                ui.add(egui::Label::new(title).truncate());
             });
         });
         egui::CollapsingHeader::new("Sponsor message and links")
             .id_salt("sponsor-details")
             .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(campaign.map_or(
-                        "Support local file sharing and chat. Ask about a placement on Telegram.",
-                        |c| c.message.as_str(),
-                    ))
-                    .wrap(),
-                );
-                let audio_url = campaign
-                    .and_then(|c| c.audio_url.clone())
+                ui.add(egui::Label::new(message).wrap());
+                let audio_url = self
+                    .current
+                    .and_then(|index| self.campaigns[index].audio_url.clone())
                     .filter(|url| media_url(url, ".mp3"));
                 ui.horizontal_wrapped(|ui| {
-                    if let Some(c) = campaign {
-                        ui.hyperlink_to("Visit sponsor", &c.destination_url);
+                    if let Some(url) = destination {
+                        ui.hyperlink_to("Visit sponsor", url);
                     }
                     ui.hyperlink_to("Sponsor policy", POLICY);
                     ui.hyperlink_to("@mronoob · Telegram", CONTACT);
