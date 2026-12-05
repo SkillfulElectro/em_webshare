@@ -37,7 +37,7 @@ pub fn set_repaint(target: Option<(egui::Context, tokio::runtime::Handle)>) {
     *REPAINT.lock() = target;
 }
 
-fn repaint() {
+pub(crate) fn repaint() {
     let target = REPAINT.lock().clone();
     if let Some((ctx, runtime)) = target {
         // Insets and IME callbacks run on Android's main thread. Never wait

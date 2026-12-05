@@ -77,15 +77,18 @@ impl Updates {
         Ok(())
     }
 
-    pub fn check(&mut self, runtime: &tokio::runtime::Runtime) {
+    pub fn check(&mut self, ctx: &eframe::egui::Context, runtime: &tokio::runtime::Runtime) {
         let Some(repo) = REPOSITORY else { return };
         let previews = self.prefs.previews;
         let (tx, rx) = oneshot::channel();
         self.pending = Some(rx);
         self.available = None;
         self.status = "Checking releases…".into();
+        let ctx = ctx.clone();
         runtime.spawn(async move {
-            let _ = tx.send(fetch(repo, previews).await);
+            if tx.send(fetch(repo, previews).await).is_ok() {
+                ctx.request_repaint();
+            }
         });
     }
 

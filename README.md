@@ -35,7 +35,7 @@ Use a development machine with JDK 17, Gradle 8.9, Android SDK Platform 35, NDK 
 
 ## Builds and updates
 
-In GitHub Actions, open **Build all platforms → Run workflow**. Choose a version (default `1.0.2`). Leave **Publish** unchecked to get downloadable build artifacts. For a preview, check **Prerelease**: `2.0.0` becomes `v2.0.0-rc.<run number>`, or enter an explicit version such as `2.0.0-beta.3`.
+In GitHub Actions, open **Build all platforms → Run workflow**. Choose a version. Leave **Publish** unchecked to get downloadable build artifacts. For a preview, check **Prerelease**: `2.0.0` becomes `v2.0.0-rc.<run number>`, or enter an explicit version such as `2.0.0-beta.3`.
 
 Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare-<platform>-<architecture>-v<version>.zip`. Extract the executable, macOS app or APK before opening it. Publishing creates a tagged release after all platform builds pass. The workflow updates `version.json` on the default branch with the highest published stable and preview versions independently. An empty channel is `null`. Every build is signed when its certificate is configured, so development and release artifacts share one signature and need no uninstall between upgrades. The workflow reads these repository secrets:
 

@@ -105,7 +105,6 @@ impl Connections {
         }
     }
 
-    /// Hand pending messages to the shared toast queue exactly once.
     pub fn take_notices(&mut self) -> Vec<String> {
         let mut notices = Vec::new();
         if !self.saved_notice.is_empty() {
@@ -140,7 +139,6 @@ impl Connections {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
-        // Room tabs sit in their own bar, so they never overlap the form.
         egui::Frame::new()
             .fill(crate::widgets::SURFACE)
             .inner_margin(egui::Margin::symmetric(10, 4))
@@ -300,24 +298,23 @@ impl Connections {
             });
         discovery.into_iter().chain(history).min()
     }
-
-    pub fn busy(&self) -> bool {
-        self.sessions
-            .iter()
-            .any(|session| session.pending.is_some())
-    }
 }
 
 impl Connection {
     fn run(
         &mut self,
+        ctx: &egui::Context,
         rt: &Runtime,
         work: impl Future<Output = anyhow::Result<Event>> + Send + 'static,
     ) {
         let (tx, rx) = oneshot::channel();
         self.pending = Some(rx);
+        let ctx = ctx.clone();
+        ctx.request_repaint();
         rt.spawn(async move {
-            let _ = tx.send(work.await);
+            if tx.send(work.await).is_ok() {
+                ctx.request_repaint();
+            }
         });
     }
 
@@ -488,7 +485,7 @@ impl Connection {
                 self.ca.clone()
             };
             let allow_plaintext = self.allow_plaintext;
-            self.run(rt, async move {
+            self.run(ui.ctx(), rt, async move {
                 let peer = match Peer::connect(&address, &password, &ca, allow_plaintext).await {
                     Err(error) if ca.is_empty() && error.is::<crate::peer::UnknownIssuer>() => {
                         let origin = crate::peer::parse_address(&address)?;
@@ -529,26 +526,28 @@ impl Connection {
             ui.collapsing("Files on host", |ui| {
                 if ui.button("Refresh list").clicked() {
                     let p = peer.clone();
-                    self.run(rt, async move { Ok(Event::Files(p.files().await?)) });
+                    self.run(
+                        ui.ctx(),
+                        rt,
+                        async move { Ok(Event::Files(p.files().await?)) },
+                    );
                 }
-                ui.weak("Choose a file to download it into Shared files.");
                 if let Some(name) = select_file(ui, &self.files, &mut self.remote_page, "Download")
                 {
                     let (p, room) = (peer.clone(), room.clone());
                     let generation = room.generation();
-                    self.run(rt, async move {
+                    self.run(ui.ctx(), rt, async move {
                         p.download(room, generation, &name).await?;
                         Ok(Event::Received)
                     });
                 }
             });
             ui.collapsing("Send from Shared files", |ui| {
-                ui.weak("Choose a local file to send it to the connected host.");
                 if let Some(name) = select_file(ui, &room.snapshot(), &mut self.local_page, "Send")
                 {
                     if let Some(source) = room.file_with_size(&name) {
                         let p = peer.clone();
-                        self.run(rt, async move {
+                        self.run(ui.ctx(), rt, async move {
                             p.upload(source, &name).await?;
                             Ok(Event::Files(p.files().await?))
                         });
@@ -572,7 +571,7 @@ impl Connection {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 if messages.is_empty() {
-                    ui.weak("No messages yet. Start the conversation below.");
+                    ui.weak("No messages yet.");
                 }
                 for msg in messages {
                     copied |= widgets::bubble(ui, msg);
@@ -588,7 +587,7 @@ impl Connection {
             self.pending.is_none(),
         ) {
             let (p, name, msg) = (peer.clone(), self.username.clone(), self.draft.clone());
-            self.run(rt, async move {
+            self.run(ui.ctx(), rt, async move {
                 p.post(&name, &msg).await?;
                 Ok(Event::Sent(msg))
             });

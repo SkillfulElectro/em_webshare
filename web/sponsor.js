@@ -9,7 +9,7 @@
     const sound = element('sound'), refresh = element('refresh'), visit = element('visit');
     const status = element('status');
     const fallback = {title: title.textContent, message: message.textContent};
-    let campaigns = [], current = fallback, artUrl, soundUrl, audio, artRequest, soundRequest;
+    let campaigns = [], current = fallback, artUrl, soundUrl, audio, artRequest, soundRequest, rotationTimer;
 
     function validMedia(url, extension) {
         if (typeof url !== 'string' || !url.startsWith(media)) return false;
@@ -76,19 +76,26 @@
             art.src = artUrl = URL.createObjectURL(blob.slice(0, blob.size, 'image/png'));
         } catch (_) { /* Keep bundled artwork. */ }
     }
-    function select(force = false) {
-        const now = Math.floor(Date.now() / 1000);
+    function select() {
+        clearTimeout(rotationTimer);
+        if (document.hidden) return;
+        const time = Date.now(), now = Math.floor(time / 1000);
         const active = campaigns.filter(c => c.enabled !== false && (c.starts_at == null || c.starts_at <= now) && (c.ends_at == null || now <= c.ends_at));
+        let next = active.length > 1 ? now + 30 - now % 30 : Infinity;
+        for (const c of campaigns) {
+            if (c.enabled === false) continue;
+            if (c.starts_at > now) next = Math.min(next, c.starts_at);
+            if (c.ends_at != null && c.ends_at >= now) next = Math.min(next, c.ends_at + 1);
+        }
+        if (Number.isFinite(next)) rotationTimer = setTimeout(select, Math.min(2147483647, next * 1000 - time));
         const card = active.length ? active[Math.floor(now / 30) % active.length] : fallback;
-        if (!force && card === current) return;
+        if (card === current) return;
         mute(); current = card;
         title.textContent = card.title;
         message.textContent = card.message || '';
         visit.href = card.destination_url || 'https://t.me/mronoob';
         visit.setAttribute('aria-label', 'Visit ' + card.title);
-        // The control is always available; a card with no clip simply stays
-        // quiet when it is pressed, so no explanatory text is shown.
-        sound.disabled = refresh.disabled;
+        visit.title = [card.title, card.message].filter(Boolean).join('\n');
         artwork(card);
     }
     async function reload() {
@@ -100,9 +107,9 @@
             if (!Array.isArray(feed.sponsors) || feed.sponsors.length > 32) throw Error('Invalid feed');
             campaigns = feed.sponsors.filter(valid);
             status.textContent = '';
-        } catch (_) { campaigns = []; status.textContent = 'Sponsor list unavailable.'; }
+        } catch (_) { status.textContent = 'Sponsor list unavailable.'; }
         refresh.disabled = sound.disabled = false;
-        select(true);
+        select();
     }
     sound.onclick = async () => {
         if (soundRequest || audio) { mute(); return; }
@@ -123,9 +130,9 @@
             if (!request.signal.aborted) { mute(); status.textContent = 'Sponsor audio unavailable.'; }
         }
     };
-    document.addEventListener('visibilitychange', () => { if (document.hidden) mute(); else select(); });
-    window.addEventListener('pagehide', mute);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) mute(); select(); });
+    window.addEventListener('pagehide', () => { clearTimeout(rotationTimer); mute(); });
+    window.addEventListener('pageshow', select);
     refresh.onclick = reload;
-    setInterval(() => { if (!document.hidden) select(); }, 1000);
     reload();
 })();

@@ -690,14 +690,10 @@ pub fn extension_label(name: &str) -> String {
     ext.to_ascii_uppercase()
 }
 
-/// A segmented control: one rounded track with the active segment filled.
-///
-/// It reads as a single control and makes the selection obvious, which is
-/// what modern interfaces use in place of a row of separate buttons.
 pub fn segmented(
     ui: &mut egui::Ui,
     id: &str,
-    items: &[(&str, bool)],
+    items: &[(&str, bool, bool)],
     height: f32,
 ) -> Option<usize> {
     let (rect, _) = ui.allocate_exact_size(
@@ -708,18 +704,23 @@ pub fn segmented(
     painter.rect_filled(rect, height / 2., RAISED);
     let segment = rect.width() / items.len().max(1) as f32;
     let mut clicked = None;
-    for (index, (label, active)) in items.iter().enumerate() {
+    for (index, &(label, active, badge)) in items.iter().enumerate() {
         let cell = egui::Rect::from_min_size(
             egui::pos2(rect.left() + segment * index as f32, rect.top()),
             egui::vec2(segment, height),
         );
         let inner = egui::Rect::from_center_size(cell.center(), cell.size() - egui::vec2(6., 6.));
         let response = ui.interact(cell, ui.id().with((id, index)), egui::Sense::click());
-        if response.hovered() && !*active {
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label)
+        });
+        if response.hovered() && !active {
             painter.rect_filled(inner, height / 2. - 3., HOVER);
         }
-        if *active {
+        if active {
             painter.rect_filled(inner, height / 2. - 3., SELECTED);
+        }
+        if active || response.has_focus() {
             painter.rect_stroke(
                 inner,
                 height / 2. - 3.,
@@ -730,10 +731,13 @@ pub fn segmented(
         painter.text(
             cell.center(),
             egui::Align2::CENTER_CENTER,
-            *label,
+            label,
             egui::FontId::proportional(14.),
-            if *active { PRIMARY } else { MUTED },
+            if active { PRIMARY } else { MUTED },
         );
+        if badge {
+            painter.circle_filled(egui::pos2(cell.center().x, cell.bottom() - 8.), 2., PRIMARY);
+        }
         if response.clicked() {
             clicked = Some(index);
         }
@@ -741,9 +745,7 @@ pub fn segmented(
     clicked
 }
 
-/// One row in the desktop navigation rail: a rounded, full-width target with a
-/// small accent bar for the current page.
-pub fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool, width: f32) -> bool {
+pub fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool, badge: bool, width: f32) -> bool {
     let height = 42.;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     response.widget_info(|| {
@@ -770,6 +772,9 @@ pub fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool, width: f32) -> b
         egui::FontId::proportional(15.),
         if selected { PRIMARY } else { MUTED },
     );
+    if badge {
+        painter.circle_filled(egui::pos2(rect.right() - 12., rect.center().y), 3., PRIMARY);
+    }
     if response.has_focus() {
         painter.rect_stroke(
             rect,
@@ -991,16 +996,16 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
     }
 }
 
-/// A spinner that draws the current phase without asking for an immediate
-/// repaint. The caller decides how often it should be redrawn.
 pub fn spinner(ui: &mut egui::Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;
     }
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(32));
     let time = ui.input(|input| input.time);
     let start = time * std::f64::consts::TAU;
-    let end = start + 240f64.to_radians() * time.sin();
+    let end = start + 220f64.to_radians();
     let points = (0..20)
         .map(|i| {
             let angle = start + (end - start) * i as f64 / 19.0;

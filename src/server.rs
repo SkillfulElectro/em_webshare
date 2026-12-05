@@ -345,9 +345,7 @@ fn routes(api: Api) -> Router {
         app = app.route(
             path,
             get(move || async move {
-                // The room page and its scripts change with every release. A
-                // cached copy in a phone browser would keep showing the old
-                // page, which looks like the app not updating.
+                // Room pages must match the APIs of the currently running host.
                 (
                     [
                         (header::CONTENT_TYPE, mime),
@@ -380,8 +378,6 @@ fn routes(api: Api) -> Router {
         .route(
             "/cert.crt",
             get(|State(api): State<Api>| async move {
-                // A plain room serves no certificate; handing back an empty
-                // file made browsers install nothing and report it as corrupt.
                 if api.pem.is_empty() {
                     return StatusCode::NOT_FOUND.into_response();
                 }
@@ -602,7 +598,6 @@ pub struct Running {
     pub urls: Vec<String>,
     pub public_ca: Arc<str>,
     pub handle: axum_server::Handle<SocketAddr>,
-    pub task: tokio::task::JoinHandle<std::io::Result<()>>,
     pub protocol: Protocol,
     /// What the listener actually speaks, so the label never claims TLS-only
     /// versions for a plain room.
@@ -640,6 +635,12 @@ impl Running {
         if let Some(endpoint) = &self.quic {
             endpoint.close();
         }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
@@ -1144,7 +1145,7 @@ pub async fn start(
     https: bool,
     password: String,
     protocol: Protocol,
-) -> anyhow::Result<Running> {
+) -> anyhow::Result<(Running, tokio::task::JoinHandle<std::io::Result<()>>)> {
     // Serving HTTP/2 or HTTP/3 without TLS gives a listener no browser can
     // speak to, which looks like "the HTTP address does not work". A plain room
     // is HTTP/1.1, and a saved TLS-only choice quietly becomes Auto.
@@ -1239,19 +1240,21 @@ pub async fn start(
         )
         .ok()
     });
-    Ok(Running {
-        public_ca,
-        urls: addresses
-            .iter()
-            .map(|ip| format!("{}://{ip}:{port}", if https { "https" } else { "http" }))
-            .collect(),
-        handle,
+    Ok((
+        Running {
+            public_ca,
+            urls: addresses
+                .iter()
+                .map(|ip| format!("{}://{ip}:{port}", if https { "https" } else { "http" }))
+                .collect(),
+            handle,
+            protocol,
+            https,
+            quic,
+            announce,
+        },
         task,
-        protocol,
-        https,
-        quic,
-        announce,
-    })
+    ))
 }
 
 /// TCP and QUIC share the certificate, but only the selected HTTP versions are

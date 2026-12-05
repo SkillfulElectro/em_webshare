@@ -49,13 +49,23 @@ fn selected(campaigns: &[Campaign], now: u64) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+fn next_change(campaigns: &[Campaign], now: u64) -> Option<u64> {
+    let scheduled = campaigns
+        .iter()
+        .filter(|c| c.enabled != Some(false))
+        .flat_map(|c| [c.starts_at, c.ends_at.and_then(|end| end.checked_add(1))])
+        .flatten()
+        .filter(|&time| time > now)
+        .min();
+    let rotation = (campaigns.iter().filter(|c| c.active(now)).count() > 1)
+        .then(|| now.saturating_add(30 - now % 30));
+    scheduled.into_iter().chain(rotation).min()
+}
+
 fn elide(painter: &egui::Painter, text: &str, size: f32, width: f32) -> String {
     crate::widgets::elide_text(painter, text, size, width)
 }
 
-/// The exact height one line of `size` occupies, measured with the real font.
-/// Rows derived from it can never overlap, whatever the platform's fallback
-/// font reports as its line height.
 fn line_height(painter: &egui::Painter, size: f32) -> f32 {
     painter
         .layout_no_wrap(
@@ -67,9 +77,6 @@ fn line_height(painter: &egui::Painter, size: f32) -> f32 {
         .y
 }
 
-/// Wraps `text` into at most `rows` lines that fit `width`, ending with an
-/// ellipsis when words are left over. Measuring with the real font keeps the
-/// result exact on every platform, so a fixed-height row never clips it.
 fn wrap_lines(
     painter: &egui::Painter,
     text: &str,
@@ -109,7 +116,6 @@ fn wrap_lines(
             .map(|line| elide(painter, line, size, width))
             .collect();
     }
-    // Everything after the last visible row is summarised by the ellipsis.
     let mut kept: Vec<String> = lines
         .drain(..rows - 1)
         .map(|line| elide(painter, &line, size, width))
@@ -118,7 +124,6 @@ fn wrap_lines(
     kept
 }
 
-/// Type scales the sponsor card may use, largest first.
 fn type_scales(narrow: bool) -> [(f32, f32, f32); 3] {
     if narrow {
         [(13., 11.5, 10.), (12., 11., 9.5), (11.5, 10.5, 9.)]
@@ -127,9 +132,6 @@ fn type_scales(narrow: bool) -> [(f32, f32, f32); 3] {
     }
 }
 
-/// Chooses the largest type scale whose three rows fit in `budget`, measuring
-/// each candidate with `line_height`. The returned total is the exact height
-/// the card will use, so the fit check and the layout cannot disagree.
 fn fit_scale(
     narrow: bool,
     message_rows: usize,
@@ -147,7 +149,6 @@ fn fit_scale(
             break;
         }
     }
-    // The scale list is never empty, but stay total anyway.
     chosen.unwrap_or((15., 13., 10.5, 0.))
 }
 
@@ -236,12 +237,16 @@ struct Load<T> {
 }
 impl<T: Send + 'static> Load<T> {
     fn start(
+        ctx: &egui::Context,
         rt: &Runtime,
         f: impl std::future::Future<Output = Result<T>> + Send + 'static,
     ) -> Self {
         let (tx, result) = tokio::sync::oneshot::channel();
+        let ctx = ctx.clone();
         let task = rt.spawn(async move {
-            let _ = tx.send(f.await);
+            if tx.send(f.await).is_ok() {
+                ctx.request_repaint();
+            }
         });
         Self { result, task }
     }
@@ -268,7 +273,7 @@ struct Playback {
     result: mpsc::Receiver<Result<()>>,
 }
 impl Playback {
-    fn start(mp3: Vec<u8>) -> Result<Self> {
+    fn start(ctx: egui::Context, mp3: Vec<u8>) -> Result<Self> {
         let (stop, stopped) = mpsc::channel();
         let (done, result) = mpsc::channel();
         std::thread::Builder::new()
@@ -292,7 +297,9 @@ impl Playback {
                     {}
                     Ok(())
                 };
-                let _ = done.send(play());
+                if done.send(play()).is_ok() {
+                    ctx.request_repaint();
+                }
             })?;
         Ok(Self {
             _stop: stop,
@@ -310,11 +317,7 @@ pub struct Sponsors {
     texture: Option<egui::TextureHandle>,
     audio: Option<Load<Vec<u8>>>,
     playing: Option<Playback>,
-    /// Sound preference, off by default. When on, a sponsor clip plays if the
-    /// current campaign has one; otherwise the card simply stays silent.
     sound: bool,
-    /// Set once the current clip finished or failed, so it is not fetched again
-    /// on every frame.
     audio_done: bool,
     status: &'static str,
 }
@@ -325,7 +328,7 @@ impl Sponsors {
             fallback: ctx.load_texture("sponsor-default", image(ART)?, Default::default()),
             campaigns: vec![],
             current: None,
-            feed: Some(Load::start(rt, fetch_feed())),
+            feed: Some(Load::start(ctx, rt, fetch_feed())),
             artwork: None,
             texture: None,
             audio: None,
@@ -336,40 +339,37 @@ impl Sponsors {
         })
     }
 
-    /// Pauses the current clip; it restarts once the page is visible again.
     pub fn pause(&mut self) {
         self.stop();
     }
 
-    /// Stops any clip without changing the sound preference.
     fn stop(&mut self) {
         self.audio = None;
         self.playing = None;
     }
 
-    /// True only while data is in flight: the feed, artwork or audio. Playback
-    /// is deliberately excluded so a clip cannot keep the UI repainting.
-    pub fn loading(&self) -> bool {
-        self.feed.is_some() || self.artwork.is_some() || self.audio.is_some()
-    }
-
     fn update(&mut self, ctx: &egui::Context, rt: &Runtime) {
         if let Some(result) = Load::poll(&mut self.feed) {
-            self.stop();
-            self.current = None;
-            self.artwork = None;
-            self.texture = None;
-            self.status = if result.is_err() {
-                "Sponsor list unavailable."
-            } else {
-                ""
-            };
-            self.campaigns = result.unwrap_or_default();
+            match result {
+                Ok(campaigns) => {
+                    self.stop();
+                    self.current = None;
+                    self.artwork = None;
+                    self.texture = None;
+                    self.campaigns = campaigns;
+                    self.status = "";
+                }
+                Err(_) => self.status = "Sponsor list unavailable.",
+            }
         }
-        let now = SystemTime::now()
+        let elapsed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+            .unwrap_or_default();
+        let now = elapsed.as_secs();
+        if let Some(next) = next_change(&self.campaigns, now) {
+            let delay = Duration::from_secs(next).saturating_sub(elapsed);
+            ctx.request_repaint_after(delay.min(Duration::from_secs(24 * 60 * 60)));
+        }
         let current = selected(&self.campaigns, now);
         if current != self.current {
             self.stop();
@@ -380,20 +380,28 @@ impl Sponsors {
             self.artwork = current
                 .and_then(|i| self.campaigns[i].icon_url.clone())
                 .filter(|url| media_url(url, ".png"))
-                .map(|url| Load::start(rt, async move { image(&bytes(&url, 1024 * 1024).await?) }));
+                .map(|url| {
+                    Load::start(
+                        ctx,
+                        rt,
+                        async move { image(&bytes(&url, 1024 * 1024).await?) },
+                    )
+                });
         }
-        // Honour the sound preference for the current campaign: start a clip when
-        // one is available, and never keep playing when sound is off.
         let audio_url = self
             .current
             .and_then(|i| self.campaigns.get(i))
             .and_then(|c| c.audio_url.clone())
             .filter(|url| media_url(url, ".mp3"));
-        if !self.sound {
+        if !self.sound || !ctx.input(|input| input.focused) {
             self.stop();
-        } else if !self.audio_done && self.playing.is_none() && self.audio.is_none() {
+        } else if self.feed.is_none()
+            && !self.audio_done
+            && self.playing.is_none()
+            && self.audio.is_none()
+        {
             if let Some(url) = audio_url {
-                self.audio = Some(Load::start(rt, async move {
+                self.audio = Some(Load::start(ctx, rt, async move {
                     bytes(&url, 2 * 1024 * 1024).await
                 }));
             }
@@ -404,10 +412,9 @@ impl Sponsors {
                 .map(|im| ctx.load_texture("sponsor-art", im, Default::default()));
         }
         if let Some(result) = Load::poll(&mut self.audio) {
-            match result.and_then(Playback::start) {
+            match result.and_then(|mp3| Playback::start(ctx.clone(), mp3)) {
                 Ok(player) => self.playing = Some(player),
                 Err(_) => {
-                    // Do not retry a clip that cannot be fetched or decoded.
                     self.audio_done = true;
                     self.status = "Sponsor audio unavailable.";
                 }
@@ -415,7 +422,6 @@ impl Sponsors {
         }
         if let Some(result) = self.playing.as_ref().and_then(|p| p.result.try_recv().ok()) {
             self.playing = None;
-            // The clip is over; it is not looped or downloaded again.
             self.audio_done = true;
             if result.is_err() {
                 self.status = "Sponsor audio unavailable.";
@@ -426,34 +432,25 @@ impl Sponsors {
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime) {
         self.update(ui.ctx(), rt);
         let title = self.current.map_or_else(
-            || "Sponsor EMWebShare".to_owned(),
+            || "Sponsor us".to_owned(),
             |index| self.campaigns[index].title.clone(),
         );
         let message = self.current.map_or_else(
-            || "Support local file sharing and chat. Ask about a placement on Telegram.".to_owned(),
+            || "Ask us on Telegram.".to_owned(),
             |index| self.campaigns[index].message.clone(),
         );
         let destination = self
             .current
             .map(|index| self.campaigns[index].destination_url.clone())
             .unwrap_or_else(|| CONTACT.into());
-        let audio_url = self
-            .current
-            .and_then(|index| self.campaigns[index].audio_url.clone())
-            .filter(|url| media_url(url, ".mp3"));
         let texture = self.texture.as_ref().unwrap_or(&self.fallback).id();
 
-        // Fixed geometry for every campaign. Text is measured and wrapped by
-        // the card itself instead of a child UI, so it can never be clipped,
-        // overflow its row, or push a control out of place.
         let narrow = ui.available_width() < 380.;
         let height = if narrow { 92. } else { 76. };
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), height),
             egui::Sense::hover(),
         );
-        // Narrow phones keep room for text by shrinking the artwork and the
-        // two controls, never by pushing text under them.
         let pad = 8.;
         let inner = rect.shrink(pad);
         let art_size = if narrow {
@@ -475,8 +472,6 @@ impl Sponsors {
         let link_rect =
             egui::Rect::from_min_max(rect.min, egui::pos2(sound_rect.left() - 4., rect.bottom()));
 
-        // Register interactions before painting so the visuals below reflect
-        // this frame's hover and press state without an extra repaint.
         let visit = ui.interact(
             link_rect,
             ui.id().with("sponsor-link"),
@@ -492,14 +487,14 @@ impl Sponsors {
             } else {
                 "Turn sound on"
             },
-            true,
+            self.feed.is_none(),
         );
         let refresh = icon_button_at(
             ui,
             refresh_rect,
             "sponsor-refresh",
             "Refresh sponsors",
-            true,
+            self.feed.is_none(),
         );
 
         let painter = ui.painter().clone();
@@ -510,9 +505,6 @@ impl Sponsors {
             (1.0_f32, crate::widgets::LINE),
             egui::StrokeKind::Inside,
         );
-        // The card keeps one fill, and the link area brightens on hover. That
-        // way the two icon tiles (lighter than the card) stay visible in every
-        // state instead of blending into a hovered background.
         if visit.hovered() {
             painter.rect_filled(link_rect.shrink(2.), 8., crate::widgets::RAISED);
         }
@@ -522,32 +514,23 @@ impl Sponsors {
             egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
             egui::Color32::WHITE,
         );
-        crate::widgets::paint_icon_button(ui, sound_rect, &sound, Icon::Speaker(on), true);
-        crate::widgets::paint_icon_button(ui, refresh_rect, &refresh, Icon::Refresh, true);
+        let ready = self.feed.is_none();
+        crate::widgets::paint_icon_button(ui, sound_rect, &sound, Icon::Speaker(on), ready);
+        crate::widgets::paint_icon_button(ui, refresh_rect, &refresh, Icon::Refresh, ready);
 
         let text_left = art_rect.right() + if narrow { 8. } else { 12. };
         let text_width = (sound_rect.left() - 8. - text_left).max(24.);
-        // Each block owns a fixed slot: the title on one row, the message on
-        // one or two, then the call to action. Slots are reserved up front, so
-        // a long campaign name shortens the title instead of moving anything.
-        // Rows use the font's own measured line height plus a little air, so
-        // two lines can never overlap on any platform.
         let message_rows = if narrow { 2 } else { 1 };
-        // Pick the largest type scale that measurably fits the card. A platform
-        // whose fallback font is taller than expected steps down instead of
-        // pushing text outside the rounded background.
         let (body_size, small_size, eyebrow_size, total) =
             fit_scale(narrow, message_rows, inner.height(), |size| {
                 line_height(&painter, size)
             });
         let body_row = line_height(&painter, body_size) + 2.;
         let small_row = line_height(&painter, small_size) + 2.;
-        let label = if self.status.is_empty() {
-            if narrow {
-                "SPONSOR · VISIT"
-            } else {
-                "SPONSOR · TAP TO VISIT"
-            }
+        let label = if self.feed.is_some() {
+            "REFRESHING…"
+        } else if self.status.is_empty() {
+            "VISIT ↗"
         } else {
             self.status
         };
@@ -593,18 +576,18 @@ impl Sponsors {
             self.audio_done = false;
             if !self.sound {
                 self.stop();
-            } else if audio_url.is_some() {
-                self.playing = None;
             }
+            ui.ctx().request_repaint();
         }
         if refresh.clicked() {
             self.stop();
-            self.feed = Some(Load::start(rt, fetch_feed()));
+            self.feed = Some(Load::start(ui.ctx(), rt, fetch_feed()));
+            ui.ctx().request_repaint();
         }
         if visit.clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(destination));
         }
-        visit.on_hover_text("Visit sponsor");
+        visit.on_hover_text(format!("{title}\n{message}"));
     }
 }
 
@@ -631,6 +614,15 @@ mod tests {
             (71, None),
         ] {
             assert_eq!(selected(&feed.sponsors, now), index);
+        }
+        for (now, next) in [
+            (9, Some(10)),
+            (10, Some(30)),
+            (60, Some(62)),
+            (62, Some(71)),
+            (71, None),
+        ] {
+            assert_eq!(next_change(&feed.sponsors, now), next);
         }
     }
 

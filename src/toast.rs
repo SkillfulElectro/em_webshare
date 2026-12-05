@@ -1,11 +1,7 @@
 use eframe::egui;
 use std::time::{Duration, Instant};
 
-/// How long a toast stays on screen when it is not tapped.
 const LIFETIME: Duration = Duration::from_millis(2600);
-/// Extra time while the pointer rests on a toast, so it can be read.
-const HOVER_GRACE: Duration = Duration::from_millis(2400);
-/// Longest a single toast may be.
 const MAX_CHARS: usize = 240;
 
 /// The tone of a toast. Errors stay until dismissed.
@@ -23,7 +19,6 @@ impl Tone {
     }
 }
 
-/// One queued message.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Toast {
     pub text: String,
@@ -32,15 +27,11 @@ pub struct Toast {
 
 struct Live {
     toast: Toast,
-    /// When the pointer last left the toast, or when it appeared.
-    seen: Instant,
+    deadline: Instant,
+    hovered: bool,
 }
 
-/// Toasts float above the page, one at a time, newest last.
-///
-/// A compact in-app notice appears near the bottom and disappears without
-/// animation. Tapping the message copies and dismisses it; the adjacent close
-/// control dismisses without copying. Errors stay until they are tapped.
+/// Compact in-app notices; tap the message to copy or the close button to dismiss.
 #[derive(Default)]
 pub struct Toasts {
     queue: Vec<Toast>,
@@ -61,13 +52,12 @@ impl Toasts {
         let toast = Toast { text, tone };
         // Repeating the same message restarts the timer instead of stacking.
         if let Some(live) = self.live.as_mut().filter(|live| live.toast == toast) {
-            live.seen = Instant::now();
+            live.deadline = Instant::now() + LIFETIME;
             return;
         }
         if self.queue.last() == Some(&toast) {
             return;
         }
-        // Keep the queue short: only the newest messages matter.
         if self.queue.len() >= 3 {
             self.queue.remove(0);
         }
@@ -94,11 +84,7 @@ impl Toasts {
         self.queue.is_empty() && self.live.is_none()
     }
 
-    /// Draw the current toast near `bottom`, horizontally centered in `screen`.
-    ///
-    /// The overlay is positioned and sized to the card itself. It never
-    /// allocates the rest of the window, so it cannot swallow touches, shift
-    /// the page, or block the UI on Android.
+    /// Only the card owns a layer, leaving the rest of the page interactive.
     pub fn show(&mut self, ctx: &egui::Context, screen: egui::Rect, bottom: f32) -> bool {
         if self.live.is_none() {
             let Some(toast) = self.queue.first().cloned() else {
@@ -107,22 +93,22 @@ impl Toasts {
             self.queue.remove(0);
             self.live = Some(Live {
                 toast,
-                seen: Instant::now(),
+                deadline: Instant::now() + LIFETIME,
+                hovered: false,
             });
-            // The first frame an area is shown is a sizing pass that draws
-            // nothing; ask for the next frame so the notice is visible at once.
-            ctx.request_repaint();
         }
 
         let live = self.live.as_ref().unwrap();
-        let max_text = (screen.width() - 112.).clamp(120., 390.);
+        let max_text = (screen.width() - 104.).clamp(1., 390.);
         let galley = ctx.fonts(|fonts| {
-            fonts.layout(
+            let mut job = egui::text::LayoutJob::simple(
                 live.toast.text.clone(),
                 egui::FontId::proportional(14.5),
                 crate::widgets::INK,
                 max_text,
-            )
+            );
+            job.wrap.max_rows = 3;
+            fonts.layout_job(job)
         });
         let size = egui::vec2(galley.size().x + 88., galley.size().y.max(22.) + 24.);
         let pos = egui::pos2(
@@ -134,9 +120,6 @@ impl Toasts {
         let mut close_clicked = false;
         let mut copy_clicked = false;
         let mut hovering = false;
-        // A fixed, non-draggable area exactly the size of the notice card.
-        // Nothing outside the card belongs to the layer, so touches reach the
-        // page underneath, and the card never moves the layout.
         egui::Area::new(egui::Id::new("toast-card"))
             .order(egui::Order::Foreground)
             .fixed_pos(rect.min)
@@ -149,17 +132,21 @@ impl Toasts {
                 let (card, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                 let copy_rect = egui::Rect::from_min_max(
                     card.min,
-                    egui::pos2(card.right() - 36., card.bottom()),
+                    egui::pos2(card.right() - 44., card.bottom()),
                 );
-                let close_rect = egui::Rect::from_min_size(
-                    egui::pos2(card.right() - 36., card.center().y - 18.),
-                    egui::vec2(36., 36.),
-                );
+                let close_rect =
+                    egui::Rect::from_min_max(egui::pos2(copy_rect.right(), card.top()), card.max);
                 let copy = ui.interact(copy_rect, ui.id().with("copy"), egui::Sense::click());
                 let close = ui.interact(close_rect, ui.id().with("close"), egui::Sense::click());
+                copy.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &live.toast.text)
+                });
+                close.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Dismiss notice")
+                });
                 close_clicked = close.clicked();
                 copy_clicked = copy.clicked();
-                hovering = copy.hovered() || close.hovered();
+                hovering = !cfg!(target_os = "android") && (copy.hovered() || close.hovered());
 
                 let accent = match live.toast.tone {
                     Tone::Info => crate::widgets::FOCUS,
@@ -189,49 +176,34 @@ impl Toasts {
                 }
             });
 
-        let (sticky, text) = {
-            let live = self.live.as_ref().unwrap();
-            (live.toast.tone.sticky(), live.toast.text.clone())
-        };
-        if hovering {
-            if let Some(live) = self.live.as_mut() {
-                live.seen = Instant::now();
-            }
+        let live = self.live.as_mut().unwrap();
+        let now = Instant::now();
+        if live.hovered && !hovering {
+            live.deadline = now + LIFETIME;
         }
-        let expired = !sticky
-            && self.live.as_ref().is_some_and(|live| {
-                live.seen.elapsed()
-                    > LIFETIME
-                        + if hovering {
-                            HOVER_GRACE
-                        } else {
-                            Duration::ZERO
-                        }
-            });
-        if close_clicked {
+        live.hovered = hovering;
+        let expired = !hovering && !live.toast.tone.sticky() && now >= live.deadline;
+        if copy_clicked {
+            copy(ctx, &live.toast.text);
+        }
+        if close_clicked || copy_clicked || expired {
             self.live = None;
-        } else if copy_clicked {
-            copy(ctx, &text);
-            self.live = None;
-        } else if expired {
-            self.live = None;
-        } else if !sticky {
-            // Wake once for expiry instead of rendering every frame.
-            ctx.request_repaint_after(if hovering { HOVER_GRACE } else { LIFETIME });
+            ctx.request_repaint();
+        } else if !hovering && !live.toast.tone.sticky() {
+            ctx.request_repaint_after(live.deadline.saturating_duration_since(now));
         }
         !self.is_empty()
     }
 }
 
-/// Put `text` on the system clipboard on every platform.
-fn copy(ctx: &egui::Context, text: &str) {
+fn copy(_ctx: &egui::Context, text: &str) {
     #[cfg(target_os = "android")]
     {
         let _ = crate::android_host::copy_text(text);
     }
     #[cfg(not(target_os = "android"))]
     {
-        ctx.copy_text(text.to_owned());
+        _ctx.copy_text(text.to_owned());
     }
 }
 
@@ -322,10 +294,8 @@ mod tests {
             live
         }
         assert!(frame(&ctx, &mut toasts));
-        // Expiry is based on wall time, not frame count or animation progress.
-        let expired = Instant::now() - LIFETIME - Duration::from_secs(1);
         if let Some(live) = toasts.live.as_mut() {
-            live.seen = expired;
+            live.deadline = Instant::now() - Duration::from_secs(1);
         }
         assert!(!frame(&ctx, &mut toasts));
         assert!(toasts.live.is_none());

@@ -8,6 +8,8 @@ use std::{
 pub struct Documents {
     pub room: Shared,
     pub notices: Sender<String>,
+    #[cfg(not(target_os = "android"))]
+    pub repaint: eframe::egui::Context,
 }
 
 #[derive(Clone)]
@@ -26,6 +28,10 @@ impl Documents {
     pub fn report(&self, result: anyhow::Result<()>) {
         if let Err(e) = result {
             let _ = self.notices.send(e.to_string());
+            #[cfg(not(target_os = "android"))]
+            self.repaint.request_repaint();
+            #[cfg(target_os = "android")]
+            crate::android_host::repaint();
         }
     }
 }

@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 use tempfile::{NamedTempFile, TempDir};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 pub type Shared = Arc<Room>;
 
@@ -187,6 +187,30 @@ mod tests {
         assert_eq!(room.history(500).1[0].id, 501);
         assert!(room.history(501).1.is_empty());
     }
+
+    #[test]
+    fn idle_dashboard_is_notified_of_catalog_and_chat_changes() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let room = Room::new(dir.path())?;
+        let mut changes = room.changes();
+        assert!(!changes.has_changed()?);
+        room.publish("item.txt", room.staging()?)?;
+        assert!(changes.has_changed()?);
+        changes.borrow_and_update();
+        room.post(Draft {
+            username: String::new(),
+            message: "Hello".into(),
+        })?;
+        assert!(changes.has_changed()?);
+        changes.borrow_and_update();
+        room.remove("item.txt");
+        assert!(changes.has_changed()?);
+        changes.borrow_and_update();
+        room.reset();
+        assert!(changes.has_changed()?);
+        assert!(room.history(0).1.is_empty());
+        Ok(())
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -222,6 +246,7 @@ pub struct Room {
     dir: TempDir,
     files: RwLock<Catalog>,
     chat: RwLock<(u64, VecDeque<Message>)>,
+    changes: watch::Sender<()>,
     pub events: broadcast::Sender<(&'static str, String)>,
 }
 
@@ -247,6 +272,7 @@ impl Room {
             dir: tempfile::tempdir_in(parent)?,
             files: Default::default(),
             chat: Default::default(),
+            changes: watch::channel(()).0,
             events: broadcast::channel(128).0,
         }))
     }
@@ -269,6 +295,11 @@ impl Room {
         drop(chat);
         drop(files);
         drop(previous_files);
+        self.changes.send_replace(());
+    }
+
+    pub fn changes(&self) -> watch::Receiver<()> {
+        self.changes.subscribe()
     }
 
     pub fn staging(&self) -> std::io::Result<NamedTempFile> {
@@ -323,6 +354,8 @@ impl Room {
             (Entry { name: unique, size }, Arc::new(file)),
         );
         let _ = self.events.send(("file_added", "{}".into()));
+        drop(files);
+        self.changes.send_replace(());
         Ok(())
     }
 
@@ -380,6 +413,7 @@ impl Room {
         drop(files);
         drop(removed);
         let _ = self.events.send(("file_deleted", "{}".into()));
+        self.changes.send_replace(());
     }
     pub fn post(&self, draft: Draft) -> anyhow::Result<()> {
         self.post_for(self.generation(), draft)
@@ -410,12 +444,10 @@ impl Room {
             history.1.pop_front();
         }
         let _ = self.events.send(("chat_message", json));
+        drop(history);
+        drop(files);
+        self.changes.send_replace(());
         Ok(())
-    }
-    /// The number of messages ever posted, so a screen can tell whether its
-    /// conversation is out of date without copying anything.
-    pub fn chat_version(&self) -> u64 {
-        self.chat.read().0
     }
     pub fn history(&self, offset: u64) -> (u64, Vec<Message>) {
         let history = self.chat.read();

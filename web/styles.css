@@ -6,9 +6,7 @@
 }
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
-/* Standard short transitions; layout itself never animates, so controls sit
-   in their final place from the first painted frame. */
-button, .download-btn, .card, a { transition: background-color .13s ease, border-color .13s ease, color .13s ease; }
+button, a, .chat-msg, #drop-area { transition: background-color .13s ease, border-color .13s ease, color .13s ease; }
 img { display: block; }
 body, h1, h2, p, ul { margin: 0; }
 .container {
@@ -27,17 +25,13 @@ h1, h2, #chat-toggle-title { line-height: 1.15; letter-spacing: -.035em; }
 h1 { font-size: clamp(1.6rem, 4vw, 2rem); }
 h2, #chat-toggle-title { font-size: 1.35rem; font-weight: 700; }
 .eyebrow { display: block; color: var(--focus); font-size: .8rem; font-weight: 650; letter-spacing: .035em; }
-.eyebrow + h2, #chat-toggle-title { margin-top: .25rem; }
-/* The sponsor row keeps one fixed height whatever the campaign says. Its
-   padding must beat `.card`'s, which is declared later in this file. */
+.eyebrow + h2 { margin-top: .25rem; }
 .card.sponsor-card { display: flex; align-items: center; gap: .65rem; width: 100%; height: 96px; margin-bottom: 1rem; padding: 10px; border-radius: 12px; overflow: hidden; }
 .sponsor-link { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; align-self: stretch; color: var(--ink); text-decoration: none; border-radius: 8px; padding-inline: 6px; }
 .sponsor-link:hover { background: var(--hover); }
 .sponsor-link > img { flex: 0 0 72px; width: 72px; height: 40px; object-fit: contain; border-radius: 8px; }
 .sponsor-copy { display: grid; grid-template-rows: 22px 20px 18px; align-content: center; min-width: 0; flex: 1 1 auto; }
 #sponsor-title, #sponsor-message, .sponsor-eyebrow { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Explicit line heights fit inside the grid rows above, so text can never be
-   clipped by the fixed card height. */
 #sponsor-title { font-size: .95rem; line-height: 22px; }
 #sponsor-message { color: var(--muted); font-size: .8rem; line-height: 20px; }
 .sponsor-eyebrow { color: var(--focus); font-size: .68rem; line-height: 18px; font-weight: 650; letter-spacing: .035em; text-transform: uppercase; }
@@ -54,9 +48,7 @@ header nav a { padding: .55rem .7rem; color: var(--focus); text-underline-offset
 .card > h2, .modal-content > h2 { margin-bottom: 1rem; }
 .section-heading { justify-content: space-between; gap: 1rem; margin-bottom: .65rem; }
 .section-heading h2 { margin: 0; }
-.section-description { color: var(--muted); margin: -.25rem 0 1rem; max-width: 60ch; }
 button, input, textarea { font: inherit; }
-/* Keep overflow discoverable without letting scrollbars dominate the UI. */
 * { scrollbar-width: thin; scrollbar-color: var(--outline) transparent; }
 button, .download-btn {
     display: inline-flex; align-items: center; justify-content: center;
@@ -91,9 +83,6 @@ input:not([type=file]), textarea {
 .list-container, #file-pager, .progress-item { margin-bottom: .75rem; }
 .download-item, #queued-files li { gap: .75rem; padding: .75rem 0; border-bottom: 1px solid var(--line); }
 #queued-files li { justify-content: space-between; }
-/* A file row is assembled in one insert, with every part already at its final
-   size: a fixed badge, an elastic name column and a fixed button. Nothing can
-   reflow or pop in after the list is painted. */
 .download-item { display: flex; align-items: center; justify-content: flex-start; }
 .file-badge {
     flex: 0 0 40px; display: inline-flex; align-items: center; justify-content: center;
@@ -125,7 +114,7 @@ input:not([type=file]), textarea {
 #chat-toggle { border: 0; background: transparent; width: 100%; padding: .25rem; text-align: left; }
 #chat-toggle-inner { width: 100%; justify-content: space-between; }
 #chat-toggle-title { display: block; }
-#chat-chevron { color: var(--focus); font-size: 1.3rem; }
+#chat-chevron { color: var(--focus); font-size: 1.3rem; transition: transform .13s ease; }
 #chat-toggle[aria-expanded=true] #chat-chevron { transform: rotate(180deg); }
 #chat-body { margin-top: 1rem; }
 #chat-user-row { flex-wrap: wrap; }
@@ -135,10 +124,9 @@ input:not([type=file]), textarea {
     height: clamp(8rem, 30vh, 20rem); overflow-y: auto; overscroll-behavior: contain;
     margin-block: 1rem; padding: .5rem .25rem; border-block: 1px solid var(--line);
 }
-#chat-messages:empty::before { content: 'No messages yet. Start the conversation below.'; margin-block: auto; color: var(--muted); }
+#chat-messages:empty::before { content: 'No messages yet.'; margin-block: auto; color: var(--muted); }
 .chat-msg { flex: none; max-width: min(100%, 70ch); background: var(--raised); border-radius: 12px; padding: .55rem .8rem; cursor: pointer; }
 .chat-msg:hover { background: var(--hover); }
-.chat-msg::after { content: 'Tap to copy'; display: block; margin-top: .3rem; color: var(--muted); font-size: .72rem; opacity: .8; }
 .chat-username { color: var(--primary); font-weight: 650; overflow-wrap: anywhere; }
 .chat-msg-header { flex-wrap: wrap; margin-bottom: .2rem; font-size: .87rem; }
 .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -151,22 +139,18 @@ input:not([type=file]), textarea {
 .modal-input { flex: 1; }
 .modal-buttons { margin-top: 1rem; }
 .password-error { display: none; color: var(--danger); }
-#notification-container { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none; }
-.notification { display: flex; align-items: center; gap: 4px; width: max-content; max-width: min(28rem, 92vw); padding: 6px; border-radius: 10px; border: 1px solid var(--outline); background: var(--surface); box-shadow: 0 4px 20px rgb(0 0 0 / .25); pointer-events: auto; }
+#notification-container { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); display: grid; justify-items: center; z-index: 2; pointer-events: none; }
+.notification { display: flex; align-items: center; gap: 4px; width: max-content; max-width: min(28rem, 100%); padding: 6px; border-radius: 10px; border: 1px solid var(--outline); background: var(--surface); box-shadow: 0 4px 20px rgb(0 0 0 / .25); pointer-events: auto; }
 .notification::before { content: ''; flex: 0 0 10px; height: 10px; margin-left: 6px; border-radius: 50%; background: var(--primary); }
 .notification.error { border-color: var(--danger); }
 .notification.error::before { background: var(--danger); }
-.notification button { border: 0; background: transparent; box-shadow: none; }
-.notification-copy { min-width: 0; padding: .45rem .5rem !important; overflow-wrap: anywhere; text-align: left !important; font-weight: 400 !important; }
-.notification-close { flex: 0 0 36px; width: 36px; min-width: 36px !important; min-height: 36px !important; padding: 0 !important; color: var(--muted); font-size: 1.4rem !important; }
+.notification button { border: 0; background: transparent; box-shadow: none; transition: none; }
+.notification .notification-copy { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; min-width: 0; padding: 0 .5rem; overflow-wrap: anywhere; text-align: left; font-weight: 400; }
+.notification .notification-close { flex: 0 0 40px; width: 40px; min-width: 40px; min-height: 40px; padding: 0; color: var(--muted); font-size: 1.4rem; }
 @media (max-width: 480px) {
-    /* Keep real room for the sponsor text on small phones without shrinking
-       the tap targets of its sound and refresh controls. */
     .sponsor-link > img { flex-basis: 44px; width: 44px; height: 30px; }
     .card.sponsor-card { gap: .4rem; }
-    /* Two wrapped lines keep the campaign message readable instead of
-       reducing it to an ellipsis on a narrow screen. */
-    .sponsor-copy { grid-template-rows: 22px auto 18px; }
+    .sponsor-copy { grid-template-rows: 22px 32px 18px; }
     #sponsor-message {
         white-space: normal; overflow-wrap: anywhere; line-height: 16px;
         display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
@@ -176,9 +160,9 @@ input:not([type=file]), textarea {
 @media (max-width: 680px) {
     .combined-layout { grid-template-columns: minmax(0, 1fr); }
     header { align-items: start; }
-    header nav { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; }
+    header nav { width: 100%; gap: .25rem; }
     header nav a { text-align: center; padding-inline: .25rem; }
-    .container { padding-inline: max(12px, env(safe-area-inset-left)); }
+    .container { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
     .card { padding: 1rem; border-radius: 12px; }
     .file-name, #queued-files li span { white-space: normal; overflow-wrap: anywhere; }
     .download-item { align-items: flex-start; }
@@ -186,7 +170,6 @@ input:not([type=file]), textarea {
 @media (pointer: coarse) {
     button, .download-btn, input:not([type=file]), textarea { min-height: 48px; }
     button, .download-btn { min-width: 48px; }
-    /* Keep the sponsor controls comfortably tappable on touch screens. */
     .card.sponsor-card .icon-btn { width: 40px; min-width: 40px; min-height: 40px; }
     header nav a { display: inline-flex; align-items: center; min-height: 48px; }
 }

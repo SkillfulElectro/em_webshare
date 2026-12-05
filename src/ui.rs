@@ -3,7 +3,7 @@ use crate::{
     host_settings::{HostSettings, Protocol},
     server::{self, Running},
     share::{Draft, Room},
-    widgets::{self, card, switch, FOCUS, MUTED, PRIMARY},
+    widgets::{self, card, switch, MUTED, PRIMARY},
 };
 use eframe::egui::{self, RichText};
 use std::{
@@ -12,10 +12,9 @@ use std::{
     time::Duration,
 };
 
-/// One frame at 60 frames per second, used only while something animates.
 const FRAME: Duration = Duration::from_millis(16);
-/// The conversation is checked for new messages a few times per second.
-const CHAT_POLL: Duration = Duration::from_millis(400);
+
+type Sharing = (Running, mpsc::Receiver<anyhow::Result<()>>);
 
 fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
     ui.collapsing("SHA-256 fingerprint", |ui| {
@@ -51,22 +50,16 @@ pub(crate) fn file_size(bytes: u64) -> String {
     }
 }
 
-/// A device-friendly filename for an exported certificate.
 fn export_name(short: &str) -> String {
     let tail: String = short.chars().filter(|c| c.is_ascii_hexdigit()).collect();
     format!("EMWebShare-Certificate-{tail}.crt")
 }
 
-/// Saves a public certificate to a place the user chooses, so it can be
-/// installed as a trusted CA on another device. Desktop opens the ordinary save
-/// dialog and Android the system create-document picker, so there is nothing to
-/// move out of the app's files afterwards.
 fn export_certificate(pem: &str) -> String {
     let fingerprint = match crate::tls::fingerprint(pem) {
         Ok(fingerprint) => fingerprint,
         Err(e) => return format!("Cannot export certificate: {e}"),
     };
-    // The last three groups pin the file apart without a long name.
     let short = fingerprint.rsplit(':').take(3).collect::<Vec<_>>();
     let short = short.into_iter().rev().collect::<Vec<_>>().join(":");
     let name = export_name(&short);
@@ -86,16 +79,14 @@ pub struct Dashboard {
     notices: mpsc::Receiver<String>,
     dir: PathBuf,
     runtime: tokio::runtime::Runtime,
-    starting: Option<mpsc::Receiver<anyhow::Result<Running>>>,
-    running: Option<Running>,
+    starting: Option<mpsc::Receiver<anyhow::Result<Sharing>>>,
+    running: Option<Sharing>,
     port: String,
     password: String,
     message: String,
     username: String,
     tab: usize,
-    /// When the visible page last changed, for the short fade-in.
     tab_since: f64,
-    /// The page that `tab_since` refers to.
     tab_seen: usize,
     notice: String,
     toasts: crate::toast::Toasts,
@@ -132,9 +123,16 @@ impl Dashboard {
             .worker_threads(2)
             .enable_all()
             .build()?;
+        let mut room_changes = room.changes();
+        let ctx = cc.egui_ctx.clone();
+        runtime.spawn(async move {
+            while room_changes.changed().await.is_ok() {
+                ctx.request_repaint();
+            }
+        });
         let mut updates = crate::updates::Updates::new(&dir);
         if updates.prefs.automatic {
-            updates.check(&runtime);
+            updates.check(&cc.egui_ctx, &runtime);
         }
         let sponsors = crate::sponsor::Sponsors::new(&cc.egui_ctx, &runtime)?;
         #[cfg(target_os = "android")]
@@ -146,7 +144,12 @@ impl Dashboard {
             page: 0,
             confirm_rotation: false,
             updates,
-            docs: Arc::new(Documents { room, notices: tx }),
+            docs: Arc::new(Documents {
+                room,
+                notices: tx,
+                #[cfg(not(target_os = "android"))]
+                repaint: cc.egui_ctx.clone(),
+            }),
             notices,
             dir,
             runtime,
@@ -155,7 +158,7 @@ impl Dashboard {
             port: settings.port.to_string(),
             password: String::new(),
             message: String::new(),
-            username: username,
+            username,
             tab: 0,
             tab_since: f64::NEG_INFINITY,
             tab_seen: 0,
@@ -172,7 +175,7 @@ impl Dashboard {
     }
 
     fn connection(&mut self, ui: &mut egui::Ui) {
-        if let Some(server) = &self.running {
+        if let Some((server, _)) = &self.running {
             ui.label(
                 RichText::new(format!(
                     "Sharing • {} • {}",
@@ -238,7 +241,6 @@ impl Dashboard {
                     "host-password",
                     egui::TextEdit::singleline(&mut self.password)
                         .password(true)
-                        .hint_text("Leave empty for an open room")
                         .desired_width(ui.available_width()),
                     true,
                 );
@@ -279,12 +281,6 @@ impl Dashboard {
                     }
                 }
             });
-        ui.weak(match self.settings.protocol {
-            Protocol::Auto => "Automatic · HTTP/3, HTTP/2 and HTTP/1.1 as available",
-            Protocol::Http1 => "HTTP/1.1 over TCP",
-            Protocol::Http2 => "HTTP/2 over TCP · requires HTTPS",
-            Protocol::Http3 => "HTTP/3 over UDP · requires HTTPS",
-        });
         if self.settings.https {
             ui.collapsing("Host certificate", |ui| self.manage_certificate(ui));
         }
@@ -304,8 +300,28 @@ impl Dashboard {
                 self.password.clone(),
                 self.settings.protocol,
             );
+            let ctx = ui.ctx().clone();
+            ctx.request_repaint();
             self.runtime.spawn(async move {
-                let _ = tx.send(job.await);
+                match job.await {
+                    Ok((server, task)) => {
+                        let (finished, receiver) = mpsc::channel();
+                        if tx.send(Ok((server, receiver))).is_err() {
+                            task.abort();
+                            return;
+                        }
+                        ctx.request_repaint();
+                        let result = match task.await {
+                            Ok(result) => result.map_err(Into::into),
+                            Err(error) => Err(error.into()),
+                        };
+                        let _ = finished.send(result);
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Err(error));
+                    }
+                }
+                ctx.request_repaint();
             });
         }
     }
@@ -476,8 +492,6 @@ impl Dashboard {
             format!("Installed version  v{}", crate::updates::VERSION),
         );
         ui.add_space(8.);
-        // Status, release notice, and actions keep their slots while a check is
-        // in flight. Nothing below them jumps when the asynchronous result lands.
         ui.horizontal(|ui| {
             ui.allocate_ui(egui::vec2(24., 24.), |ui| {
                 if self.updates.checking() {
@@ -486,28 +500,12 @@ impl Dashboard {
             });
             ui.add(egui::Label::new(&self.updates.status).truncate());
         });
-        // One fixed slot for the release notice. Text is measured and elided
-        // inside it, so a notice can neither be clipped nor move the controls
-        // below it.
-        let (notice_rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.), egui::Sense::hover());
-        if self.updates.available.is_some() {
-            let text = "A newer version is ready. Download it from the release page.";
-            let galley = ui.painter().layout_no_wrap(
-                crate::widgets::elide_text(ui.painter(), text, 15., notice_rect.width()),
-                egui::FontId::proportional(15.),
-                PRIMARY,
-            );
-            let y = notice_rect.center().y - galley.size().y / 2.;
-            ui.painter()
-                .galley(egui::pos2(notice_rect.left(), y), galley, PRIMARY);
-        }
         let release_url = self.updates.release_url();
-        ui.horizontal(|ui| {
-            ui.set_min_height(38.);
+        ui.horizontal_wrapped(|ui| {
+            ui.set_min_height(ui.spacing().interact_size.y);
             if let Some(url) = release_url {
-                ui.hyperlink_to("View release and downloads", url.clone());
-                if ui.button("Copy release link").clicked() {
+                ui.hyperlink_to("View release", &url);
+                if ui.button("Copy link").clicked() {
                     self.notice = copy_text(ui, &url);
                 }
             }
@@ -540,7 +538,7 @@ impl Dashboard {
                 )
                 .clicked()
         {
-            self.updates.check(&self.runtime);
+            self.updates.check(ui.ctx(), &self.runtime);
         }
     }
 
@@ -551,10 +549,7 @@ impl Dashboard {
         let expired = self.history.len().saturating_sub(500);
         self.history.drain(..expired);
         widgets::section(ui, "Conversation", "Room chat");
-        // The conversation fills the card; the composer lives in the panel
-        // below it, the way modern messengers are laid out.
         let height = (ui.available_height() - 8.).max(120.);
-        // The messages are borrowed rather than cloned on every frame.
         let history = &self.history;
         let mut copied = false;
         egui::ScrollArea::vertical()
@@ -564,7 +559,7 @@ impl Dashboard {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 if history.is_empty() {
-                    ui.weak("No messages yet. Start the conversation below.");
+                    ui.weak("No messages yet.");
                 }
                 for msg in history {
                     copied |= widgets::bubble(ui, msg);
@@ -604,9 +599,6 @@ impl eframe::App for Dashboard {
         let before = self.settings.clone();
         self.updates.poll();
         self.peer.poll();
-        for text in self.peer.take_notices() {
-            self.toasts.push(text.clone(), crate::toast::tone_of(&text));
-        }
         let startup = self.starting.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(result) => Some(result),
             Err(mpsc::TryRecvError::Empty) => None,
@@ -627,23 +619,20 @@ impl eframe::App for Dashboard {
                 Err(e) => self.notice = e.to_string(),
             }
         }
-        if self.running.as_ref().is_some_and(|s| s.task.is_finished()) {
-            if let Some(s) = self.running.take() {
-                self.notice = match self.runtime.block_on(s.task) {
-                    Ok(Ok(())) => "Sharing stopped".into(),
-                    Ok(Err(e)) => e.to_string(),
-                    Err(e) => e.to_string(),
-                };
-            }
-        }
-        for msg in self.notices.try_iter() {
-            self.notice = msg;
-        }
-        // Notices are staged in `notice` and shown as toasts.
-        if !self.notice.is_empty() {
-            let text = std::mem::take(&mut self.notice);
-            let tone = crate::toast::tone_of(&text);
-            self.toasts.push(text, tone);
+        let stopped = self
+            .running
+            .as_ref()
+            .and_then(|(_, finished)| match finished.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(error) => Some(Err(error.into())),
+            });
+        if let Some(result) = stopped {
+            self.running = None;
+            self.notice = match result {
+                Ok(()) => "Sharing stopped".into(),
+                Err(e) => format!("Sharing stopped: {e}"),
+            };
         }
         let safe = safe_rect(ctx);
         #[cfg(target_os = "android")]
@@ -658,19 +647,19 @@ impl eframe::App for Dashboard {
         let narrow = safe.width() < 600.;
         let previous_tab = self.tab;
         let mut content_bottom = safe.bottom();
+        let update_available = self.updates.available.is_some();
         let navigation = |ui: &mut egui::Ui, tab: &mut usize, vertical: bool| {
-            // Files, Chat, Connect, Updates: one order on every screen.
             let items = [
-                ("Files", *tab == 0),
-                ("Chat", *tab == 1),
-                ("Connect", *tab == 3),
-                ("Updates", *tab == 2),
+                ("Files", *tab == 0, false),
+                ("Chat", *tab == 1, false),
+                ("Connect", *tab == 3, false),
+                ("Updates", *tab == 2, update_available),
             ];
             let clicked = if vertical {
                 let mut clicked = None;
                 let width = ui.available_width();
-                for (index, (label, selected)) in items.iter().enumerate() {
-                    if widgets::nav_item(ui, *label, *selected, width) {
+                for (index, &(label, selected, badge)) in items.iter().enumerate() {
+                    if widgets::nav_item(ui, label, selected, badge, width) {
                         clicked = Some(index);
                     }
                     ui.add_space(2.);
@@ -691,6 +680,7 @@ impl eframe::App for Dashboard {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
             .show(ctx, |outer| {
+                let safe = safe.intersect(outer.max_rect());
                 outer.scope_builder(egui::UiBuilder::new().max_rect(safe), |ui| {
                     ui.set_clip_rect(safe);
                     if !narrow {
@@ -709,10 +699,6 @@ impl eframe::App for Dashboard {
                                 });
                                 ui.add_space(24.);
                                 ui.vertical(|ui| navigation(ui, &mut self.tab, true));
-                                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                                    ui.add_space(18.);
-                                    ui.colored_label(MUTED, "Private, local sharing");
-                                });
                             });
                     }
                     egui::CentralPanel::default()
@@ -727,19 +713,14 @@ impl eframe::App for Dashboard {
                                         navigation(ui, &mut self.tab, false);
                                     });
                             }
-                            // Read the selection *after* the navigation is laid
-                            // out, so a tap renders its page in this same frame
-                            // instead of one repaint later.
                             let current_tab = self.tab;
                             if current_tab == 3 {
                                 egui::TopBottomPanel::bottom("nearby-peers")
                                     .exact_height(42.)
                                     .show_inside(ui, |ui| self.peer.show_nearby(ui));
                             }
-                            // On the chat tab the composer is pinned above the tab bar,
-                            // so it stays in reach while the conversation scrolls.
                             if current_tab == 1 {
-                                let composer = egui::TopBottomPanel::bottom("chat-composer")
+                                egui::TopBottomPanel::bottom("chat-composer")
                                     .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
                                     .show_inside(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
@@ -751,13 +732,10 @@ impl eframe::App for Dashboard {
                                                 self.composer(ui);
                                             });
                                     });
-                                let _ = composer;
                             }
                             egui::CentralPanel::default().show_inside(ui, |ui| {
                                 content_bottom = ui.max_rect().bottom();
-                                // Page-change fade: paint opacity only. The
-                                // new page is dimmed on its very first frame
-                                // and nothing is moved, resized or slid in.
+                                // Fade paint only; widgets and file artwork start in place.
                                 let now = ctx.input(|i| i.time);
                                 if current_tab != self.tab_seen {
                                     self.tab_seen = current_tab;
@@ -768,14 +746,10 @@ impl eframe::App for Dashboard {
                                 } else {
                                     let age = now - self.tab_since;
                                     if age >= 0.13 {
-                                        // Exactly 1.0, so the frame loop stops
-                                        // instead of chasing a rounding error.
                                         1.0
                                     } else {
                                         let t = (age as f32 / 0.13).clamp(0., 1.);
                                         let eased = 1. - (1. - t) * (1. - t);
-                                        // Legible immediately; the fade only
-                                        // softens the change.
                                         0.86 + 0.14 * eased
                                     }
                                 };
@@ -788,8 +762,6 @@ impl eframe::App for Dashboard {
                                     ui.spacing_mut().button_padding = egui::vec2(10., 6.);
                                 }
                                 if current_tab == 1 {
-                                    // The chat tab does not scroll as a page: the card
-                                    // fills the area and the conversation scrolls inside it.
                                     card().show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
                                         ui.set_min_height(ui.available_height());
@@ -807,25 +779,15 @@ impl eframe::App for Dashboard {
                                                         self.logo.id(),
                                                         egui::vec2(32., 32.),
                                                     ));
-                                                    ui.vertical(|ui| {
-                                                        ui.spacing_mut().item_spacing.y = 0.;
-                                                        ui.label(
-                                                            RichText::new("LOCAL WORKSPACE")
-                                                                .small()
-                                                                .color(FOCUS),
-                                                        );
-                                                        ui.label(
-                                                            RichText::new("EMWebShare")
-                                                                .strong()
-                                                                .size(21.),
-                                                        );
-                                                    });
+                                                    ui.label(
+                                                        RichText::new("EMWebShare")
+                                                            .strong()
+                                                            .size(21.),
+                                                    );
                                                 });
                                             }
                                             ui.add_space(8.);
                                             if current_tab == 0 {
-                                                // The sponsor draws its own card, so
-                                                // it is not nested inside another.
                                                 self.sponsors.show(ui, &self.runtime);
                                                 card().show(ui, |ui| {
                                                     ui.set_min_width(ui.available_width());
@@ -836,12 +798,6 @@ impl eframe::App for Dashboard {
                                                     );
                                                     self.connection(ui);
                                                 });
-                                            }
-                                            if self.updates.available.is_some()
-                                                && current_tab != 2
-                                                && ui.button(&*self.updates.status).clicked()
-                                            {
-                                                self.tab = 2;
                                             }
                                             if current_tab == 0 {
                                                 card().show(ui, |ui| {
@@ -874,15 +830,6 @@ impl eframe::App for Dashboard {
                 ctx.memory_mut(|memory| memory.surrender_focus(id));
             }
             ctx.request_repaint();
-        }
-        // Toasts float in their own compact layer. The overlay only occupies
-        // the notice card, so the page underneath stays touchable.
-        if !self.toasts.is_empty() {
-            // `content_bottom` is already the bottom of the page area: the tab
-            // bar, chat composer and nearby panel are laid out above it. Only a
-            // small inset is needed, so a notice never covers a control.
-            let bottom = content_bottom - 8.;
-            self.toasts.show(ctx, safe, bottom);
         }
         #[cfg(target_os = "android")]
         {
@@ -942,27 +889,21 @@ impl eframe::App for Dashboard {
                 self.notice = format!("Could not save host settings: {e}");
             }
         }
-        // Leaving the page or unfocusing pauses the clip; the sound preference stays.
-        if self.tab != 0 || !ctx.input(|i| i.focused) {
+        let notices = self
+            .peer
+            .take_notices()
+            .into_iter()
+            .chain(self.notices.try_iter())
+            .chain(std::iter::once(std::mem::take(&mut self.notice)));
+        for text in notices {
+            let tone = crate::toast::tone_of(&text);
+            self.toasts.push(text, tone);
+        }
+        self.toasts.show(ctx, safe, content_bottom - 8.);
+        if self.tab != 0 {
             self.sponsors.pause();
         }
-        // Repaint only when something is changing. Input and the text cursor
-        // request their own frames, so an idle screen stays still instead of
-        // redrawing continuously.
-        let animating = self.starting.is_some()
-            || self.peer.busy()
-            || self.running.as_ref().is_some_and(|s| s.task.is_finished())
-            || self.sponsors.loading()
-            || self.updates.checking()
-            || self.tab == 1 && self.docs.room.chat_version() != self.cursor;
-        let deadline = if animating {
-            Some(FRAME)
-        } else if self.tab == 1 {
-            Some(CHAT_POLL)
-        } else {
-            self.peer.repaint_after(self.tab == 3)
-        };
-        if let Some(deadline) = deadline {
+        if let Some(deadline) = self.peer.repaint_after(self.tab == 3) {
             ctx.request_repaint_after(deadline);
         }
     }
@@ -1006,8 +947,6 @@ impl Drop for Dashboard {
             crate::android_host::set_repaint(None);
             crate::android_host::keyboard_field(None, false);
         }
-        if let Some(server) = &self.running {
-            server.shutdown();
-        }
+        self.running = None;
     }
 }

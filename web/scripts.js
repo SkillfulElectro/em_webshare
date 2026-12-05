@@ -1,9 +1,3 @@
-// =====================================================================
-//  EMWebShare – scripts.js
-// =====================================================================
-
-// ---------- Helpers ----------
-
 function truncateFilename(name) {
     if (name.length <= 15) return name;
     var dot = name.lastIndexOf('.');
@@ -33,32 +27,45 @@ function escapeHtml(s) {
         .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-// ---------- Compact, static in-app notifications ----------
+async function copyText(text) {
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+            return true;
+        }
+    } catch (_) {}
 
-function copyNoticeText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).catch(function () {
-            var ta = document.createElement('textarea');
-            ta.value = text;
-            ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
-            document.body.appendChild(ta); ta.select();
-            try { document.execCommand('copy'); } catch (_) {}
-            ta.remove();
-        });
-    } else {
-        var ta = document.createElement('textarea');
-        ta.value = text;
-        ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
-        document.body.appendChild(ta); ta.select();
-        try { document.execCommand('copy'); } catch (_) {}
-        ta.remove();
+    var active = document.activeElement;
+    var selection = window.getSelection();
+    var ranges = [];
+    for (var i = 0; selection && i < selection.rangeCount; i++) {
+        ranges.push(selection.getRangeAt(i).cloneRange());
+    }
+    var field = document.createElement('textarea');
+    field.value = text;
+    field.readOnly = true;
+    field.style.cssText = 'position:fixed;opacity:0;pointer-events:none;inset:0 auto auto 0';
+    document.body.appendChild(field);
+    try {
+        field.select();
+        return document.execCommand('copy');
+    } catch (_) {
+        return false;
+    } finally {
+        field.remove();
+        if (active && active.isConnected) active.focus({ preventScroll: true });
+        if (selection) {
+            selection.removeAllRanges();
+            ranges.forEach(function (range) { selection.addRange(range); });
+        }
     }
 }
 
+var noticeTimer;
+
 function showNotification(msg, isError) {
     var c = document.getElementById('notification-container');
-    // Never stack stale notices or keep adding timers during a transfer.
-    c.replaceChildren();
+    clearTimeout(noticeTimer);
     var d = document.createElement('div');
     d.className = 'notification' + (isError ? ' error' : '');
     var text = document.createElement('button');
@@ -68,20 +75,19 @@ function showNotification(msg, isError) {
     var close = document.createElement('button');
     close.type = 'button'; close.className = 'notification-close';
     close.setAttribute('aria-label', 'Dismiss notification'); close.textContent = '×';
-    d.append(text, close); c.appendChild(d);
-    function remove() { clearTimeout(timer); d.remove(); }
-    text.addEventListener('click', function () { copyNoticeText(msg); remove(); });
+    d.append(text, close); c.replaceChildren(d);
+    function remove() { clearTimeout(noticeTimer); d.remove(); }
+    text.addEventListener('click', function () { copyText(msg); remove(); });
     close.addEventListener('click', remove);
-    var timer = setTimeout(remove, isError ? 8000 : 3000);
+    noticeTimer = setTimeout(remove, isError ? 8000 : 3000);
 }
 
-// ---------- Password ----------
+var pwModalActive = false;
 
-var pwModalActive = false, pwCallback = null;
-
-function showPasswordModal(cb) {
+function askPassword() {
     if (pwModalActive) return;
-    pwModalActive = true; pwCallback = cb;
+    pwModalActive = true;
+    disconnectSSE();
     var modal = document.getElementById('password-modal');
     var input = document.getElementById('password-input');
     var tog   = document.getElementById('password-toggle');
@@ -90,6 +96,7 @@ function showPasswordModal(cb) {
     input.value = ''; input.setAttribute('type','password');
     err.style.display = 'none';
     tog.textContent = 'Show';
+    tog.setAttribute('aria-pressed', 'false');
     modal.oncancel = function (event) { event.preventDefault(); };
     modal.showModal();
     input.focus();
@@ -97,20 +104,19 @@ function showPasswordModal(cb) {
         var revealed = input.type === 'password';
         input.type = revealed ? 'text' : 'password';
         tog.textContent = revealed ? 'Hide' : 'Show';
+        tog.setAttribute('aria-pressed', String(revealed));
     };
-    input.onkeydown = function (e) { if (e.key === 'Enter') sub.click(); };
+    input.oncopy = input.oncut = function (event) {
+        if (input.type === 'password') event.preventDefault();
+    };
+    input.onkeydown = function (e) { if (e.key === 'Enter' && !e.isComposing) sub.click(); };
     sub.onclick = function () {
-        if (sub.disabled) return; // mid-check or mid-cooldown already — ignore extra Enter/clicks
+        if (sub.disabled) return;
         var pw = input.value;
         if (!pw) return;
         err.style.display = 'none';
         sub.disabled = true;
         sub.textContent = 'Checking\u2026';
-        // Verify against the server BEFORE closing the modal or revealing
-        // anything — previously any entered password closed the modal
-        // immediately, and a wrong one just silently left the page behind
-        // it broken (empty file list, no error) since every API call kept
-        // 401ing with no feedback shown at all.
         fetch('/api/login', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(pw) })
             .then(function (r) {
                 if (r.status === 401) {
@@ -123,9 +129,11 @@ function showPasswordModal(cb) {
                 if (!r.ok) throw new Error('Login failed');
                 sub.disabled = false;
                 sub.textContent = 'Join room';
+                input.value = '';
+                input.type = 'password';
                 modal.close(); pwModalActive = false;
+                loadFileList(false);
                 connectSSE();
-                if (pwCallback) pwCallback(pw);
             })
             .catch(function () {
                 sub.disabled = false;
@@ -152,14 +160,8 @@ function startPasswordCooldown(btn, seconds) {
     }, 1000);
 }
 
-function askPassword() { showPasswordModal(function () { loadFileList(false); }); }
-
-// ---------- File list ----------
-
 var currentFilePage = null, requestedFilePage = 0, roomGeneration = 0;
 
-// A fixed-size badge, not an image: it has its final size the moment the row
-// is inserted, so nothing reflows or pops in when a file list arrives.
 function fileBadge(name) {
     var dot = name.lastIndexOf('.');
     var ext = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1) : '';
@@ -192,7 +194,7 @@ function renderFileList(result) {
     }).join('') || '<p class="empty-msg">No files shared yet.</p>';
 }
 
-var loadingFiles = false, refreshFilesAgain = false, fileRefreshTimer;
+var loadingFiles = false, queuedFileRefresh = null, fileRefreshTimer;
 
 function scheduleFileRefresh() {
     if (fileRefreshTimer) return;
@@ -203,7 +205,11 @@ function scheduleFileRefresh() {
 }
 
 function loadFileList(silent) {
-    if (loadingFiles) { refreshFilesAgain = true; return; }
+    if (pwModalActive) return;
+    if (loadingFiles) {
+        queuedFileRefresh = (queuedFileRefresh ?? true) && silent;
+        return;
+    }
     loadingFiles = true;
     var page = requestedFilePage;
     var generation = roomGeneration;
@@ -218,11 +224,17 @@ function loadFileList(silent) {
             if (generation === roomGeneration && page === requestedFilePage) renderFileList(result);
         })
         .catch(function (e) {
-            if (generation === roomGeneration && e !== 'unauth' && !silent) showNotification('Failed to load files', true);
+            if (generation !== roomGeneration || page !== requestedFilePage || e === 'unauth') return;
+            requestedFilePage = currentFilePage ? currentFilePage.page : 0;
+            if (!silent) showNotification('Failed to load files', true);
         })
         .finally(function () {
             loadingFiles = false;
-            if (refreshFilesAgain) { refreshFilesAgain = false; scheduleFileRefresh(); }
+            if (queuedFileRefresh !== null) {
+                var queuedSilent = queuedFileRefresh;
+                queuedFileRefresh = null;
+                loadFileList(queuedSilent);
+            }
         });
 }
 
@@ -239,8 +251,7 @@ function handleServerUploadProgress(data) {
     if (data.done) {
         var ex = serverUploadItems[key];
         if (ex) {
-            ex.style.transition = 'opacity 0.3s'; ex.style.opacity = '0';
-            setTimeout(function () { if (ex.parentNode) ex.parentNode.removeChild(ex); }, 300);
+            ex.remove();
             delete serverUploadItems[key];
         }
         return;
@@ -250,10 +261,7 @@ function handleServerUploadProgress(data) {
     if (!item) {
         var d = document.createElement('div');
         d.className = 'progress-item server-upload';
-        // Read-only: deliberately no cancel button here. This bar is broadcast
-        // to every connected browser tab for an upload that isn't necessarily
-        // this tab's own — letting any visitor cancel it would let anyone on
-        // the network kill someone else's in-progress transfer.
+        // Incoming progress is read-only; the transfer belongs to another client.
         d.innerHTML =
             '<div class="progress-info">' +
                 '<span>' + escapeHtml(truncateFilename(fname)) + '</span>' +
@@ -279,8 +287,6 @@ function handleServerUploadProgress(data) {
     sp[0].textContent = total > 0 ? formatSize(loaded) + ' / ' + formatSize(total) : formatSize(loaded);
     sp[1].textContent = speed > 0 ? formatSpeed(speed) : '--';
 }
-
-// ---------- Upload queue ----------
 
 var uploadQueue = [];
 var uploadHead = 0, waitingPage = 0, uploading = false;
@@ -385,12 +391,18 @@ function uploadSingleFile(file, div, done) {
         cleanup();
     };
 
+    function failed(reason) {
+        if (cleaned) return;
+        var earlier = successfulUploads ? ' · ' + successfulUploads + ' uploaded' : '';
+        successfulUploads = 0;
+        showNotification(reason + ': ' + truncateFilename(file.name) + earlier, true);
+        cleanup();
+    }
+
     xhr.upload.onprogress = function (e) {
         if (cleaned) return;
-        if (!e.lengthComputable || e.loaded === 0) return; // skip 0% flash for tiny files
-        // Capped at 99% deliberately: this only reflects bytes handed to the
-        // network layer, not bytes the server has actually finished
-        // processing. Completion is driven solely by xhr.onload below.
+        if (!e.lengthComputable || e.loaded === 0) return;
+        // Only the server's response confirms completion.
         var p = Math.min(99, Math.round(e.loaded * 100 / e.total));
         var speed = (Date.now() - t0) > 0 ? e.loaded / ((Date.now() - t0) / 1000) : 0;
         fill.style.width = p + '%'; pct.textContent = p + '%';
@@ -402,29 +414,31 @@ function uploadSingleFile(file, div, done) {
         if (xhr.status >= 200 && xhr.status < 300) {
             successfulUploads++;
             lastUploadedName = file.name;
+            cleanup();
         } else {
-            showNotification('Upload failed (server said: ' + xhr.status + ')', true);
+            failed('Upload failed (HTTP ' + xhr.status + ')');
         }
-        cleanup();
     };
-    xhr.onerror = function () { if (!cleaned) { showNotification('Upload error', true); cleanup(); } };
-    xhr.ontimeout = function () { if (!cleaned) { showNotification('Upload timed out', true); cleanup(); } };
+    xhr.onerror = function () { failed('Upload error'); };
+    xhr.ontimeout = function () { failed('Upload timed out'); };
     xhr.send(file);
 }
 
-// ---------- SSE (file events, upload_progress, chat_message) ----------
+var eventSource = null, wasConnected = false, reconnectTimer;
 
-var eventSource = null, wasConnected = false;
+function disconnectSSE() {
+    clearTimeout(reconnectTimer);
+    if (eventSource) eventSource.close();
+    eventSource = null;
+}
 
 function connectSSE() {
-    if (eventSource) { try { eventSource.close(); } catch (e) {} }
-    eventSource = new EventSource('/api/events');
+    disconnectSSE();
+    if (pwModalActive) return;
+    var stream = eventSource = new EventSource('/api/events');
 
-    eventSource.onopen = function () {
+    stream.onopen = function () {
         if (wasConnected) {
-            // The host may have started a new share while this page was away.
-            // Message ids restart at one and file lists start empty, so the
-            // cached view would hide the new messages as already seen.
             resetRoomView();
             showNotification('Reconnected');
         } else {
@@ -434,28 +448,29 @@ function connectSSE() {
         wasConnected = true;
     };
 
-    eventSource.addEventListener('file_added', scheduleFileRefresh);
-    eventSource.addEventListener('file_deleted', scheduleFileRefresh);
+    stream.addEventListener('file_added', scheduleFileRefresh);
+    stream.addEventListener('file_deleted', scheduleFileRefresh);
 
-    eventSource.addEventListener('session_reset', resetRoomView);
+    stream.addEventListener('session_reset', resetRoomView);
 
-    eventSource.addEventListener('upload_progress', function (e) {
+    stream.addEventListener('upload_progress', function (e) {
         try { handleServerUploadProgress(JSON.parse(e.data)); } catch (ex) {}
     });
 
-    eventSource.addEventListener('chat_message', function (e) {
+    stream.addEventListener('chat_message', function (e) {
         try {
             var msg = JSON.parse(e.data);
             renderIncomingChatMessage(msg);
         } catch (ex) {}
     });
 
-    eventSource.onerror = function () {
+    stream.onerror = function () {
+        if (eventSource !== stream) return;
         if (wasConnected) showNotification('Connection lost, reconnecting\u2026', true);
         document.getElementById('download-progress-container').replaceChildren();
         serverUploadItems = Object.create(null);
-        eventSource.close();
-        setTimeout(connectSSE, 3000);
+        disconnectSSE();
+        reconnectTimer = setTimeout(connectSSE, 3000);
     };
 }
 
@@ -463,16 +478,8 @@ function startPolling() {
     setInterval(function () { if (!streamConnected()) loadFileList(true); }, 3000);
 }
 
-// =====================================================================
-//  CHAT  —  real-time via the chat_message SSE event (see connectSSE above);
-//           the poll below is only a slow fallback in case an SSE message
-//           is missed during a reconnect.
-//           server is the authoritative store (ChatMsgs.txt)
-// =====================================================================
-
-var chatUsername    = '';
-var chatOffset      = 0;   // number of messages the web has already seen
-var chatPollTimer   = null;
+var chatUsername = '';
+var chatOffset = 0, chatTarget = 0, chatRequest = null;
 
 try { chatUsername = localStorage.getItem('emwebshare_username') || ''; } catch (e) {}
 
@@ -502,29 +509,22 @@ function initChat() {
         usernameInput.blur();
     };
     usernameInput.onkeydown = function (e) {
-        if (e.key === 'Enter') { e.preventDefault(); setBtn.click(); }
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); setBtn.click(); }
     };
 
     var isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    if (isTouch) {
-        chatInput.placeholder = 'Type a message\u2026';
-    }
-
     chatInput.addEventListener('input', function () {
         autoResizeChatInput(chatInput);
     });
 
     sendBtn.onclick = sendChatMessage;
     chatInput.onkeydown = function (e) {
-        // Desktop: Enter sends, Shift+Enter inserts a newline.
-        // Touch devices: Enter inserts a newline naturally, Send button sends.
         if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !isTouch) {
             e.preventDefault();
             sendChatMessage();
         }
     };
 
-    // Toggle expand / collapse
     var chatOpen = true;
     toggle.onclick = function () {
         chatOpen = !chatOpen;
@@ -539,58 +539,59 @@ function initChat() {
         body.hidden = false;
     });
 
-    // Start polling — fallback alongside real-time SSE
-    startChatPolling();
+    pollChat();
+    setInterval(function () {
+        if (!streamConnected() || chatOffset < chatTarget) pollChat();
+    }, 15000);
 }
-
-function startChatPolling() {
-    pollChat(); // immediate first load — also covers messages sent before this tab connected
-    chatPollTimer = setInterval(function () { if (!streamConnected()) pollChat(); }, 15000);
-}
-
-var seenMessages = new Set();
 
 function renderIncomingChatMessage(m) {
-    if (seenMessages.has(m.id)) return;
-    seenMessages.add(m.id);
-    if (seenMessages.size > 1000) seenMessages.delete(seenMessages.values().next().value);
-    appendChatMessage(m);
+    if (m.id <= chatOffset) return;
+    chatTarget = Math.max(chatTarget, m.id);
+    if (m.id === chatOffset + 1) {
+        appendChatMessage(m);
+        chatOffset = m.id;
+    }
+    if (chatOffset < chatTarget) pollChat();
 }
 
 function pollChat() {
+    if (pwModalActive || chatRequest !== null) return;
     var generation = roomGeneration;
-    fetch('/api/chat/history?offset=' + chatOffset)
+    var target = chatTarget;
+    chatRequest = fetch('/api/chat/history?offset=' + chatOffset)
         .then(function (r) {
-            if (r.status === 401) return Promise.reject('unauth');
+            if (r.status === 401 && generation === roomGeneration) askPassword();
+            if (!r.ok) throw new Error('Failed to load chat');
             return r.json();
         })
         .then(function (data) {
             if (generation !== roomGeneration) return;
-            if (data && Array.isArray(data.messages) && data.messages.length > 0) {
-                data.messages.forEach(renderIncomingChatMessage);
+            for (var m of data.messages) {
+                if (m.id > chatOffset) {
+                    appendChatMessage(m);
+                    chatOffset = m.id;
+                }
             }
-            if (data && typeof data.total === 'number') {
-                chatOffset = Math.max(chatOffset, data.total);
-            }
-        })
-        .catch(function () {});
+            chatOffset = Math.max(chatOffset, data.total);
+        }).catch(function () {}).finally(function () {
+            if (generation !== roomGeneration) return;
+            chatRequest = null;
+            if (chatTarget > target && chatOffset < chatTarget) pollChat();
+        });
 }
 
-// Forgets everything tied to the room that was open before: seen chat ids,
-// the message offset and the rendered file page.
 function resetRoomView() {
     roomGeneration++;
     document.getElementById('download-progress-container').replaceChildren();
     serverUploadItems = Object.create(null);
-    if (typeof seenMessages !== 'undefined') seenMessages.clear();
-    chatOffset = 0;
-    var box = document.getElementById('chat-messages');
-    if (box) box.replaceChildren();
-    if (typeof currentFilePage !== 'undefined') {
-        currentFilePage = null;
-        requestedFilePage = 0;
-        document.getElementById('download-list').replaceChildren();
-    }
+    chatRequest = null;
+    chatOffset = chatTarget = 0;
+    document.getElementById('chat-messages').replaceChildren();
+    currentFilePage = null;
+    requestedFilePage = 0;
+    document.getElementById('file-pager').hidden = true;
+    document.getElementById('download-list').replaceChildren();
     scheduleFileRefresh();
     pollChat();
 }
@@ -623,7 +624,7 @@ function appendChatMessage(m) {
     div.className = 'chat-msg';
     div.tabIndex = 0;
     div.setAttribute('role', 'button');
-    div.setAttribute('aria-label', 'Copy message');
+    div.title = 'Copy message';
 
     var hasUser = m.username && m.username.trim();
     div.innerHTML =
@@ -636,20 +637,14 @@ function appendChatMessage(m) {
         '<div class="chat-text">' + escapeHtml(m.message) + '</div>';
 
     var msgText = m.message;
-    function doCopy() {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(msgText)
-                .then(function () { showNotification('Copied!'); })
-                .catch(function () { fallbackCopy(msgText); }); // fallbackCopy shows its own notification
-        } else {
-            fallbackCopy(msgText);
-        }
+    async function doCopy() {
+        var copied = await copyText(msgText);
+        showNotification(copied ? 'Message copied' : 'Copy failed', !copied);
     }
 
-    // Click card to copy, unless the user highlighted specific text inside it
     div.addEventListener('click', function () {
-        var sel = window.getSelection ? window.getSelection().toString() : '';
-        if (sel && sel.length > 0) return;
+        var selection = window.getSelection();
+        if (selection && !selection.isCollapsed && selection.containsNode(div, true)) return;
         doCopy();
     });
     div.addEventListener('keydown', function (event) {
@@ -664,27 +659,10 @@ function appendChatMessage(m) {
     if (follow) box.scrollTop = box.scrollHeight;
 }
 
-function fallbackCopy(text) {
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); showNotification('Copied!'); }
-    catch (e) { showNotification('Copy failed', true); }
-    document.body.removeChild(ta);
-}
-
-// =====================================================================
-//  INIT
-// =====================================================================
 document.addEventListener('DOMContentLoaded', function () {
-    // A plain room serves no certificate, so the download link would only
-    // produce a 404. Probe it once and hide the shortcut when it is absent.
     fetch('/cert.crt', { method: 'HEAD' })
         .then(function (r) {
-            var link = document.getElementById('cert-download-link');
-            if (link && !r.ok) link.remove();
+            if (r.ok) document.getElementById('cert-download-link').hidden = false;
         })
         .catch(function () {});
     loadFileList(false);
@@ -694,14 +672,13 @@ document.addEventListener('DOMContentLoaded', function () {
 
 
     document.getElementById('refresh-btn').onclick = function () { loadFileList(false); };
-    document.getElementById('files-prev').onclick = function () {
-        requestedFilePage = currentFilePage.page - 1;
+    function turnPage(delta) {
+        if (!currentFilePage) return;
+        requestedFilePage = Math.max(0, Math.min(currentFilePage.pages - 1, currentFilePage.page + delta));
         loadFileList(false);
-    };
-    document.getElementById('files-next').onclick = function () {
-        requestedFilePage = currentFilePage.page + 1;
-        loadFileList(false);
-    };
+    }
+    document.getElementById('files-prev').onclick = function () { turnPage(-1); };
+    document.getElementById('files-next').onclick = function () { turnPage(1); };
     document.getElementById('browse-btn').onclick  = function () {
         document.getElementById('file-input').click();
     };
