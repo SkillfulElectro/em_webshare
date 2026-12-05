@@ -91,6 +91,20 @@ def tap_address():
         raise AssertionError("no address field on the Connect page")
 
 
+def tap_password():
+    """Reveal the next field inside egui's scroll area before using OCR. The
+    keyboard deliberately shrinks the viewport, so a field below the fold is
+    expected and must not be treated as missing."""
+    width, height = screen_size()
+    for _ in range(5):
+        if tap_below(r"password", 42, tries=1):
+            return
+        adb("shell", "input", "swipe", str(width // 2), str(int(height * 0.30)),
+            str(width // 2), str(int(height * 0.16)), "450")
+        time.sleep(0.7)
+    raise AssertionError("password field could not be scrolled into view")
+
+
 def tap_fraction(width, height, fx, fy, name):
     x, y = int(width * fx), int(height * fy)
     print(f"tap {name} at {x},{y}", flush=True)
@@ -175,8 +189,7 @@ def main(apk):
     # Typing must reach egui exactly once. OCR reads the painted field because
     # egui widgets are not in Android's view hierarchy. The password field is
     # empty, so the probe is the only word in it.
-    if not tap_below(r"password", 42):
-        raise AssertionError("no password field on the Connect page")
+    tap_password()
     time.sleep(1.0)
     adb("shell", "input", "text", "probe")
     time.sleep(1.5)
@@ -216,8 +229,7 @@ def main(apk):
     wait_for(lambda s: shown(s, False), "Back closes the keyboard again")
     # The layout shifts once the certificate box expands, so find the field by
     # its own hint text rather than a fixed position.
-    if not tap_below(r"password", -14):
-        raise AssertionError("no password field on the Connect page")
+    tap_password()
     wait_for(lambda s: shown(s, True), "keyboard opens on the next field")
     adb("shell", "input", "text", "secret123")
     time.sleep(1.5)
