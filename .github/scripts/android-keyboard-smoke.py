@@ -97,7 +97,9 @@ def tap_password():
     expected and must not be treated as missing."""
     width, height = screen_size()
     for _ in range(5):
-        if tap_below(r"password", 42, tries=1):
+        # The visible password label is followed by a 48-point field; aim
+        # near its center rather than at its bottom border/certificate header.
+        if tap_below(r"password", 32, tries=1):
             return
         adb("shell", "input", "swipe", str(width // 2), str(int(height * 0.30)),
             str(width // 2), str(int(height * 0.16)), "450")

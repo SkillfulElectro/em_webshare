@@ -36,17 +36,20 @@
 
         <main>
             <section class="card sponsor-card" aria-labelledby="sponsor-title">
-                <img id="sponsor-art" src="/sponsor.png" width="144" height="64" alt="">
+                <img id="sponsor-art" src="/sponsor.png" width="72" height="40" alt="">
                 <div class="sponsor-copy">
                     <p class="eyebrow">Sponsor</p>
                     <h2 id="sponsor-title">Sponsor EMWebShare</h2>
-                    <p id="sponsor-message">Support local file sharing and chat. Ask about a placement on Telegram.</p>
-                    <div class="action-row sponsor-links">
-                        <a id="sponsor-visit" hidden target="_blank" rel="noopener noreferrer">Visit sponsor</a>
-                        <a href="/sponsor-policy" target="_blank" rel="noopener noreferrer">Sponsor policy</a>
-                        <a href="https://t.me/mronoob" target="_blank" rel="noopener noreferrer">@mronoob · Telegram</a>
-                    </div>
-                    <div class="action-row">
+                    <details id="sponsor-details">
+                        <summary>Details</summary>
+                        <p id="sponsor-message">Support local file sharing and chat. Ask about a placement on Telegram.</p>
+                        <div class="action-row sponsor-links">
+                            <a id="sponsor-visit" hidden target="_blank" rel="noopener noreferrer">Visit sponsor</a>
+                            <a href="/sponsor-policy" target="_blank" rel="noopener noreferrer">Sponsor policy</a>
+                            <a href="https://t.me/mronoob" target="_blank" rel="noopener noreferrer">@mronoob · Telegram</a>
+                        </div>
+                    </details>
+                    <div class="action-row sponsor-tools">
                         <button type="button" class="icon-btn" id="sponsor-sound" aria-pressed="false" aria-label="Turn sound on" title="Turn sound on"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="speaker" d="M4 9v6h4l5 4V5L8 9H4z"/><path class="waves" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/><path class="cross" d="M16 9.5l5 5m0-5l-5 5"/></svg></button>
                         <button type="button" class="icon-btn" id="sponsor-refresh" aria-label="Refresh sponsors" title="Refresh sponsors"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
                         <span id="sponsor-status" role="status"></span>

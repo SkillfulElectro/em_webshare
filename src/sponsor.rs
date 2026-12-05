@@ -328,66 +328,74 @@ impl Sponsors {
         self.update(ui.ctx(), rt);
         let campaign = self.current.map(|i| &self.campaigns[i]);
         let texture = self.texture.as_ref().unwrap_or(&self.fallback);
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             let size = texture.size_vec2();
-            ui.image((texture.id(), size * (115. / size.x).min(66. / size.y)));
+            ui.image((texture.id(), size * (72. / size.x).min(40. / size.y)));
             ui.vertical(|ui| {
-                crate::widgets::section(
-                    ui,
-                    "Sponsor",
-                    campaign.map_or("Sponsor EMWebShare", |c| c.title.as_str()),
-                )
+                ui.spacing_mut().item_spacing.y = 2.;
+                ui.colored_label(crate::widgets::FOCUS, "SPONSOR");
+                ui.add(
+                    egui::Label::new(campaign.map_or("Sponsor EMWebShare", |c| c.title.as_str()))
+                        .truncate(),
+                );
             });
         });
-        ui.label(campaign.map_or(
-            "Support local file sharing and chat. Ask about a placement on Telegram.",
-            |c| c.message.as_str(),
-        ));
-        let audio_url = campaign
-            .and_then(|c| c.audio_url.clone())
-            .filter(|url| media_url(url, ".mp3"));
-        ui.horizontal_wrapped(|ui| {
-            if let Some(c) = campaign {
-                ui.hyperlink_to("Visit sponsor", &c.destination_url);
-            }
-            ui.hyperlink_to("Sponsor policy", POLICY);
-            ui.hyperlink_to("@mronoob · Telegram", CONTACT);
-        });
-        ui.horizontal(|ui| {
-            // The speaker is never gated: it flips the sound preference, and a
-            // clip plays whenever the current sponsor provides one.
-            let on = self.sound;
-            if icon_button(
-                ui,
-                Icon::Speaker(on),
-                if on {
-                    "Turn sound off"
-                } else {
-                    "Turn sound on"
-                },
-                true,
-            )
-            .clicked()
-            {
-                self.sound = !self.sound;
-                self.audio_done = false;
-                if !self.sound {
-                    self.stop();
-                } else if audio_url.is_some() {
-                    // A new clip starts on the next update.
-                    self.playing = None;
-                }
-            }
-            if icon_button(ui, Icon::Refresh, "Refresh sponsors", true).clicked() {
-                self.stop();
-                self.feed = Some(Load::start(rt, fetch_feed()));
-            }
-            if self.feed.is_some() {
-                crate::widgets::spinner(ui, 22.);
-            } else if !self.status.is_empty() {
-                ui.colored_label(crate::widgets::MUTED, self.status);
-            }
-        });
+        egui::CollapsingHeader::new("Sponsor message and links")
+            .id_salt("sponsor-details")
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(campaign.map_or(
+                        "Support local file sharing and chat. Ask about a placement on Telegram.",
+                        |c| c.message.as_str(),
+                    ))
+                    .wrap(),
+                );
+                let audio_url = campaign
+                    .and_then(|c| c.audio_url.clone())
+                    .filter(|url| media_url(url, ".mp3"));
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(c) = campaign {
+                        ui.hyperlink_to("Visit sponsor", &c.destination_url);
+                    }
+                    ui.hyperlink_to("Sponsor policy", POLICY);
+                    ui.hyperlink_to("@mronoob · Telegram", CONTACT);
+                });
+                ui.horizontal(|ui| {
+                    // The speaker is never gated: it flips the sound preference, and a
+                    // clip plays whenever the current sponsor provides one.
+                    let on = self.sound;
+                    if icon_button(
+                        ui,
+                        Icon::Speaker(on),
+                        if on {
+                            "Turn sound off"
+                        } else {
+                            "Turn sound on"
+                        },
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.sound = !self.sound;
+                        self.audio_done = false;
+                        if !self.sound {
+                            self.stop();
+                        } else if audio_url.is_some() {
+                            // A new clip starts on the next update.
+                            self.playing = None;
+                        }
+                    }
+                    if icon_button(ui, Icon::Refresh, "Refresh sponsors", true).clicked() {
+                        self.stop();
+                        self.feed = Some(Load::start(rt, fetch_feed()));
+                    }
+                    if self.feed.is_some() {
+                        crate::widgets::spinner(ui, 22.);
+                    } else if !self.status.is_empty() {
+                        ui.colored_label(crate::widgets::MUTED, self.status);
+                    }
+                });
+            });
     }
 }
 
