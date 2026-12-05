@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32};
+use eframe::egui;
 use std::time::{Duration, Instant};
 
 /// How long a toast stays on screen when it is not tapped.

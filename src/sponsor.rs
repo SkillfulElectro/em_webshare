@@ -348,8 +348,13 @@ impl Sponsors {
         // cannot resize this card or move the sharing controls below it.
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.), egui::Sense::hover());
-        ui.painter()
-            .rect(rect, 10., crate::widgets::RAISED, crate::widgets::LINE);
+        ui.painter().rect(
+            rect,
+            10.,
+            crate::widgets::RAISED,
+            (1., crate::widgets::LINE),
+            egui::StrokeKind::Inside,
+        );
 
         let mut visit = response;
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(10.)), |ui| {
