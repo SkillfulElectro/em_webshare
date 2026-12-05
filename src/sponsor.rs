@@ -336,35 +336,64 @@ impl Sponsors {
         );
         let destination = self
             .current
-            .map(|index| self.campaigns[index].destination_url.clone());
+            .map(|index| self.campaigns[index].destination_url.clone())
+            .unwrap_or_else(|| CONTACT.into());
+        let audio_url = self
+            .current
+            .and_then(|index| self.campaigns[index].audio_url.clone())
+            .filter(|url| media_url(url, ".mp3"));
         let texture = self.texture.as_ref().unwrap_or(&self.fallback);
-        ui.horizontal(|ui| {
-            let size = texture.size_vec2();
-            ui.image((texture.id(), size * (72. / size.x).min(40. / size.y)));
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.;
-                ui.colored_label(crate::widgets::FOCUS, "SPONSOR");
-                ui.add(egui::Label::new(title).truncate());
-            });
-        });
-        egui::CollapsingHeader::new("Sponsor message and links")
-            .id_salt("sponsor-details")
-            .show(ui, |ui| {
-                ui.add(egui::Label::new(message).wrap());
-                let audio_url = self
-                    .current
-                    .and_then(|index| self.campaigns[index].audio_url.clone())
-                    .filter(|url| media_url(url, ".mp3"));
-                ui.horizontal_wrapped(|ui| {
-                    if let Some(url) = destination {
-                        ui.hyperlink_to("Visit sponsor", url);
+
+        // Reserve final geometry before drawing. Campaign and artwork changes
+        // cannot resize this card or move the sharing controls below it.
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.), egui::Sense::hover());
+        ui.painter()
+            .rect(rect, 10., crate::widgets::RAISED, crate::widgets::LINE);
+
+        let mut visit = response;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(10.)), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.;
+                ui.add(
+                    egui::Image::new((texture.id(), egui::vec2(72., 40.)))
+                        .fit_to_exact_size(egui::vec2(72., 40.)),
+                );
+                let width = (ui.available_width() - 82.).max(48.);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 52.),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.;
+                        ui.add(egui::Label::new(title).truncate());
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(message)
+                                    .small()
+                                    .color(crate::widgets::MUTED),
+                            )
+                            .truncate(),
+                        );
+                        ui.colored_label(
+                            crate::widgets::FOCUS,
+                            egui::RichText::new("SPONSOR · TAP TO VISIT").small(),
+                        );
+                    },
+                );
+                let link_rect = egui::Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(ui.cursor().right(), rect.bottom()),
+                );
+                visit = ui.interact(
+                    link_rect,
+                    ui.id().with("sponsor-link"),
+                    egui::Sense::click(),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_button(ui, Icon::Refresh, "Refresh sponsors", true).clicked() {
+                        self.stop();
+                        self.feed = Some(Load::start(rt, fetch_feed()));
                     }
-                    ui.hyperlink_to("Sponsor policy", POLICY);
-                    ui.hyperlink_to("@mronoob · Telegram", CONTACT);
-                });
-                ui.horizontal(|ui| {
-                    // The speaker is never gated: it flips the sound preference, and a
-                    // clip plays whenever the current sponsor provides one.
                     let on = self.sound;
                     if icon_button(
                         ui,
@@ -383,21 +412,19 @@ impl Sponsors {
                         if !self.sound {
                             self.stop();
                         } else if audio_url.is_some() {
-                            // A new clip starts on the next update.
                             self.playing = None;
                         }
                     }
-                    if icon_button(ui, Icon::Refresh, "Refresh sponsors", true).clicked() {
-                        self.stop();
-                        self.feed = Some(Load::start(rt, fetch_feed()));
-                    }
-                    if self.feed.is_some() {
-                        crate::widgets::spinner(ui, 22.);
-                    } else if !self.status.is_empty() {
-                        ui.colored_label(crate::widgets::MUTED, self.status);
-                    }
                 });
             });
+        });
+        if visit.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if visit.clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(destination));
+        }
+        visit.on_hover_text("Visit sponsor");
     }
 }
 

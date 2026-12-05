@@ -467,28 +467,35 @@ impl Dashboard {
             format!("Installed version  v{}", crate::updates::VERSION),
         );
         ui.add_space(8.);
-        if self.updates.checking() {
-            widgets::spinner(ui, 22.);
-        }
-        ui.add(egui::Label::new(&self.updates.status).wrap());
-        if self.updates.available.is_some() {
-            ui.add_space(4.);
-            ui.label(
-                RichText::new("A newer version is ready.")
-                    .color(PRIMARY)
-                    .strong(),
-            );
-            ui.weak("Download the package for this device from the release page. Your current installation is never replaced automatically.");
-        }
-        ui.add_space(8.);
-        if let Some(url) = self.updates.release_url() {
-            ui.horizontal_wrapped(|ui| {
+        // Status, release notice, and actions keep their slots while a check is
+        // in flight. Nothing below them jumps when the asynchronous result lands.
+        ui.horizontal(|ui| {
+            ui.allocate_ui(egui::vec2(24., 24.), |ui| {
+                if self.updates.checking() {
+                    widgets::spinner(ui, 22.);
+                }
+            });
+            ui.add(egui::Label::new(&self.updates.status).truncate());
+        });
+        ui.allocate_ui(egui::vec2(ui.available_width(), 24.), |ui| {
+            if self.updates.available.is_some() {
+                ui.label(
+                    RichText::new("A newer version is ready. Download it from the release page.")
+                        .color(PRIMARY)
+                        .strong(),
+                );
+            }
+        });
+        let release_url = self.updates.release_url();
+        ui.horizontal(|ui| {
+            ui.set_min_height(38.);
+            if let Some(url) = release_url {
                 ui.hyperlink_to("View release and downloads", url.clone());
                 if ui.button("Copy release link").clicked() {
                     self.notice = copy_text(ui, &url);
                 }
-            });
-        }
+            }
+        });
         ui.separator();
         ui.label(RichText::new("Update preferences").strong());
         let auto = switch(
@@ -633,7 +640,7 @@ impl eframe::App for Dashboard {
             );
         }
         let narrow = safe.width() < 600.;
-        let current_tab = self.tab;
+        let previous_tab = self.tab;
         let mut content_bottom = safe.bottom();
         let navigation = |ui: &mut egui::Ui, tab: &mut usize, vertical: bool| {
             // Files, Chat, Connect, Updates: one order on every screen.
@@ -692,6 +699,9 @@ impl eframe::App for Dashboard {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::NONE)
                         .show_inside(ui, |ui| {
+                            // Navigation is already laid out: render its newly
+                            // selected page now, not one repaint later.
+                            let current_tab = self.tab;
                             if narrow {
                                 egui::TopBottomPanel::bottom("navigation")
                                     .exact_height(58.)
@@ -812,7 +822,7 @@ impl eframe::App for Dashboard {
                         });
                 });
             });
-        if current_tab != self.tab {
+        if previous_tab != self.tab {
             if let Some(id) = ctx.memory(|memory| memory.focused()) {
                 ctx.memory_mut(|memory| memory.surrender_focus(id));
             }
@@ -827,8 +837,8 @@ impl eframe::App for Dashboard {
                 .show(ctx, |ui| {
                     ui.set_clip_rect(area);
                     let bottom = content_bottom
-                        - if current_tab == 1 { 146. } else { 0. }
-                        - if current_tab == 3 { 42. } else { 0. }
+                        - if self.tab == 1 { 146. } else { 0. }
+                        - if self.tab == 3 { 42. } else { 0. }
                         - 8.;
                     self.toasts.show(ctx, ui, bottom);
                 });
@@ -861,7 +871,7 @@ impl eframe::App for Dashboard {
                 widgets::restore_keyboard_field(ctx, last);
             }
             let field = widgets::take_keyboard_field(ctx).filter(|(field, _)| {
-                current_tab == self.tab && ctx.memory(|memory| memory.has_focus(field.id))
+                previous_tab == self.tab && ctx.memory(|memory| memory.has_focus(field.id))
             });
             crate::android_host::keyboard_field(
                 field.map(|(field, _)| field),
@@ -901,10 +911,7 @@ impl eframe::App for Dashboard {
         let animating = self.starting.is_some()
             || self.peer.busy()
             || self.running.as_ref().is_some_and(|s| s.task.is_finished())
-            || self.sponsors.busy()
-            || self.updates.checking()
-            || self.tab == 1 && self.docs.room.chat_version() != self.cursor
-            || !self.toasts.is_empty();
+            || self.tab == 1 && self.docs.room.chat_version() != self.cursor;
         let deadline = if animating {
             Some(FRAME)
         } else if self.tab == 1 {

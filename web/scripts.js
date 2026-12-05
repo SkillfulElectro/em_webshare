@@ -33,33 +33,46 @@ function escapeHtml(s) {
         .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-// ---------- Notifications (top-right, never overlaps chat) ----------
+// ---------- Compact, static in-app notifications ----------
+
+function copyNoticeText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(function () {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+            document.body.appendChild(ta); ta.select();
+            try { document.execCommand('copy'); } catch (_) {}
+            ta.remove();
+        });
+    } else {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); } catch (_) {}
+        ta.remove();
+    }
+}
 
 function showNotification(msg, isError) {
     var c = document.getElementById('notification-container');
+    // Never stack stale notices or keep adding timers during a transfer.
+    c.replaceChildren();
     var d = document.createElement('div');
     d.className = 'notification' + (isError ? ' error' : '');
-    d.textContent = msg;
-    c.appendChild(d);
-    d.tabIndex = 0;
-    d.setAttribute('role', isError ? 'alert' : 'button');
-    d.setAttribute('aria-label', msg + '. Copy and dismiss.');
-    d.title = 'Copy and dismiss';
-    function dismiss() {
-        fallbackCopy(msg);
-        if (d.parentNode) d.parentNode.removeChild(d);
-    }
-    d.addEventListener('click', dismiss);
-    d.addEventListener('keydown', function (event) {
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            dismiss();
-        }
-    });
-    setTimeout(function () {
-        d.style.animation = 'fadeOut 0.35s forwards';
-        setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 350);
-    }, 3000);
+    var text = document.createElement('button');
+    text.type = 'button'; text.className = 'notification-copy'; text.textContent = msg;
+    text.setAttribute('aria-label', msg + '. Copy and dismiss.');
+    text.title = 'Copy and dismiss';
+    var close = document.createElement('button');
+    close.type = 'button'; close.className = 'notification-close';
+    close.setAttribute('aria-label', 'Dismiss notification'); close.textContent = '×';
+    d.append(text, close); c.appendChild(d);
+    function remove() { clearTimeout(timer); d.remove(); }
+    text.addEventListener('click', function () { copyNoticeText(msg); remove(); });
+    close.addEventListener('click', remove);
+    var timer = setTimeout(remove, isError ? 8000 : 3000);
 }
 
 // ---------- Password ----------

@@ -84,8 +84,8 @@
         mute(); current = card;
         title.textContent = card.title;
         message.textContent = card.message || '';
-        visit.hidden = !card.destination_url;
-        if (card.destination_url) visit.href = card.destination_url; else visit.removeAttribute('href');
+        visit.href = card.destination_url || 'https://t.me/mronoob';
+        visit.setAttribute('aria-label', 'Visit ' + card.title);
         // The control is always available; a card with no clip simply stays
         // quiet when it is pressed, so no explanatory text is shown.
         sound.disabled = refresh.disabled;

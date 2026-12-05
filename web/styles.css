@@ -24,19 +24,18 @@ h1 { font-size: clamp(1.6rem, 4vw, 2rem); }
 h2, #chat-toggle-title { font-size: 1.35rem; font-weight: 700; }
 .eyebrow { display: block; color: var(--focus); font-size: .8rem; font-weight: 650; letter-spacing: .035em; }
 .eyebrow + h2, #chat-toggle-title { margin-top: .25rem; }
-.sponsor-card { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-bottom: 1rem; padding: .65rem .85rem; border-radius: 12px; }
-.sponsor-card > img { width: 72px; height: 40px; object-fit: contain; border-radius: 8px; }
-.sponsor-copy { min-width: 0; flex: 1 1 16rem; overflow-wrap: anywhere; }
-.sponsor-copy > .eyebrow { font-size: .68rem; }
-.sponsor-card h2 { margin-top: .1rem; font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sponsor-card details { display: inline-block; margin-left: .65rem; font-size: .83rem; }
-.sponsor-card summary { color: var(--focus); cursor: pointer; padding: .35rem 0; }
-.sponsor-card #sponsor-message { margin-top: .5rem; }
-.sponsor-card .sponsor-tools { display: inline-flex; float: right; }
+.sponsor-card { display: flex; align-items: center; gap: .65rem; width: 100%; height: 94px; margin-bottom: 1rem; padding: 10px; border-radius: 12px; overflow: hidden; }
+.sponsor-link { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; height: 72px; color: var(--ink); text-decoration: none; border-radius: 8px; }
+.sponsor-link:hover { background: var(--hover); }
+.sponsor-link > img { flex: 0 0 72px; width: 72px; height: 40px; object-fit: contain; border-radius: 8px; }
+.sponsor-copy { display: grid; grid-template-rows: repeat(3, 18px); align-items: center; min-width: 0; flex: 1; }
+#sponsor-title, #sponsor-message, .sponsor-eyebrow { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sponsor-title { font-size: 1rem; }
+#sponsor-message { color: var(--muted); font-size: .8rem; }
+.sponsor-eyebrow { color: var(--focus); font-size: .68rem; font-weight: 650; letter-spacing: .035em; text-transform: uppercase; }
+.sponsor-tools { display: flex; flex: 0 0 auto; gap: 4px; }
 .sponsor-card .icon-btn { width: 36px; min-width: 36px; min-height: 36px; }
-.sponsor-links { margin-block: .5rem; }
-.sponsor-links a { color: var(--focus); text-underline-offset: .2em; padding-block: .4rem; }
-#sponsor-status, #sponsor-message { color: var(--muted); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 header nav a { padding: .55rem .7rem; color: var(--focus); text-underline-offset: .2em; }
 .combined-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
 .panel, .file-info, #chat-inner { min-width: 0; }
@@ -132,9 +131,13 @@ input:not([type=file]), textarea {
 .modal-buttons { margin-top: 1rem; }
 .password-error { display: none; color: var(--danger); }
 #notification-container { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none; }
-.notification { max-width: min(24rem, 90vw); margin-bottom: .5rem; padding: .65rem 1rem; border-radius: 12px; border: 1px solid var(--primary); background: var(--surface); overflow-wrap: anywhere; pointer-events: auto; cursor: pointer; }
+.notification { display: flex; align-items: center; gap: 4px; width: max-content; max-width: min(28rem, 92vw); padding: 6px; border-radius: 10px; border: 1px solid var(--outline); background: var(--surface); box-shadow: 0 4px 20px rgb(0 0 0 / .25); pointer-events: auto; }
+.notification::before { content: ''; flex: 0 0 10px; height: 10px; margin-left: 6px; border-radius: 50%; background: var(--primary); }
 .notification.error { border-color: var(--danger); }
-@keyframes fadeOut { to { opacity: 0; } }
+.notification.error::before { background: var(--danger); }
+.notification button { border: 0; background: transparent; box-shadow: none; }
+.notification-copy { min-width: 0; padding: .45rem .5rem !important; overflow-wrap: anywhere; text-align: left !important; font-weight: 400 !important; }
+.notification-close { flex: 0 0 36px; width: 36px; min-width: 36px !important; min-height: 36px !important; padding: 0 !important; color: var(--muted); font-size: 1.4rem !important; }
 @media (max-width: 680px) {
     .combined-layout { grid-template-columns: minmax(0, 1fr); }
     header { align-items: start; }

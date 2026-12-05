@@ -5,8 +5,6 @@ use std::time::{Duration, Instant};
 const LIFETIME: Duration = Duration::from_millis(2600);
 /// Extra time while the pointer rests on a toast, so it can be read.
 const HOVER_GRACE: Duration = Duration::from_millis(2400);
-/// How long the slide in or out takes, in seconds.
-const SLIDE: f64 = 0.1;
 /// Longest a single toast may be.
 const MAX_CHARS: usize = 240;
 
@@ -32,27 +30,17 @@ pub struct Toast {
     pub tone: Tone,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Phase {
-    In,
-    Hold,
-    Out,
-}
-
 struct Live {
     toast: Toast,
     /// When the pointer last left the toast, or when it appeared.
     seen: Instant,
-    phase: Phase,
-    /// 0 is hidden, 1 is fully shown.
-    alpha: f32,
 }
 
 /// Toasts float above the page, one at a time, newest last.
 ///
-/// They work like system notifications: a short message slides in near the
-/// bottom of the screen, stays a few seconds and leaves. Tapping one closes
-/// it. Errors stay until they are tapped.
+/// A compact in-app notice appears near the bottom and disappears without
+/// animation. Tapping the message copies and dismisses it; the adjacent close
+/// control dismisses without copying. Errors stay until they are tapped.
 #[derive(Default)]
 pub struct Toasts {
     queue: Vec<Toast>,
@@ -74,7 +62,6 @@ impl Toasts {
         // Repeating the same message restarts the timer instead of stacking.
         if let Some(live) = self.live.as_mut().filter(|live| live.toast == toast) {
             live.seen = Instant::now();
-            live.phase = Phase::In;
             return;
         }
         if self.queue.last() == Some(&toast) {
@@ -108,9 +95,6 @@ impl Toasts {
     }
 
     /// Draw the current toast above `bottom`, horizontally centered in `ui`.
-    ///
-    /// Returns `true` while something is on screen or queued, so the caller
-    /// keeps repainting.
     pub fn show(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, bottom: f32) -> bool {
         if self.live.is_none() {
             let Some(toast) = self.queue.first().cloned() else {
@@ -120,66 +104,70 @@ impl Toasts {
             self.live = Some(Live {
                 toast,
                 seen: Instant::now(),
-                phase: Phase::In,
-                alpha: 0.,
             });
         }
 
         let screen = ui.clip_rect();
         let live = self.live.as_mut().unwrap();
-        let font = egui::FontId::proportional(14.5);
-        let max_text = (screen.width() - 64.).clamp(160., 420.);
-        let galley = ui
-            .painter()
-            .layout(live.toast.text.clone(), font, Color32::WHITE, max_text);
-        let padding = egui::vec2(16., 11.);
-        let height = galley.size().y + padding.y * 2.;
-        let width = galley.size().x + padding.x * 2.;
-        let rest = egui::Rect::from_min_size(
+        let max_text = (screen.width() - 112.).clamp(120., 390.);
+        let galley = ui.painter().layout(
+            live.toast.text.clone(),
+            egui::FontId::proportional(14.5),
+            crate::widgets::INK,
+            max_text,
+        );
+        let height = galley.size().y.max(22.) + 24.;
+        let width = galley.size().x + 88.;
+        let rect = egui::Rect::from_min_size(
             egui::pos2(screen.center().x - width / 2., bottom - height - 12.),
             egui::vec2(width, height),
         );
-        // Allocating (rather than painting) keeps the layer the size of the
-        // toast, so the rest of the screen keeps receiving taps.
-        let response = ui.allocate_rect(rest, egui::Sense::click());
-        let hovering = response.hovered();
-        if hovering && live.phase == Phase::Hold {
+        // Allocating only the notice's geometry leaves the rest of the page
+        // interactive. No opacity animation or continuous repaint is needed.
+        let copy_rect =
+            egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - 36., rect.bottom()));
+        let close_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 36., rect.center().y - 18.),
+            egui::vec2(36., 36.),
+        );
+        let response = ui.allocate_rect(copy_rect, egui::Sense::click());
+        let close = ui.allocate_rect(close_rect, egui::Sense::click());
+        let hovering = response.hovered() || close.hovered();
+        if hovering {
             live.seen = Instant::now();
         }
 
-        let target = if live.phase == Phase::Out { 0. } else { 1. };
-        let step = (ui.input(|i| i.stable_dt) as f64 / SLIDE).min(1.) as f32;
-        live.alpha += (target - live.alpha) * step;
-        if live.alpha > 0.995 {
-            live.alpha = 1.;
-        }
-        let rect = egui::Rect::from_min_size(
-            rest.min + egui::vec2(0., (1. - live.alpha) * 20.),
-            rest.size(),
-        );
-        let alpha = live.alpha;
-        let fade = |color: Color32| {
-            let [r, g, b, _] = color.to_array();
-            Color32::from_rgba_unmultiplied(r, g, b, (alpha * 255.) as u8)
+        let accent = match live.toast.tone {
+            Tone::Info => crate::widgets::FOCUS,
+            Tone::Success => crate::widgets::PRIMARY,
+            Tone::Warning => crate::widgets::WARNING,
+            Tone::Error => crate::widgets::DANGER,
         };
-
         let painter = ui.painter_at(screen);
-        painter.rect_filled(
-            rect,
-            14.,
-            fade(if hovering {
-                crate::widgets::HOVER
-            } else {
-                crate::widgets::RAISED
-            }),
-        );
+        painter.rect_filled(rect, 8., crate::widgets::SURFACE);
         painter.rect_stroke(
             rect,
-            14.,
-            egui::Stroke::new(1., fade(crate::widgets::LINE)),
+            8.,
+            egui::Stroke::new(1., crate::widgets::OUTLINE),
             egui::StrokeKind::Inside,
         );
-        painter.galley(rect.min + padding, galley, fade(Color32::WHITE));
+        painter.circle_filled(rect.min + egui::vec2(18., height / 2.), 5., accent);
+        painter.galley(rect.min + egui::vec2(32., 12.), galley, crate::widgets::INK);
+        let close_center = close_rect.center();
+        painter.line_segment(
+            [
+                close_center - egui::vec2(6., 6.),
+                close_center + egui::vec2(6., 6.),
+            ],
+            egui::Stroke::new(1.8, crate::widgets::MUTED),
+        );
+        painter.line_segment(
+            [
+                close_center + egui::vec2(-6., 6.),
+                close_center + egui::vec2(6., -6.),
+            ],
+            egui::Stroke::new(1.8, crate::widgets::MUTED),
+        );
 
         let expired = !live.toast.tone.sticky()
             && live.seen.elapsed()
@@ -189,19 +177,21 @@ impl Toasts {
                     } else {
                         Duration::ZERO
                     };
-        if live.phase == Phase::In && live.alpha >= 1. {
-            live.phase = Phase::Hold;
-        }
-        if response.clicked() {
-            // Keep the message for later: put it on the clipboard.
-            copy(ctx, &live.toast.text);
-            live.phase = Phase::Out;
-        }
-        if live.phase == Phase::Hold && expired {
-            live.phase = Phase::Out;
-        }
-        if live.phase == Phase::Out && live.alpha <= 0.01 {
+        let sticky = live.toast.tone.sticky();
+        if close.clicked() {
             self.live = None;
+        } else {
+            if response.clicked() {
+                copy(ctx, &live.toast.text);
+                self.live = None;
+            } else if expired {
+                self.live = None;
+            }
+            // Wake once for expiry instead of rendering every frame. Hover
+            // expiry is also bounded without a timer-per-frame loop.
+            if self.live.is_some() && !sticky {
+                ctx.request_repaint_after(if hovering { HOVER_GRACE } else { LIFETIME });
+            }
         }
         !self.is_empty()
     }
@@ -310,20 +300,13 @@ mod tests {
             live
         }
         assert!(frame(&ctx, &mut toasts));
-        // Frame time is zero under test, so the fade is stepped by hand until
-        // the toast is fully in.
-        toasts.live.as_mut().unwrap().alpha = 1.;
-        let _ = frame(&ctx, &mut toasts);
-        // The toast is shown, and not yet leaving.
-        let phase = |toasts: &Toasts| toasts.live.as_ref().unwrap().phase;
-        assert_eq!(phase(&toasts), Phase::Hold);
-        // Past its lifetime it is marked for leaving.
+        // Expiry is based on wall time, not frame count or animation progress.
         let expired = Instant::now() - LIFETIME - Duration::from_secs(1);
         if let Some(live) = toasts.live.as_mut() {
             live.seen = expired;
         }
-        let _ = frame(&ctx, &mut toasts);
-        assert_eq!(phase(&toasts), Phase::Out);
+        assert!(!frame(&ctx, &mut toasts));
+        assert!(toasts.live.is_none());
     }
 
     #[test]
