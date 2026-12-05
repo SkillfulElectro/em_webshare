@@ -1173,6 +1173,127 @@ pub struct ComposerResponse {
     pub send: bool,
 }
 
+fn message_editor(ui: &mut egui::Ui, draft: &mut String, width: f32) -> bool {
+    let edit = egui::TextEdit::multiline(draft)
+        .desired_rows(1)
+        .desired_width(width)
+        .hint_text("Write a message…");
+    #[cfg(target_os = "android")]
+    {
+        multiline_field(ui, "chat-message", edit);
+        false // The soft keyboard edits multiple lines; the Send button submits.
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let newline = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
+        let field = multiline_field(ui, "chat-message", edit.return_key(newline));
+        if !field.has_focus() || !field.enabled() {
+            return false;
+        }
+        // Enter can accept an IME candidate. Track preedit across frames and
+        // let a commit and its accompanying keypress finish without sending.
+        let ime_id = field.id.with("preedit");
+        let (mut preedit, mut enter) = (None, false);
+        ui.input(|input| {
+            for event in &input.events {
+                match event {
+                    egui::Event::Ime(egui::ImeEvent::Preedit(text)) => {
+                        preedit = Some(!text.is_empty());
+                    }
+                    egui::Event::Ime(egui::ImeEvent::Commit(_) | egui::ImeEvent::Disabled) => {
+                        preedit = Some(false);
+                    }
+                    egui::Event::Key {
+                        key: egui::Key::Enter,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => enter = true,
+                    _ => (),
+                }
+            }
+        });
+        if let Some(active) = preedit {
+            ui.data_mut(|data| data.insert_temp(ime_id, active));
+            return false;
+        }
+        if field.gained_focus() {
+            ui.data_mut(|data| data.remove::<bool>(ime_id));
+            return false;
+        }
+        enter && !ui.data(|data| data.get_temp::<bool>(ime_id).unwrap_or(false))
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn desktop_chat_enter_edits_or_sends_only_when_the_message_has_focus() {
+    use egui::{Event, ImeEvent, Key, Modifiers};
+
+    let ctx = egui::Context::default();
+    let mut draft = String::new();
+    let mut frame = |focus: bool, events: Vec<Event>| {
+        let mut send = false;
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let id = ui.make_persistent_id("chat-message");
+                    if focus {
+                        ui.memory_mut(|mem| mem.request_focus(id));
+                    } else {
+                        ui.memory_mut(|mem| mem.surrender_focus(id));
+                    }
+                    send |= message_editor(ui, &mut draft, 200.);
+                });
+            },
+        );
+        (send, draft.clone())
+    };
+    let key = |pressed, modifiers| Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    let press = || key(true, Modifiers::NONE);
+    let release = || key(false, Modifiers::NONE);
+    frame(true, vec![]);
+    frame(true, vec![Event::Text("Hello".into())]);
+    assert_eq!(frame(true, vec![press()]), (true, "Hello".into()));
+    assert!(!frame(true, vec![press(), release()]).0); // held key
+    assert_eq!(
+        frame(true, vec![key(true, Modifiers::SHIFT), release()]),
+        (false, "Hello\n".into())
+    );
+    frame(
+        true,
+        vec![
+            Event::Ime(ImeEvent::Enabled),
+            Event::Ime(ImeEvent::Preedit("a".into())),
+        ],
+    );
+    assert!(!frame(true, vec![press(), release()]).0);
+    assert_eq!(
+        frame(
+            true,
+            vec![
+                Event::Ime(ImeEvent::Commit("あ".into())),
+                press(),
+                release()
+            ]
+        ),
+        (false, "Hello\nあ".into())
+    );
+    assert!(frame(true, vec![press(), release()]).0);
+    assert!(!frame(false, vec![press(), release()]).0);
+}
+
 pub fn composer(
     ui: &mut egui::Ui,
     username: &mut String,
@@ -1187,36 +1308,20 @@ pub fn composer(
             .desired_width(ui.available_width()),
         false,
     );
-    let mut send = false;
-    ui.horizontal(|ui| {
-        let field = ui
-            .add_enabled_ui(ready, |ui| {
-                let width = (ui.available_width() - ui.spacing().interact_size.x - 8.).max(80.);
-                multiline_field(
-                    ui,
-                    "chat-message",
-                    egui::TextEdit::multiline(draft)
-                        .desired_rows(1)
-                        .desired_width(width)
-                        .hint_text("Write a message…"),
-                )
-            })
-            .inner;
-        // Enter sends on desktop; Shift+Enter inserts a newline.
-        send = field.lost_focus()
-            && ui.input(|i| i.key_pressed(egui::Key::Enter))
-            && !ui.input(|i| i.modifiers.shift)
-            && ready
-            && !draft.trim().is_empty();
-        send |= icon_button_on(
-            ui,
-            Icon::Send,
-            "Send message",
-            ready && !draft.trim().is_empty(),
-            Some(PRIMARY),
-        )
-        .clicked();
-    });
+    let send = ui
+        .horizontal(|ui| {
+            let enter = ui
+                .add_enabled_ui(ready, |ui| {
+                    let width = (ui.available_width() - ui.spacing().interact_size.x - 8.).max(80.);
+                    message_editor(ui, draft, width)
+                })
+                .inner;
+            let can_send = ready && !draft.trim().is_empty();
+            let clicked =
+                icon_button_on(ui, Icon::Send, "Send message", can_send, Some(PRIMARY)).clicked();
+            can_send && (enter || clicked)
+        })
+        .inner;
     ComposerResponse {
         name_changed: name.changed(),
         send,

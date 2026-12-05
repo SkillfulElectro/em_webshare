@@ -42,11 +42,12 @@ function room({ renderChat = false } = {}) {
             }
         },
         EventSource: Stream,
+        AbortController,
         setTimeout(callback) { timers.set(++timerId, callback); return timerId; },
         clearTimeout(id) { timers.delete(id); },
-        fetch(url) {
+        fetch(url, options) {
             return new Promise(resolve => requests.push({
-                url,
+                url, signal: options?.signal,
                 reply(data, status = 200) { resolve({ ok: status < 400, status, json: async () => data }); }
             }));
         }
@@ -133,6 +134,48 @@ test('a page change during a refresh renders only the requested page', async () 
     requests[1].reply({ page: 1 });
     await settle();
     assert.deepEqual(pages, [1]);
+});
+
+test('a failed file refresh retries the requested page and then idles', async () => {
+    const { context, requests, pages, timers } = room();
+    context.currentFilePage = { page: 0 };
+    context.requestedFilePage = 1;
+    context.loadFileList(true);
+    requests[0].reply(null, 503);
+    await settle();
+    assert.equal(timers.size, 1);
+    const [[id, retry]] = timers;
+    timers.delete(id);
+    retry();
+    assert.equal(requests[1].url, '/api/files/page?page=1');
+    requests[1].reply({ page: 1 });
+    await settle();
+    assert.deepEqual(pages, [1]);
+    assert.equal(timers.size, 0);
+});
+
+test('a new room can load files before the previous room responds', async () => {
+    const { context, requests, pages, timers } = room();
+    context.loadFileList(true);
+    context.resetRoomView();
+    assert.equal(requests[0].signal.aborted, true);
+    const [[id, refresh]] = timers;
+    timers.delete(id);
+    refresh();
+    assert.equal(requests[2].url, '/api/files/page?page=0');
+    requests[0].reply(null, 401);
+    await settle();
+    context.requestedFilePage = 1;
+    context.loadFileList(false);
+    assert.equal(requests.length, 3); // The new room's page 0 request still owns the slot.
+    requests[2].reply({ page: 0 });
+    await settle();
+    assert.equal(requests[3].url, '/api/files/page?page=1');
+    requests[3].reply({ page: 1 });
+    await settle();
+    assert.deepEqual(pages, [1]);
+    assert.equal(context.pwModalActive, false);
+    assert.equal(timers.size, 0);
 });
 
 test('catch-up renders only the retained bubbles, in order, without moving a reader', async () => {

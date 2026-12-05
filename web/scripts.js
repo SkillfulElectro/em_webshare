@@ -88,6 +88,7 @@ function askPassword() {
     if (pwModalActive) return;
     pwModalActive = true;
     disconnectSSE();
+    clearTimeout(fileRetryTimer);
     var modal = document.getElementById('password-modal');
     var input = document.getElementById('password-input');
     var tog   = document.getElementById('password-toggle');
@@ -194,7 +195,7 @@ function renderFileList(result) {
     }).join('') || '<p class="empty-msg">No files shared yet.</p>';
 }
 
-var loadingFiles = false, queuedFileRefresh = null, fileRefreshTimer;
+var fileRequest = null, queuedFileRefresh = null, fileRefreshTimer, fileRetryTimer;
 
 function scheduleFileRefresh() {
     if (fileRefreshTimer) return;
@@ -206,14 +207,15 @@ function scheduleFileRefresh() {
 
 function loadFileList(silent) {
     if (pwModalActive) return;
-    if (loadingFiles) {
+    clearTimeout(fileRetryTimer);
+    if (fileRequest) {
         queuedFileRefresh = (queuedFileRefresh ?? true) && silent;
         return;
     }
-    loadingFiles = true;
+    fileRequest = new AbortController();
     var page = requestedFilePage;
     var generation = roomGeneration;
-    fetch('/api/files/page?page=' + page)
+    fetch('/api/files/page?page=' + page, { signal: fileRequest.signal })
         .then(function (r) {
             if (generation !== roomGeneration) return;
             if (r.status === 401) { askPassword(); return Promise.reject('unauth'); }
@@ -224,12 +226,14 @@ function loadFileList(silent) {
             if (generation === roomGeneration && page === requestedFilePage) renderFileList(result);
         })
         .catch(function (e) {
-            if (generation !== roomGeneration || page !== requestedFilePage || e === 'unauth') return;
-            requestedFilePage = currentFilePage ? currentFilePage.page : 0;
+            if (generation !== roomGeneration || page !== requestedFilePage || pwModalActive || e === 'unauth') return;
             if (!silent) showNotification('Failed to load files', true);
+            // A healthy event stream may never announce another file change.
+            fileRetryTimer = setTimeout(function () { loadFileList(true); }, 5000);
         })
         .finally(function () {
-            loadingFiles = false;
+            if (generation !== roomGeneration) return;
+            fileRequest = null;
             if (queuedFileRefresh !== null) {
                 var queuedSilent = queuedFileRefresh;
                 queuedFileRefresh = null;
@@ -600,6 +604,10 @@ function pollChat() {
 function resetRoomView() {
     roomGeneration++;
     clearTimeout(chatRetryTimer);
+    clearTimeout(fileRetryTimer);
+    if (fileRequest) fileRequest.abort();
+    fileRequest = null;
+    queuedFileRefresh = null;
     chatSyncQueued = false;
     document.getElementById('download-progress-container').replaceChildren();
     serverUploadItems = Object.create(null);
