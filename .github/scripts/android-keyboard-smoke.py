@@ -48,17 +48,17 @@ def words():
     return [row for row in csv.DictReader(io.StringIO(tsv), delimiter="\t") if row["text"].strip()]
 
 
-def tap_below(pattern, offset, tries=10):
-    """Tap below a label that OCR can read reliably, such as the sentence above
-    the address field. Hint text is too faint to depend on."""
+def tap_room_field(field, tries=10):
+    """Use the password label between the two fields as a landmark. The address
+    help wraps on this emulator, and OCR can report it ahead of the address label."""
     for _ in range(tries):
-        found = words()
-        for word in found:
-            if not re.search(pattern, word["text"], re.I):
+        for word in words():
+            if word["text"].lower().rstrip(":.") != "password":
                 continue
             x = int(word["left"]) + int(word["width"]) // 2
-            y = int(word["top"]) + int(word["height"]) + offset
-            print(f"tap below {word['text']!r} at {x},{y}", flush=True)
+            top = int(word["top"])
+            y = top - 23 if field == "address" else top + int(word["height"]) + 20
+            print(f"tap {field} field at {x},{y}", flush=True)
             adb("shell", "input", "tap", str(x), str(y))
             return True
         time.sleep(0.5)
@@ -66,9 +66,7 @@ def tap_below(pattern, offset, tries=10):
 
 
 def tap_address():
-    """The field follows the visible address hint, regardless of screen size
-    or the number of discovered rooms above it."""
-    if not tap_below(r"address", 56):
+    if not tap_room_field("address"):
         raise AssertionError("no address field on the Connect page")
 
 
@@ -78,9 +76,7 @@ def tap_password():
     expected and must not be treated as missing."""
     width, height = screen_size()
     for _ in range(5):
-        # The visible password label is followed by a 48-point field; aim
-        # near its center rather than at its bottom border/certificate header.
-        if tap_below(r"password", 32, tries=1):
+        if tap_room_field("password", tries=1):
             return
         adb("shell", "input", "swipe", str(width // 2), str(int(height * 0.30)),
             str(width // 2), str(int(height * 0.16)), "450")
@@ -130,6 +126,16 @@ def shown(state, visible):
     return bool(re.search(rf"\bmInputShown={str(visible).lower()}\b", state))
 
 
+def editing_room_field(state, field):
+    if not shown(state, True) or not serving_our_editor(state):
+        return False
+    match = re.search(r"mCurrentTextBoxAttribute:\s*inputType=0x([0-9a-f]+)", state, re.I)
+    if match is None:
+        return False
+    input_type = int(match[1], 16)
+    return (input_type & 0xfff) == (0x81 if field == "password" else 0x01)
+
+
 def main(apk):
     adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
     # Also exercise launching and changing tabs with Android's Remove animations setting.
@@ -157,8 +163,7 @@ def main(apk):
     # Find fields from their visible labels rather than stale screen
     # percentages; discovery and saved rooms change the form's vertical offset.
     tap_address()
-    state = wait_for(lambda s: shown(s, True), "keyboard opens on first tap")
-    wait_for(serving_our_editor, "Android serves the egui editor")
+    wait_for(lambda s: editing_room_field(s, "address"), "keyboard opens on first address tap")
     time.sleep(0.5)
     adb("shell", "input", "text", "host.example")
     time.sleep(0.5)
@@ -172,7 +177,7 @@ def main(apk):
     # egui widgets are not in Android's view hierarchy. The password field is
     # empty, so the probe is the only word in it.
     tap_password()
-    time.sleep(1.0)
+    wait_for(lambda s: editing_room_field(s, "password"), "Android switches to the password editor")
     adb("shell", "input", "text", "probe")
     time.sleep(1.5)
     # Close the keyboard so the field is on screen for OCR, then read it.
@@ -194,25 +199,22 @@ def main(apk):
 
     # The reported regression: tapping again must reopen the keyboard.
     tap_address()
-    wait_for(lambda s: shown(s, True), "keyboard reopens on the same field")
+    wait_for(lambda s: editing_room_field(s, "address"), "keyboard reopens on the address field")
 
-    # Tapping empty space must drop focus and close the keyboard. The header
-    # title is plain text that never moves, whatever the keyboard does to the
-    # layout. Other spots risk hitting the tab bar or a room button.
-    adb("shell", "input", "tap", str(width // 2), str(int(height * 0.085)))
+    # Tap the gutter outside the form card. The content scrolls when the IME
+    # opens, so the top-center point can land on "+ Connection" instead.
+    tap_fraction(width, height, 0.0125, 0.18, "outside the form")
     wait_for(lambda s: shown(s, False), "tapping outside closes the keyboard")
 
     # And the field must still work afterwards.
     tap_address()
-    wait_for(lambda s: shown(s, True), "keyboard opens after an outside tap")
+    wait_for(lambda s: editing_room_field(s, "address"), "keyboard opens after an outside tap")
     # The reported case: type in one field, close the keyboard, then type in
     # the next field. The address must still hold what was typed earlier.
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda s: shown(s, False), "Back closes the keyboard again")
-    # The layout shifts once the certificate box expands, so find the field by
-    # its own hint text rather than a fixed position.
     tap_password()
-    wait_for(lambda s: shown(s, True), "keyboard opens on the next field")
+    wait_for(lambda s: editing_room_field(s, "password"), "keyboard opens on the password field")
     adb("shell", "input", "text", "secret123")
     time.sleep(1.5)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
@@ -264,7 +266,7 @@ def main(apk):
     if not approval_visible():
         raise AssertionError("scrolling the form should leave the approval toast visible")
     tap_address()
-    wait_for(lambda s: shown(s, True) and serving_our_editor(s),
+    wait_for(lambda s: editing_room_field(s, "address"),
              "keyboard opens while a notice is visible")
     print("Android 12 keyboard and focus checks passed", flush=True)
 
