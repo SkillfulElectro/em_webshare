@@ -72,10 +72,6 @@ impl Toasts {
         self.push(text, Tone::Success);
     }
 
-    pub fn warning(&mut self, text: impl Into<String>) {
-        self.push(text, Tone::Warning);
-    }
-
     pub fn error(&mut self, text: impl Into<String>) {
         self.push(text, Tone::Error);
     }

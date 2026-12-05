@@ -954,8 +954,16 @@ async fn http3_serves_the_same_room_as_tcp() -> anyhow::Result<()> {
         .uri("https://127.0.0.1/api/files")
         .body(())?;
     let mut stream = send.send_request(request).await?;
-    stream.finish().await?;
-    let response = stream.recv_response().await?;
+    // Deliver headers before FIN to exercise separate QUIC packet arrival.
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    stream
+        .finish()
+        .await
+        .context("Finishing the HTTP/3 request")?;
+    let response = stream
+        .recv_response()
+        .await
+        .context("Reading the HTTP/3 response")?;
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     let mut body = Vec::new();
     while let Some(mut chunk) = stream.recv_data().await? {

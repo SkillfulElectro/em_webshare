@@ -293,13 +293,28 @@ async fn exchange(
 ) -> Result<(), h3::error::StreamError> {
     let (head, stream) = request?;
     // The request body reads from one half; the response writes to the other.
-    let (mut send, recv): (H3Send, H3Recv) = stream.split();
+    let (mut send, mut recv): (H3Send, H3Recv) = stream.split();
     let (parts, ()) = head.into_parts();
-    let reader = BodyReader {
-        stream: recv,
-        finished: false,
+    let body = if matches!(
+        parts.method,
+        axum::http::Method::GET | axum::http::Method::HEAD
+    ) {
+        // Quinn sends STOP_SENDING if we drop an unread stream before FIN.
+        // Allow FIN (and any trailing grease frame) to arrive for bodyless requests,
+        // but never wait indefinitely or drain an unexpected request body.
+        if let Ok(result) =
+            tokio::time::timeout(std::time::Duration::from_secs(2), recv.recv_data()).await
+        {
+            result?;
+        }
+        Body::empty()
+    } else {
+        Body::from_stream(BodyReader {
+            stream: recv,
+            finished: false,
+        })
     };
-    let mut request = Request::from_parts(parts, Body::from_stream(reader));
+    let mut request = Request::from_parts(parts, body);
     request.extensions_mut().insert(ConnectInfo(peer));
     // A `Router` never fails, so the error type is `Infallible`.
     let response = service
