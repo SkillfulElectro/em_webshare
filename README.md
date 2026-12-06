@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SkillfulElectro/em_webshare/releases"><img src="https://img.shields.io/github/downloads/SkillfulElectro/em_webshare/total?label=release%20downloads&amp;color=2c725b" alt="Total downloads across GitHub Releases"></a>
+  <a href="https://github.com/SkillfulElectro/em_webshare/releases"><img src="https://img.shields.io/github/downloads/SkillfulElectro/em_webshare/total?label=all-time%20downloads&amp;color=2c725b" alt="All-time downloads across GitHub Releases"></a>
 </p>
 
 ## Downloads
