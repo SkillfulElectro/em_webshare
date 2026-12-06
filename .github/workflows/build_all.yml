@@ -331,7 +331,7 @@ jobs:
             gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/release-assets"
             for file in "${assets[@]}"; do grep -Fqx "${file##*/}" "$RUNNER_TEMP/release-assets"; done
           else
-            notes="Corresponding source: https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA"
+            notes="[Source code for this release](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA)"
             if [[ -n "$RELEASE_NOTES" ]]; then
               printf -v notes '%s\n\n%s' "$RELEASE_NOTES" "$notes"
             fi
