@@ -35,9 +35,13 @@ Use a development machine with JDK 17, Gradle 8.9, Android SDK Platform 35, NDK 
 
 ## Builds and updates
 
-In GitHub Actions, open **Build all platforms → Run workflow**. Choose a version. Leave **Publish** unchecked to get downloadable build artifacts. For a preview, check **Prerelease**: `2.0.0` becomes `v2.0.0-rc.<run number>`, or enter an explicit version such as `2.0.0-beta.3`.
+In GitHub Actions, open **Build all platforms → Run workflow**. Choose a version. Leave **Publish** unchecked to get downloadable build artifacts. For a preview, check **Prerelease**: `2.0.0` becomes `v2.0.0-rc.<run number>`, or enter an explicit version such as `2.0.0-beta.3`. To publish to GitHub Releases, check **Publish** and optionally fill in **Release notes** (`release_notes`). Your notes appear above the source link and GitHub's generated changelog.
 
-Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare-<platform>-<architecture>-v<version>.zip`. Extract the executable, macOS app or APK before opening it. Publishing creates a tagged release after all platform builds pass. The workflow updates `version.json` on the default branch with the highest published stable and preview versions independently. An empty channel is `null`. Every build is signed when its certificate is configured, so development and release artifacts share one signature and need no uninstall between upgrades. The workflow reads these repository secrets:
+Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare-<platform>-<architecture>-v<version>.zip`. Extract the executable, macOS app or APK before opening it. Every build is signed when its certificate is configured, so development and release artifacts share one signature and need no uninstall between upgrades.
+
+After all nine builds pass, the Publish job creates the tagged release with nine ZIPs, nine `.zip.asc` signatures, and a `version.json` snapshot. It then commits any changes to `version.json` on the default branch, where the app reads the live update feed. The feed tracks the highest stable and prerelease versions independently; an empty channel is `null`. The Publish job requests `contents: write` for its `GITHUB_TOKEN`. Repository and branch rules must allow it to create the release and push the feed update.
+
+The workflow reads these repository secrets:
 
 | Secret | Purpose |
 |---|---|
@@ -47,7 +51,7 @@ Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare
 | `GPG_PRIVATE_KEY` | Detached signatures for the Linux executable in CI and for all nine published ZIPs |
 | `GPG_KEY_PASSPHRASE` | Optional passphrase for the GPG signing key |
 
-A configured self-signed certificate still signs the artifact. If timestamping fails, Windows and macOS retry without a timestamp. Without the matching secret, macOS signs ad hoc, Android uses a temporary key, and Windows stays unsigned. The Linux build and the Publish job use the configured GPG signing secret. For publication, allow the workflow to write repository contents.
+A configured self-signed certificate still signs the artifact. If timestamping fails, Windows and macOS retry without a timestamp. Without the matching secret, macOS signs ad hoc, Android uses a temporary key, and Windows stays unsigned. The Linux build and the Publish job use the configured GPG signing secret.
 
 CI attaches one detached `.zip.asc` signature per published ZIP. No public-key file needs to be uploaded when you release. To verify a ZIP manually, import a trusted copy of the signer's public key and run `gpg --verify filename.zip.asc filename.zip`. You do not need the key to download or open a ZIP.
 

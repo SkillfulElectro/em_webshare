@@ -13,9 +13,12 @@ on:
         default: false
         type: boolean
       publish:
-        description: Publish GitHub Release and update version.json
+        description: Publish the release, attach version.json, and update the live feed
         default: false
         type: boolean
+      release_notes:
+        description: Optional release notes (GitHub adds the generated changelog)
+        type: string
 
 permissions:
   contents: read
@@ -295,6 +298,7 @@ jobs:
     runs-on: ubuntu-latest
     concurrency: emwebshare-release
     permissions:
+      # Creating the release and pushing version.json both require write access.
       contents: write
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -316,6 +320,8 @@ jobs:
         run: bash .github/scripts/gpg-sign.sh dist/*.zip
       - name: Publish tagged binaries
         shell: bash
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           set -eu
           archives=(dist/*.zip)
@@ -325,6 +331,9 @@ jobs:
           [[ ${#signatures[@]} == ${#packages[@]} ]] || { echo 'Expected nine detached signatures'; exit 1; }
           for archive in "${archives[@]}"; do test -s "$archive.asc"; done
           for package in "${packages[@]}"; do unzip -tq "dist/EMWebShare-$package-v$RELEASE_VERSION.zip"; done
+          python3 .github/scripts/release.py update
+          cp version.json dist/version.json
+          assets=("${archives[@]}" "${signatures[@]}" dist/version.json)
           tag="v$RELEASE_VERSION"
           flags=()
           if [[ "$PREVIEW" == true ]]; then flags+=(--prerelease --latest=false); fi
@@ -334,18 +343,25 @@ jobs:
             [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == false ]]
             [[ "$(gh release view "$tag" --json isPrerelease --jq .isPrerelease)" == "$PREVIEW" ]]
             gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/release-assets"
-            for file in "${archives[@]}" "${signatures[@]}"; do grep -Fqx "${file##*/}" "$RUNNER_TEMP/release-assets"; done
+            for file in "${assets[@]}"; do grep -Fqx "${file##*/}" "$RUNNER_TEMP/release-assets"; done
           else
-            gh release create "$tag" "${archives[@]}" "${signatures[@]}" \
+            notes="Corresponding source: https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA"
+            if [[ -n "$RELEASE_NOTES" ]]; then
+              printf -v notes '%s\n\n%s' "$RELEASE_NOTES" "$notes"
+            fi
+            gh release create "$tag" "${assets[@]}" \
               --target "$GITHUB_SHA" --title "EMWebShare $tag" --generate-notes \
-              --notes "Corresponding source: https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" "${flags[@]}"
+              --notes "$notes" "${flags[@]}"
           fi
-          python3 .github/scripts/release.py update
+      - name: Update the live feed on the default branch
+        shell: bash
+        run: |
+          set -eu
           if ! git diff --quiet -- version.json; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git add version.json
-            git commit -m "Update release feed for $tag"
+            git commit -m "Update release feed for v$RELEASE_VERSION"
             git pull --rebase origin "$BRANCH"
             git push origin "HEAD:$BRANCH"
           fi
