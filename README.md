@@ -47,7 +47,9 @@ Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare
 | `GPG_PRIVATE_KEY` | Detached signatures for the Linux executable in CI and for all nine published ZIPs |
 | `GPG_KEY_PASSPHRASE` | Optional passphrase for the GPG signing key |
 
-A configured self-signed certificate still signs the artifact. If timestamping fails, Windows and macOS retry without a timestamp. Without the matching secret, macOS signs ad hoc, Android uses a temporary key, and Windows stays unsigned. The Linux build on the repository and the Publish job require the GPG key. Only detached signatures are shipped; no private key material is included. For publication, allow the workflow to write repository contents.
+A configured self-signed certificate still signs the artifact. If timestamping fails, Windows and macOS retry without a timestamp. Without the matching secret, macOS signs ad hoc, Android uses a temporary key, and Windows stays unsigned. The Linux build and the Publish job use the configured GPG signing secret. For publication, allow the workflow to write repository contents.
+
+CI attaches one detached `.zip.asc` signature per published ZIP. No public-key file needs to be uploaded when you release. To verify a ZIP manually, import a trusted copy of the signer's public key and run `gpg --verify filename.zip.asc filename.zip`. You do not need the key to download or open a ZIP.
 
 In the native app, **Updates** shows the installed version, a manual check, and saved options for startup checks and prereleases. When a newer version is available it links to the GitHub release for download. CI embeds the repository and version automatically. For a local build against a public feed, set `EMWS_REPOSITORY=owner/repo` at compile time. The feed must be publicly readable for anonymous update checks.
 

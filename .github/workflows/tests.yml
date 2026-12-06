@@ -1,5 +1,6 @@
 name: Tests
 
+# Manual test run, including the Android emulator. Release builds run separately.
 on:
   workflow_dispatch:
 
@@ -33,26 +34,129 @@ jobs:
           - label: Windows tests
             os: windows-latest
             target: x86_64-pc-windows-msvc
+          - label: Android 12 keyboard and focus
+            os: ubuntu-latest
+            target: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+            android: true
     steps:
       - name: Check out source
         uses: actions/checkout@v6
       - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
+        if: ${{ !matrix.android && runner.os == 'Linux' }}
         run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libgl1-mesa-dev libx11-dev libasound2-dev
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.android && matrix.target || '' }}
       - name: Check formatting
+        if: ${{ !matrix.android }}
         run: cargo fmt --check
         shell: bash
       - name: Check web room behavior
-        if: runner.os == 'Linux'
+        if: ${{ !matrix.android && runner.os == 'Linux' }}
         run: node --check web/sponsor.js && node --test .github/scripts/web-room.test.cjs
       - name: Cache Rust dependencies
+        if: ${{ !matrix.android }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.os }}-${{ matrix.target }}
           cache-bin: 'false'
           save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - name: Run tests
+        if: ${{ !matrix.android }}
         run: cargo test --locked --lib
         shell: bash
+      - name: Set up Java 17
+        if: matrix.android
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        if: matrix.android
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.9'
+          add-job-summary: never
+          add-job-summary-as-pr-comment: never
+      - name: Set up Android SDK
+        if: matrix.android
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Build native library
+        if: matrix.android
+        env:
+          EMWS_VERSION: '1.0.3'
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          cargo install cargo-ndk --locked --version 4.1.2
+          cargo ndk --platform 24 --link-libcxx-shared -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 \
+            -o android/app/src/main/jniLibs build --locked --release --lib
+      - name: Assemble and sign universal APK
+        if: matrix.android
+        env:
+          EMWS_VERSION: '1.0.3'
+          EMWS_ANDROID_CODE: '1'
+          KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -eu
+          gradle --console=plain -p android -PemwsAbi=universal :app:assembleRelease
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/signing.jks"' EXIT
+          if [[ -n "$KEYSTORE" ]]; then
+            base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/signing.jks"
+          else
+            export STORE_PASSWORD="$(openssl rand -hex 24)"
+            export KEY_PASSWORD="$STORE_PASSWORD" KEY_ALIAS=emws-ci
+            keytool -genkeypair -storetype JKS -keystore "$RUNNER_TEMP/signing.jks" \
+              -alias "$KEY_ALIAS" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
+              -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=EMWebShare CI'
+          fi
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/signing.jks" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out "$RUNNER_TEMP/emwebshare.apk" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify "$RUNNER_TEMP/emwebshare.apk"
+      - name: Enable KVM for the emulator
+        if: matrix.android
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo usermod -aG kvm "$USER" || true
+          ls -l /dev/kvm
+      - name: Install screenshot tools
+        if: matrix.android
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr python3-pil
+      - name: Drive the keyboard on Android 12
+        if: matrix.android
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 31
+          arch: x86_64
+          target: google_apis
+          disable-animations: false
+          emulator-boot-timeout: 900
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
+            -no-boot-anim -camera-back none -camera-front none
+          script: /usr/bin/python3 .github/scripts/android-keyboard-smoke.py "$RUNNER_TEMP/emwebshare.apk"
+      - name: Upload screen state on failure
+        if: ${{ matrix.android && failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: keyboard-smoke-logs
+          path: |
+            keyboard-smoke-*.png
+            keyboard-smoke.log
+            keyboard-smoke-ime.txt
+          if-no-files-found: ignore
