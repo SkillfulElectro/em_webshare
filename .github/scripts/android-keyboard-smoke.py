@@ -55,16 +55,26 @@ def word_center(word):
             int(word["top"]) + int(word["height"]) // 2)
 
 
-def dock_info_x(png, nav_y):
-    """Locate Info from the floating dock's painted edges, not screen width."""
+def dock_buttons(png):
+    """Locate Connect and Info from the dock surface, without relying on OCR."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
+    width, height = image.size
     surface = (25, 34, 38)  # SURFACE in web/theme.css
-    span = [x for x in range(image.width)
-            if all(abs(a - b) <= 4 for a, b in zip(image.getpixel((x, nav_y)), surface))]
-    if not span or span[0] < 4 or span[-1] >= image.width - 4:
+    rows = []
+    for y in range(height - 1, int(height * 0.88), -1):
+        span = [x for x in range(width) if image.getpixel((x, y)) == surface]
+        if span and span[-1] - span[0] >= min(120, width // 2):
+            rows.append((y, span[0], span[-1]))
+        elif rows:
+            break
+    if len(rows) < 8:
+        raise AssertionError("floating tab dock not found at the bottom of the screen")
+    _, left, right = max(rows, key=lambda row: row[2] - row[1])
+    if left < 4 or right >= width - 4:
         raise AssertionError("expected an inset floating tab dock")
-    left, right = span[0], span[-1]
-    return right - round((right - left) / 10)
+    center_y = (rows[0][0] + rows[-1][0]) // 2
+    # Connect is the third of four equal tabs, followed by the separate Info button.
+    return ((left + right) // 2, center_y), (right - round((right - left) / 10), center_y)
 
 
 def about_close_button(png):
@@ -256,20 +266,13 @@ def main(apk):
     width, height = max(width, physical[0]), max(height, physical[1])
     print(f"screen {width}x{height}", flush=True)
 
-    # Find the Connect tab in the bottom bar rather than assuming its height.
-    connect_tab = next((word for word in words(png)
-                        if word["text"].lower() == "connect"
-                        and word_center(word)[1] > height * 0.88), None)
-    if connect_tab is None:
-        raise AssertionError("Connect tab not found at the bottom of the screen")
-    x, nav_y = word_center(connect_tab)
-    info_x = dock_info_x(png, nav_y)
-    adb("shell", "input", "tap", str(x), str(nav_y))
+    connect_tab, info_button = dock_buttons(png)
+    adb("shell", "input", "tap", *map(str, connect_tab))
     time.sleep(1.5)
     screenshot("connect")
 
     # About overlays the current tab; closing it must return us to Connect.
-    adb("shell", "input", "tap", str(info_x), str(nav_y))
+    adb("shell", "input", "tap", *map(str, info_button))
     for _ in range(5):
         time.sleep(0.5)
         close = about_close_button(screenshot("about"))
