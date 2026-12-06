@@ -1,22 +1,44 @@
-# EMWebShare
+<p align="center">
+  <img src="branding/emwebshare.png" alt="EMWebShare app icon" width="88">
+</p>
 
-Share files and chat over a local network from the EMWebShare app. Peers can join using a browser or the native app.
+<h1 align="center">EMWebShare</h1>
+
+<p align="center">Share files and chat over your local network. Join from the app or a browser.</p>
+
+<p align="center">
+  <a href="https://github.com/SkillfulElectro/em_webshare/releases/latest"><strong>Download latest release</strong></a>
+  · <a href="https://github.com/SkillfulElectro/em_webshare/releases">All releases</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/SkillfulElectro/em_webshare/releases"><img src="https://img.shields.io/github/downloads/SkillfulElectro/em_webshare/total?label=release%20downloads&amp;color=2c725b" alt="Total downloads across GitHub Releases"></a>
+</p>
+
+## Downloads
+
+Choose a ZIP from the [latest release](https://github.com/SkillfulElectro/em_webshare/releases/latest), then extract it before opening the app or installing the APK.
+
+| Platform | Which ZIP to choose |
+| --- | --- |
+| Android | **Universal** if you’re unsure; smaller builds are available for `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`. |
+| Windows | **Windows x64** |
+| macOS | **macOS arm64** for Apple silicon, or **macOS x64** for Intel. |
+| Linux | **Linux x64** |
+
+In the app, open **About → Updates** to check for updates, change startup checks, or opt in to prereleases. When a newer version is available, **Update details…** shows the version, release link, and notes.
 
 ## Quick start
 
-1. Get the EMWebShare ZIP for your device from [Releases](https://github.com/SkillfulElectro/em_webshare/releases) or a completed [Build all platforms](https://github.com/SkillfulElectro/em_webshare/actions/workflows/build_all.yml) run. On Android, choose **Android Universal** if you don’t know your device’s architecture.
-2. In the graphical app, choose a port (`0` picks a free one), optionally set a room password, and select **Start sharing**. Use **Add files** or **Add folder** to share content.
-3. Open the displayed address in a browser on the same network, or enter it in the other app’s **Connect** tab. For private HTTPS, match the fingerprint shown on the host, then choose **Trust and connect**. The app remembers the approved certificate after a successful join. If you change networks, restart sharing to refresh the addresses. Your firewall or VPN must allow LAN connections. Picking a nearby room creates a new profile with its advertised address and scheme. Enter any room password and approve plaintext explicitly for HTTP rooms before connecting. Browsers use HTTP/1.1 for plain HTTP rooms; a saved TLS-only version switches back to Auto automatically.
+1. **Host a room.** In **Files**, choose a port (`0` picks a free one), optionally set a password, and select **Start sharing**.
+2. **Join from another device.** On the same network, open the displayed address in a browser or enter it in the app’s **Connect** tab. For private HTTPS, compare the fingerprint with the host’s before choosing **Trust and connect**. The app asks for explicit approval before joining a plain HTTP room.
+3. **Share and chat.** Use **Add files** or **Add folder** to share content. Use **Save as…** to keep a permanent copy of a received file.
 
-The graphical app remembers the port, HTTPS switch, HTTP version choice and compact file view between launches. **Connect → Saved rooms** remembers successfully joined addresses and their public CA certificates. Select a saved room to fill in a new profile. Passwords and plaintext approval are session-only. **Auto** offers browsers HTTP/2 and HTTP/1.1 over TCP and advertises HTTP/3 over UDP when HTTPS is enabled and the UDP port is available. **HTTP/3** requires a successful UDP bind and also keeps HTTPS over TCP for initial connections. Picking **HTTP/2** or **HTTP/1.1** pins the browser protocol.
+If you change networks, restart sharing to refresh the addresses. Your firewall or VPN must allow LAN connections.
 
-Native peers sign in over verified HTTPS, then prefer HTTP/3 for file transfers on the same host and numeric port, even when browsers are pinned to HTTP/2 or HTTP/1.1. If QUIC is unavailable or its handshake fails, they transfer over the verified HTTPS connection. Both directions stream without buffering whole files, and the connected screen shows the transfer transport.
+## Build from source
 
-Files you receive are streamed to a temporary folder inside the app’s own data directory as they arrive, never held in memory. Use **Save as…** to copy one to another location. Under **Files → Host certificate**, select the CA for the next room. **Save certificate…** writes the public CA directly to the destination picked in the system dialog. To specify the CA explicitly, paste it into **Connect → Host certificate**. On Android, paste from the keyboard clipboard or press and hold a text field for clipboard actions.
-
-The native Files page and the browser room show a sponsor card with refresh and optional sound (off by default). With no active sponsor or no internet, the bundled **Sponsor EMWebShare** artwork is shown. See the [sponsor policy](SPONSOR_POLICY.md) or contact [@mronoob on Telegram](https://t.me/mronoob).
-
-## Desktop
+### Desktop
 
 Install stable Rust and a native C build toolchain. For the **graphical app** on Ubuntu install `build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev libasound2-dev`. The Linux file picker uses the desktop's XDG portal. Windows can build natively with MSVC; the published Windows binaries are cross-compiled on Linux with MinGW-w64. macOS needs Xcode Command Line Tools.
 
@@ -29,13 +51,13 @@ Run `cargo run --release` on the host, or build for the matching Rust target:
 | macOS Apple silicon | `aarch64-apple-darwin` |
 | macOS Intel | `x86_64-apple-darwin` |
 
-## Android
+### Android
 
 Use a development machine with JDK 17, Gradle 8.9, Android SDK Platform 35, NDK r28 or newer, and `cargo-ndk`. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`, put Gradle on `PATH`, then run `bash android/build-apk.sh`. Gradle writes unsigned release APKs for `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64` under `android/app/build/outputs/apk/release/`; sign before installing. The CI ZIPs contain signed APKs. The Android activity bridges the document picker, system clipboard and local network information. Files selected with the picker do not require broad storage permissions.
 
-## Builds and updates
+### CI builds and publishing
 
-In GitHub Actions, open **Build all platforms → Run workflow**. Choose a version. Leave **Publish** unchecked to get downloadable build artifacts. For a preview, check **Prerelease**: `2.0.0` becomes `v2.0.0-rc.<run number>`, or enter an explicit version such as `2.0.0-beta.3`. To publish to GitHub Releases, check **Publish** and optionally fill in **Release notes** (`release_notes`). Your notes appear above the source link and GitHub's generated changelog.
+In [Build all platforms](https://github.com/SkillfulElectro/em_webshare/actions/workflows/build_all.yml), select **Run workflow** and choose a version. Leave **Publish** unchecked to get downloadable build artifacts. For a preview, check **Prerelease**: `2.0.0` becomes `v2.0.0-rc.<run number>`, or enter an explicit version such as `2.0.0-beta.3`. To publish to GitHub Releases, check **Publish** and optionally fill in **Release notes** (`release_notes`). Your notes appear above the source link and GitHub's generated changelog.
 
 Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare-<platform>-<architecture>-v<version>.zip`. Extract the executable, macOS app or APK before opening it. Android, macOS, and Windows use their platform signing steps; ZIPs do not include `.asc` files or separate signing keys.
 
@@ -51,10 +73,13 @@ The workflow reads these repository secrets:
 
 A configured self-signed certificate still signs the artifact. If timestamping fails, Windows and macOS retry without a timestamp. Without the matching secret, macOS signs ad hoc, Android uses a temporary key, and Windows stays unsigned.
 
-In the native app, **Updates** shows the installed version, a manual check, and saved options for startup checks and prereleases. When it finds a newer version, a dialog shows the version, GitHub release URL, and available release notes. Reopen it with **Update details…**. CI embeds the repository and version automatically. For a local build against a public feed, set `EMWS_REPOSITORY=owner/repo` at compile time. The feed must be publicly readable for anonymous update checks.
+CI embeds the repository and version automatically. To test updates in a local build, set `EMWS_REPOSITORY=owner/repo` at compile time. The feed must be publicly readable for anonymous update checks.
 
 ## Session behavior
 
+- **Saved rooms:** After a successful join, the app remembers the address and public CA certificate. Pick a saved or nearby room to fill in a new connection profile. Passwords and plaintext approvals are session-only. The host remembers its port, HTTPS setting, HTTP version, and compact file view between launches.
+- **Certificates:** Under **Files → Host certificate**, select the CA for the next room or use **Save certificate…** to export its public certificate. To supply a CA manually, paste it into **Connect → Host certificate**. On Android, use the keyboard clipboard or press and hold the field for clipboard actions.
+- **Transport:** With HTTPS, **Auto** serves HTTP/2 and HTTP/1.1 over TCP and advertises HTTP/3 when UDP is available on the same port. **HTTP/3** requires that UDP bind and keeps HTTPS over TCP for initial connections. **HTTP/2** and **HTTP/1.1** pin browser traffic. Native peers prefer HTTP/3 for transfers after verified HTTPS sign-in and fall back to verified HTTPS if QUIC is unavailable. Browsers use HTTP/1.1 for plain HTTP; a saved TLS-only version switches to Auto.
 - Uploads stream to a private staging file. A completed upload is published atomically to the shared list; interrupted uploads are discarded. Files with the same display name get separate entries. Downloads support HTTP byte ranges.
 - Stopping the listener disconnects clients. Files and the most recent 500 messages remain available to the host until the app exits. Use **Save as** for a permanent copy. The Android app runs a connected-device foreground service while hosting or holding a peer session. Its notification opens the app; stop sharing and disconnect the last peer to end it. On Android 13+, allow notifications to see it in the drawer. Switching apps keeps the session available; finishing the activity, removing the task or stopping the process ends it. The service does not restore rooms or passwords after a restart.
 - HTTPS uses a local CA stored in the host's application data directory; several CAs are kept and the selected one is served. The browser can download that public certificate from `/cert.crt`; verify its provenance before installing it. Passwords travel in a login request, and subsequent requests use an HTTP-only session cookie. Plain HTTP is unencrypted. EMWebShare does not redirect between schemes. HTTPS responses expire HSTS and clear browser HTTP/3 advertisements when HTTP/3 is not offered to browsers. A browser's own HTTPS-first setting can still try HTTPS before sending an HTTP request.
@@ -68,7 +93,7 @@ To read the license offline, start sharing and open `/license` at the room addre
 
 ## Support EMWebShare
 
-Select the circled **i** in the app or browser room for links to GitHub, this section, the source code, and the license.
+Open **About** in the app or the circled **i** in a browser room for links to GitHub, support, source code, and the license. The sponsor card has a refresh button and optional sound, off by default. It shows bundled artwork if no sponsor is active or the list can’t load.
 
 - **Star the project:** Open [EMWebShare on GitHub](https://github.com/SkillfulElectro/em_webshare) and click **Star**.
 - **Donate (optional):** Send **Gram (GRAM)** on **The Open Network (TON)** to this address:
