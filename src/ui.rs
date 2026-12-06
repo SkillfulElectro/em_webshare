@@ -65,7 +65,6 @@ fn export_certificate(pem: &str) -> String {
 }
 
 pub struct Dashboard {
-    logo: egui::TextureHandle,
     sponsors: crate::sponsor::Sponsors,
     peer: crate::peer_ui::Connections,
     page: usize,
@@ -98,14 +97,6 @@ pub struct Dashboard {
 impl Dashboard {
     pub fn new(cc: &eframe::CreationContext<'_>, dir: PathBuf) -> anyhow::Result<Self> {
         widgets::theme(&cc.egui_ctx);
-        let icon = crate::icon();
-        let image = egui::ColorImage::from_rgba_unmultiplied(
-            [icon.width as usize, icon.height as usize],
-            &icon.rgba,
-        );
-        let logo = cc
-            .egui_ctx
-            .load_texture("emwebshare-logo", image, Default::default());
         let (tx, notices) = mpsc::channel();
         let room = Room::new(&dir.join("sessions"))?;
         let (settings, notice) = match HostSettings::load(&dir) {
@@ -137,7 +128,6 @@ impl Dashboard {
             crate::android_host::set_notice_sender(Some(tx.clone()));
         }
         Ok(Self {
-            logo,
             sponsors,
             peer: crate::peer_ui::Connections::new(&dir, &runtime, cc.egui_ctx.clone()),
             page: 0,
@@ -690,7 +680,7 @@ impl eframe::App for Dashboard {
         egui::TopBottomPanel::top("title-bar")
             .exact_height(38.)
             .frame(egui::Frame::NONE)
-            .show(ctx, |ui| widgets::title_bar(ui, "EMWebShare"));
+            .show(ctx, widgets::title_bar);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
             .show(ctx, |outer| {
@@ -706,12 +696,7 @@ impl eframe::App for Dashboard {
                                     .inner_margin(egui::Margin::symmetric(10, 0)),
                             )
                             .show_inside(ui, |ui| {
-                                ui.add_space(18.);
-                                ui.horizontal(|ui| {
-                                    ui.image((self.logo.id(), egui::vec2(36., 36.)));
-                                    ui.label(RichText::new("EMWebShare").strong().size(18.));
-                                });
-                                ui.add_space(24.);
+                                ui.add_space(12.);
                                 ui.vertical(|ui| navigation(ui, &mut self.tab, true));
                             });
                     }

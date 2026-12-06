@@ -1313,7 +1313,8 @@ pub fn composer(
 /// The window title bar for desktop platforms. It is painted in the app's own
 /// colors, so Linux, macOS and Windows share one look instead of the system
 /// bar. Dragging it moves the window; the buttons on the right control it.
-pub fn title_bar(ui: &mut egui::Ui, title: &str) {
+#[cfg(not(target_os = "android"))]
+pub fn title_bar(ui: &mut egui::Ui) {
     let height = 38.;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.;
@@ -1321,15 +1322,7 @@ pub fn title_bar(ui: &mut egui::Ui, title: &str) {
         let width = (ui.available_width() - button_width * 3.).max(0.);
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
-        let painter = ui.painter();
-        painter.rect_filled(rect, 0., SURFACE);
-        painter.text(
-            egui::pos2(rect.left() + 14., rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            title,
-            egui::FontId::proportional(13.5),
-            INK,
-        );
+        ui.painter().rect_filled(rect, 0., SURFACE);
         if response.dragged() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }

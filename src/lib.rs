@@ -24,6 +24,7 @@ mod widgets;
 
 use std::path::PathBuf;
 
+#[cfg(not(target_os = "android"))]
 fn icon() -> eframe::egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../branding/emwebshare.png"))
         .expect("bundled launcher icon is a PNG")
