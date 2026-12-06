@@ -694,11 +694,87 @@ pub fn extension_label(name: &str) -> String {
 }
 
 pub const NAV_TOUCH_TARGET: f32 = 48.;
-pub const BOTTOM_NAV_HEIGHT: f32 = NAV_TOUCH_TARGET;
+pub const BOTTOM_NAV_HEIGHT: f32 = 56.;
+
+#[derive(Clone, Copy)]
+pub enum NavIcon {
+    Files,
+    Chat,
+    Connect,
+    Updates,
+}
+
+impl NavIcon {
+    fn paint(self, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+        let stroke = egui::Stroke::new(1.8, color);
+        let point = |x, y| center + egui::vec2(x, y);
+        let line = |points: &[(f32, f32)]| {
+            painter.add(egui::Shape::line(
+                points.iter().map(|&(x, y)| point(x, y)).collect(),
+                stroke,
+            ));
+        };
+        match self {
+            Self::Files => line(&[
+                (-10., -6.),
+                (-9., -8.),
+                (-3., -8.),
+                (0., -5.),
+                (9., -5.),
+                (10., -4.),
+                (10., 7.),
+                (9., 8.),
+                (-9., 8.),
+                (-10., 7.),
+                (-10., -6.),
+            ]),
+            Self::Chat => {
+                line(&[
+                    (9., -1.),
+                    (10., 1.),
+                    (10., 6.),
+                    (7., 8.),
+                    (7., 11.),
+                    (3., 8.),
+                    (-1., 8.),
+                ]);
+                line(&[
+                    (-5., 5.),
+                    (-9., 8.),
+                    (-9., 4.),
+                    (-11., 2.),
+                    (-11., -4.),
+                    (-9., -7.),
+                    (4., -7.),
+                    (7., -4.),
+                    (7., 2.),
+                    (4., 5.),
+                    (-5., 5.),
+                ]);
+                for x in [-6., -2., 2.] {
+                    painter.circle_filled(point(x, -1.), 1., color);
+                }
+            }
+            Self::Connect => {
+                painter.line_segment([point(0., -3.), point(-5., 4.)], stroke);
+                painter.line_segment([point(0., -3.), point(5., 4.)], stroke);
+                painter.line_segment([point(-4., 7.), point(4., 7.)], stroke);
+                for (x, y) in [(0., -6.), (-7., 7.), (7., 7.)] {
+                    painter.circle(point(x, y), 3.1, Color32::TRANSPARENT, stroke);
+                }
+            }
+            Self::Updates => {
+                painter.circle(center, 9.5, Color32::TRANSPARENT, stroke);
+                painter.line_segment([point(0., -5.), point(0., 4.5)], stroke);
+                line(&[(-4., 0.5), (0., 4.5), (4., 0.5)]);
+            }
+        }
+    }
+}
 
 pub fn bottom_nav(
     ui: &mut egui::Ui,
-    items: &[(&str, bool, bool)],
+    items: &[(NavIcon, &str, bool, bool)],
 ) -> (Option<usize>, egui::Response) {
     let height = BOTTOM_NAV_HEIGHT;
     let (slot, _) = ui.allocate_exact_size(
@@ -706,34 +782,45 @@ pub fn bottom_nav(
         egui::Sense::hover(),
     );
 
-    // Size the dock as a whole. Only the separate Info button has a fixed width.
+    // Keep four equal tabs inside the floating bar and Info beside it.
     let tabs = items.len() as f32;
     let minimum = NAV_TOUCH_TARGET * (tabs + 1.);
     let available = (slot.width() - 16.).max(minimum).min(slot.width());
     let info_width = available.min(NAV_TOUCH_TARGET);
-    let inset = ((available - minimum).max(0.) / 2.).min(4.);
-    let tab_width = ((available - info_width - 2. * inset) / tabs.max(1.)).min(56.);
-    let dock_width = tab_width * tabs + info_width + 2. * inset;
-    let rect = egui::Rect::from_center_size(slot.center(), egui::vec2(dock_width, height));
+    let spacing = ((available - minimum).max(0.) / 3.).min(4.);
+    let tab_width = ((available - info_width - 3. * spacing) / tabs.max(1.)).min(70.);
+    let bar_width = tab_width * tabs + 2. * spacing;
+    let left = slot.center().x - (bar_width + spacing + info_width) / 2.;
+    let bar =
+        egui::Rect::from_min_size(egui::pos2(left, slot.top()), egui::vec2(bar_width, height));
     let painter = ui.painter();
+    let radius = egui::CornerRadius::same(28);
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 2],
+        blur: 8,
+        spread: 0,
+        color: Color32::from_black_alpha(96),
+    };
+    painter.add(shadow.as_shape(bar, radius));
+    painter.rect(bar, radius, RAISED, (1., LINE), egui::StrokeKind::Inside);
 
     let pill = painter.add(egui::Shape::Noop);
-    let tab_left = rect.left() + inset;
     let tab_rect = |index: f32| {
         egui::Rect::from_min_size(
-            egui::pos2(tab_left + index * tab_width, rect.top()),
+            egui::pos2(bar.left() + spacing + index * tab_width, bar.top()),
             egui::vec2(tab_width, height),
         )
     };
-    let pill_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(2., 8.));
-    let widest_label = items.iter().fold(0_f32, |width, &(label, _, _)| {
+    let pill_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(1., 4.));
+    let pill_radius = 24.;
+    let widest_label = items.iter().fold(0_f32, |width, &(_, label, _, _)| {
         let galley = painter.layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.), INK);
         width.max(galley.size().x)
     });
     // Use the same type size for every label, with visible space between tabs.
     let font_size = 13. * ((tab_width - 10.) / widest_label.max(1.)).clamp(0.7, 1.);
     let mut clicked = None;
-    for (index, &(label, active, badge)) in items.iter().enumerate() {
+    for (index, &(icon, label, active, badge)) in items.iter().enumerate() {
         let cell = tab_rect(index as f32);
         let inner = pill_rect(cell);
         let response = ui.interact(cell, ui.id().with(("tabs", index)), egui::Sense::click());
@@ -741,25 +828,29 @@ pub fn bottom_nav(
             egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label)
         });
         if !active && response.hovered() && !response.clicked() {
-            painter.rect_filled(inner, 16., HOVER);
+            painter.rect_filled(inner, pill_radius, HOVER);
         }
         if response.has_focus() {
             painter.rect_stroke(
                 inner,
-                16.,
+                pill_radius,
                 egui::Stroke::new(2., FOCUS),
                 egui::StrokeKind::Inside,
             );
         }
-        painter.with_clip_rect(cell).text(
-            cell.center(),
+        let icon_center = cell.center() - egui::vec2(0., 8.);
+        let color = if active { PRIMARY } else { INK };
+        let tab_painter = painter.with_clip_rect(cell);
+        icon.paint(&tab_painter, icon_center, color);
+        tab_painter.text(
+            cell.center() + egui::vec2(0., 15.),
             egui::Align2::CENTER_CENTER,
             label,
             egui::FontId::proportional(font_size),
-            if active { PRIMARY } else { MUTED },
+            color,
         );
         if badge {
-            painter.circle_filled(cell.center() + egui::vec2(0., 12.), 2., PRIMARY);
+            tab_painter.circle_filled(icon_center + egui::vec2(12., -7.), 3., PRIMARY);
         }
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -768,7 +859,7 @@ pub fn bottom_nav(
             clicked = Some(index);
         }
     }
-    if let Some(selected) = clicked.or_else(|| items.iter().position(|&(_, active, _)| active)) {
+    if let Some(selected) = clicked.or_else(|| items.iter().position(|&(_, _, active, _)| active)) {
         // Interpolate the tab index, so resizing never moves the pill out of its dock.
         let duration = if crate::motion::enabled() {
             crate::motion::SECONDS as f32
@@ -782,10 +873,13 @@ pub fn bottom_nav(
         let position = if duration > 0. { current } else { goal };
         painter.set(
             pill,
-            egui::Shape::rect_filled(pill_rect(tab_rect(position)), 16., SELECTED),
+            egui::Shape::rect_filled(pill_rect(tab_rect(position)), pill_radius, SELECTED),
         );
     }
-    let info = egui::Rect::from_min_size(tab_rect(tabs).min, egui::vec2(info_width, height));
+    let info = egui::Rect::from_min_size(
+        egui::pos2(bar.right() + spacing, bar.top()),
+        egui::vec2(info_width, height),
+    );
     (clicked, info_nav_button(ui, info))
 }
 

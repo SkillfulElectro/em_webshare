@@ -765,17 +765,18 @@ impl eframe::App for Dashboard {
                           tab: &mut usize,
                           info_trigger: &mut Option<egui::Id>,
                           vertical: bool| {
+            use widgets::NavIcon;
             let items = [
-                ("Files", *tab == 0, false),
-                ("Chat", *tab == 1, false),
-                ("Connect", *tab == 3, false),
-                ("Updates", *tab == 2, update_available),
+                (NavIcon::Files, "Files", *tab == 0, false),
+                (NavIcon::Chat, "Chat", *tab == 1, false),
+                (NavIcon::Connect, "Connect", *tab == 3, false),
+                (NavIcon::Updates, "Updates", *tab == 2, update_available),
             ];
             let (clicked, info) = if vertical {
                 ui.spacing_mut().item_spacing.y = 4.;
                 let mut clicked = None;
                 let width = ui.available_width();
-                for (index, &(label, selected, badge)) in items.iter().enumerate() {
+                for (index, &(_, label, selected, badge)) in items.iter().enumerate() {
                     if widgets::nav_item(ui, label, selected, badge, width) {
                         clicked = Some(index);
                     }
@@ -824,10 +825,10 @@ impl eframe::App for Dashboard {
                         .show_inside(ui, |ui| {
                             if narrow {
                                 egui::TopBottomPanel::bottom("navigation")
-                                    .exact_height(widgets::BOTTOM_NAV_HEIGHT + 4.)
+                                    .exact_height(widgets::BOTTOM_NAV_HEIGHT + 8.)
                                     .frame(egui::Frame::NONE)
                                     .show_inside(ui, |ui| {
-                                        ui.add_space(2.);
+                                        ui.add_space(4.);
                                         navigation(
                                             ui,
                                             &mut self.tab,

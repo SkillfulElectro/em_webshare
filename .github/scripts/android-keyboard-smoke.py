@@ -56,34 +56,41 @@ def word_center(word):
 
 
 def dock_buttons(png):
-    """Locate the selected pill and the rightmost circled Info control."""
+    """Locate the four-tab capsule and the separate circled Info control."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width, height = image.size
-    canvas = (16, 22, 25)
+    raised = (38, 51, 55)  # RAISED in web/theme.css
     selected = (37, 69, 55)
-    # Look below the form for the selected Files pill, on the left half.
-    rows = [y for y in range(int(height * 0.88), height)
-            if sum(image.getpixel((x, y)) == selected for x in range(width // 2)) >= 12]
+    rows = []
+    for y in range(height - 1, int(height * 0.86), -1):
+        span = [x for x in range(width) if image.getpixel((x, y)) == raised]
+        if span and span[-1] - span[0] >= 128:
+            rows.append((y, span[0], span[-1]))
+        elif rows:
+            break
     if len(rows) < 8:
-        raise AssertionError("selected Files tab not found at the bottom of the screen")
-    center_y = (rows[0] + rows[-1]) // 2
-    # The strip above the glyphs should be bare canvas to the right of Files.
-    for y in (rows[0] + 2, rows[-1] - 2):
-        if sum(image.getpixel((x, y)) == canvas for x in range(width // 2, width)) < width * 0.4:
-            raise AssertionError("expected a floating tab row without a shared background")
-    # Info is vertically centered, and its ring is the rightmost light shape.
-    span = [x for x in range(width // 2, width)
+        raise AssertionError("floating tab capsule not found at the bottom of the screen")
+    _, left, right = max(rows, key=lambda row: row[2] - row[1])
+    if left < 4 or right > width - 38:
+        raise AssertionError("expected an inset capsule with room for Info beside it")
+    center_y = (rows[0][0] + rows[-1][0]) // 2
+    tab_width = (right - left) / 4
+    centers = [round(left + (index + 0.5) * tab_width) for index in range(4)]
+    if sum(image.getpixel((x, center_y)) == selected
+           for x in range(left, round(left + tab_width))) < 12:
+        raise AssertionError("Files is missing its selected pill")
+    for center_x in centers:
+        # The icons are light strokes above the label baselines.
+        if sum(min(image.getpixel((x, y))) >= 110
+               for x in range(center_x - 12, center_x + 13)
+               for y in range(center_y - 17, center_y - 3)) < 8:
+            raise AssertionError(f"missing tab icon near x={center_x}")
+    info = [x for x in range(right + 4, width)
             if any(min(image.getpixel((x, y))) >= 80
                    for y in range(center_y - 2, center_y + 3))]
-    if not span:
-        raise AssertionError("circled Info button not found in the tab row")
-    # The right edge of the 20-point ring is about one fifth of the selected
-    # pill's width from its center at the smoke emulator's viewport width.
-    pill_width = max(sum(image.getpixel((x, y)) == selected for x in range(width // 2))
-                     for y in rows)
-    info_x = span[-1] - round(pill_width / 5)
-    # Connect is the third of four equal tabs, followed by the separate Info button.
-    return (width // 2, center_y), (info_x, center_y)
+    if not info:
+        raise AssertionError("circled Info button not found beside the capsule")
+    return (centers[2], center_y), ((info[0] + info[-1]) // 2, center_y)
 
 
 def about_close_button(png):
