@@ -56,25 +56,34 @@ def word_center(word):
 
 
 def dock_buttons(png):
-    """Locate Connect and Info from the dock surface, without relying on OCR."""
+    """Locate the selected pill and the rightmost circled Info control."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width, height = image.size
-    surface = (25, 34, 38)  # SURFACE in web/theme.css
-    rows = []
-    for y in range(height - 1, int(height * 0.88), -1):
-        span = [x for x in range(width) if image.getpixel((x, y)) == surface]
-        if span and span[-1] - span[0] >= min(120, width // 2):
-            rows.append((y, span[0], span[-1]))
-        elif rows:
-            break
+    canvas = (16, 22, 25)
+    selected = (37, 69, 55)
+    # Look below the form for the selected Files pill, on the left half.
+    rows = [y for y in range(int(height * 0.88), height)
+            if sum(image.getpixel((x, y)) == selected for x in range(width // 2)) >= 12]
     if len(rows) < 8:
-        raise AssertionError("floating tab dock not found at the bottom of the screen")
-    _, left, right = max(rows, key=lambda row: row[2] - row[1])
-    if left < 4 or right >= width - 4:
-        raise AssertionError("expected an inset floating tab dock")
-    center_y = (rows[0][0] + rows[-1][0]) // 2
+        raise AssertionError("selected Files tab not found at the bottom of the screen")
+    center_y = (rows[0] + rows[-1]) // 2
+    # The strip above the glyphs should be bare canvas to the right of Files.
+    for y in (rows[0] + 2, rows[-1] - 2):
+        if sum(image.getpixel((x, y)) == canvas for x in range(width // 2, width)) < width * 0.4:
+            raise AssertionError("expected a floating tab row without a shared background")
+    # Info is vertically centered, and its ring is the rightmost light shape.
+    span = [x for x in range(width // 2, width)
+            if any(min(image.getpixel((x, y))) >= 80
+                   for y in range(center_y - 2, center_y + 3))]
+    if not span:
+        raise AssertionError("circled Info button not found in the tab row")
+    # The right edge of the 20-point ring is about one fifth of the selected
+    # pill's width from its center at the smoke emulator's viewport width.
+    pill_width = max(sum(image.getpixel((x, y)) == selected for x in range(width // 2))
+                     for y in rows)
+    info_x = span[-1] - round(pill_width / 5)
     # Connect is the third of four equal tabs, followed by the separate Info button.
-    return ((left + right) // 2, center_y), (right - round((right - left) / 10), center_y)
+    return (width // 2, center_y), (info_x, center_y)
 
 
 def about_close_button(png):

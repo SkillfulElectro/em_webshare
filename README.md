@@ -37,9 +37,9 @@ Use a development machine with JDK 17, Gradle 8.9, Android SDK Platform 35, NDK 
 
 In GitHub Actions, open **Build all platforms → Run workflow**. Choose a version. Leave **Publish** unchecked to get downloadable build artifacts. For a preview, check **Prerelease**: `2.0.0` becomes `v2.0.0-rc.<run number>`, or enter an explicit version such as `2.0.0-beta.3`. To publish to GitHub Releases, check **Publish** and optionally fill in **Release notes** (`release_notes`). Your notes appear above the source link and GitHub's generated changelog.
 
-Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare-<platform>-<architecture>-v<version>.zip`. Extract the executable, macOS app or APK before opening it. Every build is signed when its certificate is configured, so development and release artifacts share one signature and need no uninstall between upgrades.
+Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare-<platform>-<architecture>-v<version>.zip`. Extract the executable, macOS app or APK before opening it. Android, macOS, and Windows use their platform signing steps; ZIPs do not include `.asc` files or separate signing keys.
 
-After all nine builds pass, the Publish job creates the tagged release with nine ZIPs, nine `.zip.asc` signatures, and a `version.json` snapshot. It then commits any changes to `version.json` on the default branch, where the app reads the live update feed. The feed tracks the highest stable and prerelease versions independently; an empty channel is `null`. The Publish job requests `contents: write` for its `GITHUB_TOKEN`. Repository and branch rules must allow it to create the release and push the feed update.
+After all nine builds pass, the Publish job creates the tagged release with nine ZIPs and a `version.json` snapshot. It then commits any changes to `version.json` on the default branch, where the app reads the live update feed. The feed tracks the highest stable and prerelease versions and their optional release-note summaries independently; an empty channel is `null`. The Publish job requests `contents: write` for its `GITHUB_TOKEN`. Repository and branch rules must allow it to create the release and push the feed update.
 
 The workflow reads these repository secrets:
 
@@ -48,14 +48,10 @@ The workflow reads these repository secrets:
 | `KEYSTORE_BASE64`, `KEY_ALIAS`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD` | Android APK signing |
 | `WIN_CERT_BASE64`, `WIN_CERT_PASSWORD` | Windows Authenticode signing |
 | `MACOS_CERT_BASE64`, `MACOS_CERT_PASSWORD` | macOS app bundle signing |
-| `GPG_PRIVATE_KEY` | Detached signatures for the Linux executable in CI and for all nine published ZIPs |
-| `GPG_KEY_PASSPHRASE` | Optional passphrase for the GPG signing key |
 
-A configured self-signed certificate still signs the artifact. If timestamping fails, Windows and macOS retry without a timestamp. Without the matching secret, macOS signs ad hoc, Android uses a temporary key, and Windows stays unsigned. The Linux build and the Publish job use the configured GPG signing secret.
+A configured self-signed certificate still signs the artifact. If timestamping fails, Windows and macOS retry without a timestamp. Without the matching secret, macOS signs ad hoc, Android uses a temporary key, and Windows stays unsigned.
 
-CI attaches one detached `.zip.asc` signature per published ZIP. No public-key file needs to be uploaded when you release. To verify a ZIP manually, import a trusted copy of the signer's public key and run `gpg --verify filename.zip.asc filename.zip`. You do not need the key to download or open a ZIP.
-
-In the native app, **Updates** shows the installed version, a manual check, and saved options for startup checks and prereleases. When a newer version is available it links to the GitHub release for download. CI embeds the repository and version automatically. For a local build against a public feed, set `EMWS_REPOSITORY=owner/repo` at compile time. The feed must be publicly readable for anonymous update checks.
+In the native app, **Updates** shows the installed version, a manual check, and saved options for startup checks and prereleases. When it finds a newer version, a dialog shows the version, GitHub release URL, and available release notes. Reopen it with **Update details…**. CI embeds the repository and version automatically. For a local build against a public feed, set `EMWS_REPOSITORY=owner/repo` at compile time. The feed must be publicly readable for anonymous update checks.
 
 ## Session behavior
 

@@ -27,12 +27,22 @@ def main():
             print(f'version={version}', file=outputs)
         return
     path = Path('version.json')
-    feed = json.loads(path.read_text())
+    feed = json.loads(path.read_text(encoding='utf-8'))
     channel = 'prerelease' if preview else 'release'
     previous = feed[channel]
     if previous is None or version_key(version) > version_key(previous):
         feed[channel] = version
-        path.write_text(json.dumps(feed, indent=2) + '\n')
+        # Keep both channel summaries within the app's 16 KiB feed limit.
+        # The GitHub release itself still gets the full notes.
+        notes = os.environ.get('RELEASE_NOTES', '').strip()
+        if len(notes) > 1200:
+            notes = notes[:1199].rstrip() + '…'
+        notes_key = channel + '_notes'
+        if notes:
+            feed[notes_key] = notes
+        else:
+            feed.pop(notes_key, None)
+        path.write_text(json.dumps(feed, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
 
 if __name__ == '__main__':

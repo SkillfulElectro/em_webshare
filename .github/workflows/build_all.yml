@@ -183,12 +183,6 @@ jobs:
       - name: Compile desktop app
         if: matrix.abi == ''
         run: cargo build --locked --release --bin emwebshare --target "$TARGET"
-      - name: Sign and verify Linux executable
-        if: matrix.target == 'x86_64-unknown-linux-gnu' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        env:
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_KEY_PASSPHRASE: ${{ secrets.GPG_KEY_PASSPHRASE }}
-        run: bash .github/scripts/gpg-sign.sh "target/$TARGET/release/emwebshare"
       - name: Sign Windows executable
         if: matrix.target == 'x86_64-pc-windows-gnu'
         env:
@@ -313,11 +307,6 @@ jobs:
       - name: Collect release artifacts
         uses: actions/download-artifact@v8
         with: {path: dist, merge-multiple: true, skip-decompress: true}
-      - name: Sign release archives with GPG
-        env:
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_KEY_PASSPHRASE: ${{ secrets.GPG_KEY_PASSPHRASE }}
-        run: bash .github/scripts/gpg-sign.sh dist/*.zip
       - name: Publish tagged binaries
         shell: bash
         env:
@@ -325,15 +314,12 @@ jobs:
         run: |
           set -eu
           archives=(dist/*.zip)
-          signatures=(dist/*.zip.asc)
           packages=(Linux-x64 Windows-x64 macOS-arm64 macOS-x64 Android-{arm64-v8a,armeabi-v7a,x86,x86_64,universal})
           [[ ${#archives[@]} == ${#packages[@]} ]] || { echo 'Expected nine app ZIPs'; exit 1; }
-          [[ ${#signatures[@]} == ${#packages[@]} ]] || { echo 'Expected nine detached signatures'; exit 1; }
-          for archive in "${archives[@]}"; do test -s "$archive.asc"; done
           for package in "${packages[@]}"; do unzip -tq "dist/EMWebShare-$package-v$RELEASE_VERSION.zip"; done
           python3 .github/scripts/release.py update
           cp version.json dist/version.json
-          assets=("${archives[@]}" "${signatures[@]}" dist/version.json)
+          assets=("${archives[@]}" dist/version.json)
           tag="v$RELEASE_VERSION"
           flags=()
           if [[ "$PREVIEW" == true ]]; then flags+=(--prerelease --latest=false); fi

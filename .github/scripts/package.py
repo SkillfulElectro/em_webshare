@@ -101,9 +101,6 @@ def main():
             archive.write(binary.with_suffix('.exe'), 'EMWebShare.exe')
         else:
             archive.write(binary, 'emwebshare')
-            signature = binary.with_suffix('.asc')
-            if signature.is_file():
-                archive.write(signature, 'emwebshare.asc')
             archive.write('branding/emwebshare.png', 'emwebshare.png')
     print(output)
 

@@ -710,21 +710,12 @@ pub fn bottom_nav(
     let tabs = items.len() as f32;
     let minimum = NAV_TOUCH_TARGET * (tabs + 1.);
     let available = (slot.width() - 16.).max(minimum).min(slot.width());
-    let info_width = (available / (tabs + 1.)).min(NAV_TOUCH_TARGET);
+    let info_width = available.min(NAV_TOUCH_TARGET);
     let inset = ((available - minimum).max(0.) / 2.).min(4.);
     let tab_width = ((available - info_width - 2. * inset) / tabs.max(1.)).min(56.);
     let dock_width = tab_width * tabs + info_width + 2. * inset;
     let rect = egui::Rect::from_center_size(slot.center(), egui::vec2(dock_width, height));
-    let plate = rect.shrink2(egui::vec2(0., 4.));
     let painter = ui.painter();
-    let shadow = egui::epaint::Shadow {
-        offset: [0, 2],
-        blur: 8,
-        spread: 0,
-        color: Color32::from_black_alpha(112),
-    };
-    painter.add(shadow.as_shape(plate, 20.));
-    painter.rect(plate, 20., SURFACE, (1., LINE), egui::StrokeKind::Inside);
 
     let pill = painter.add(egui::Shape::Noop);
     let tab_left = rect.left() + inset;
@@ -795,11 +786,6 @@ pub fn bottom_nav(
         );
     }
     let info = egui::Rect::from_min_size(tab_rect(tabs).min, egui::vec2(info_width, height));
-    let divider = egui::pos2(info.left(), rect.center().y);
-    painter.line_segment(
-        [divider - egui::vec2(0., 8.), divider + egui::vec2(0., 8.)],
-        (1., LINE),
-    );
     (clicked, info_nav_button(ui, info))
 }
 

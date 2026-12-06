@@ -16,52 +16,104 @@ type Sharing = (Running, mpsc::Receiver<anyhow::Result<()>>);
 const SUPPORT_URL: &str = "https://github.com/SkillfulElectro/em_webshare#support-emwebshare";
 const LICENSE_URL: &str = "https://github.com/SkillfulElectro/em_webshare#license";
 
-fn project_info(ctx: &egui::Context, safe: egui::Rect, opening: bool) -> bool {
-    let id = egui::Id::new("about-emwebshare");
+fn dialog(ctx: &egui::Context, safe: egui::Rect, id: &'static str) -> egui::Modal {
+    let id = egui::Id::new(id);
     let area = egui::Modal::default_area(id)
         .anchor(
             egui::Align2::CENTER_CENTER,
             safe.center() - ctx.screen_rect().center(),
         )
         .fade_in(false);
-    let dialog = egui::Modal::new(id)
-        .area(area)
-        .frame(card())
-        .show(ctx, |ui| {
-            // Leave room for the card frame and safe-area margins, even in landscape.
-            ui.set_width((safe.width() - 50.).clamp(1., 360.));
-            if cfg!(target_os = "android") {
-                ui.spacing_mut().interact_size.y = 48.;
-            }
-            egui::ScrollArea::vertical()
-                .max_height((safe.height() - 50.).max(1.))
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.heading("About EMWebShare");
-                    ui.weak(format!("Version {}", crate::updates::VERSION));
-                    ui.label("Share files and chat over a local network.");
-                    ui.separator();
-                    ui.horizontal_wrapped(|ui| {
-                        let source = crate::source_url();
-                        for (label, url) in [
-                            ("Star on GitHub", crate::PROJECT_URL),
-                            ("Donate or sponsor", SUPPORT_URL),
-                            ("Source code", source.as_str()),
-                            ("License", LICENSE_URL),
-                        ] {
-                            if ui.button(label).clicked() {
-                                ctx.open_url(egui::OpenUrl::new_tab(url));
-                            }
+    egui::Modal::new(id).area(area).frame(card())
+}
+
+fn project_info(ctx: &egui::Context, safe: egui::Rect, opening: bool) -> bool {
+    let dialog = dialog(ctx, safe, "about-emwebshare").show(ctx, |ui| {
+        // Leave room for the card frame and safe-area margins, even in landscape.
+        ui.set_width((safe.width() - 50.).clamp(1., 360.));
+        if cfg!(target_os = "android") {
+            ui.spacing_mut().interact_size.y = 48.;
+        }
+        egui::ScrollArea::vertical()
+            .max_height((safe.height() - 50.).max(1.))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.heading("About EMWebShare");
+                ui.weak(format!("Version {}", crate::updates::VERSION));
+                ui.label("Share files and chat over a local network.");
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    let source = crate::source_url();
+                    for (label, url) in [
+                        ("Star on GitHub", crate::PROJECT_URL),
+                        ("Donate or sponsor", SUPPORT_URL),
+                        ("Source code", source.as_str()),
+                        ("License", LICENSE_URL),
+                    ] {
+                        if ui.button(label).clicked() {
+                            ctx.open_url(egui::OpenUrl::new_tab(url));
                         }
-                    });
-                    let close = ui.button("Close");
-                    if opening {
-                        close.request_focus();
                     }
-                    close.clicked()
-                })
-                .inner
-        });
+                });
+                let close = ui.button("Close");
+                if opening {
+                    close.request_focus();
+                }
+                close.clicked()
+            })
+            .inner
+    });
+    dialog.inner || (!opening && dialog.should_close())
+}
+
+fn update_details(
+    ctx: &egui::Context,
+    safe: egui::Rect,
+    release: &crate::updates::Release,
+    opening: bool,
+    notice: &mut String,
+) -> bool {
+    let dialog = dialog(ctx, safe, "update-details").show(ctx, |ui| {
+        ui.set_width((safe.width() - 50.).clamp(1., 420.));
+        if cfg!(target_os = "android") {
+            ui.spacing_mut().interact_size.y = 48.;
+        }
+        egui::ScrollArea::vertical()
+            .max_height((safe.height() - 50.).max(1.))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.heading("Update available");
+                ui.label(format!("Version {}", release.version));
+                ui.weak(format!("Installed: {}", crate::updates::VERSION));
+                ui.add_space(4.);
+                let close = ui
+                    .horizontal_wrapped(|ui| {
+                        if ui.button("View release").clicked() {
+                            ctx.open_url(egui::OpenUrl::new_tab(&release.url));
+                        }
+                        if ui.button("Copy link").clicked() {
+                            *notice = copy_text(ui, &release.url);
+                        }
+                        let close = ui.button("Close");
+                        if opening {
+                            close.request_focus();
+                        }
+                        close.clicked()
+                    })
+                    .inner;
+                ui.add(egui::Label::new(RichText::new(&release.url).weak()).wrap());
+                ui.separator();
+                ui.label(RichText::new("Release notes").strong());
+                ui.label(
+                    release
+                        .notes
+                        .as_deref()
+                        .unwrap_or("See GitHub for the full changelog."),
+                );
+                close
+            })
+            .inner
+    });
     dialog.inner || (!opening && dialog.should_close())
 }
 
@@ -135,6 +187,8 @@ pub struct Dashboard {
     settings_dirty: bool,
     tab: usize,
     info_trigger: Option<egui::Id>,
+    update_open: bool,
+    update_trigger: Option<egui::Id>,
     tab_since: f64,
     tab_seen: usize,
     notice: String,
@@ -203,6 +257,8 @@ impl Dashboard {
             settings_dirty: false,
             tab: 0,
             info_trigger: None,
+            update_open: false,
+            update_trigger: None,
             tab_since: f64::NEG_INFINITY,
             tab_seen: 0,
             settings,
@@ -546,16 +602,13 @@ impl Dashboard {
             });
             ui.add(egui::Label::new(&self.updates.status).truncate());
         });
-        let release_url = self.updates.release_url();
-        ui.horizontal_wrapped(|ui| {
-            ui.set_min_height(ui.spacing().interact_size.y);
-            if let Some(url) = release_url {
-                ui.hyperlink_to("View release", &url);
-                if ui.button("Copy link").clicked() {
-                    self.notice = copy_text(ui, &url);
-                }
+        if self.updates.available.is_some() {
+            let details = ui.button("Update details…");
+            if details.clicked() {
+                self.update_open = true;
+                self.update_trigger = Some(details.id);
             }
-        });
+        }
         ui.separator();
         ui.label(RichText::new("Update preferences").strong());
         let auto = switch(
@@ -705,6 +758,7 @@ impl eframe::App for Dashboard {
         let narrow = safe.width() < 600.;
         let previous_tab = self.tab;
         let info_was_open = self.info_trigger.is_some();
+        let update_was_open = self.update_open;
         let mut content_bottom = safe.bottom();
         let update_available = self.updates.available.is_some();
         let navigation = |ui: &mut egui::Ui,
@@ -877,6 +931,9 @@ impl eframe::App for Dashboard {
             }
             ctx.request_repaint();
         }
+        if self.info_trigger.is_none() && self.updates.take_prompt() {
+            self.update_open = true;
+        }
         #[cfg(target_os = "android")]
         {
             // Runs after layout: by now a press has already moved focus to the
@@ -895,6 +952,7 @@ impl eframe::App for Dashboard {
             // the field that was last handed over unless something really ended
             // the edit (a tap away, Back, or another field taking focus).
             if self.info_trigger.is_none()
+                && !self.update_open
                 && !crate::android_host::ime_closed()
                 && !ctx.input(|input| input.pointer.any_pressed())
             {
@@ -908,6 +966,7 @@ impl eframe::App for Dashboard {
             }
             let field = widgets::take_keyboard_field(ctx).filter(|(field, _)| {
                 self.info_trigger.is_none()
+                    && !self.update_open
                     && previous_tab == self.tab
                     && ctx.memory(|memory| memory.has_focus(field.id))
             });
@@ -953,6 +1012,17 @@ impl eframe::App for Dashboard {
             if project_info(ctx, safe, !info_was_open) {
                 self.info_trigger = None;
                 ctx.memory_mut(|memory| memory.request_focus(trigger));
+                ctx.request_repaint();
+            }
+        } else if self.update_open {
+            let release = self.updates.available.as_ref();
+            if release.is_none_or(|release| {
+                update_details(ctx, safe, release, !update_was_open, &mut self.notice)
+            }) {
+                self.update_open = false;
+                if let Some(trigger) = self.update_trigger.take() {
+                    ctx.memory_mut(|memory| memory.request_focus(trigger));
+                }
                 ctx.request_repaint();
             }
         }

@@ -2,6 +2,7 @@ use anyhow::{ensure, Context, Result};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -17,17 +18,35 @@ const REPOSITORY: Option<&str> = option_env!("EMWS_REPOSITORY");
 struct Feed {
     release: Option<Version>,
     prerelease: Option<Version>,
+    release_notes: Option<String>,
+    prerelease_notes: Option<String>,
 }
 
 impl Feed {
-    fn newest(self, previews: bool, current: &Version) -> Option<Version> {
+    fn newest(self, repo: &str, previews: bool, current: &Version) -> Option<Release> {
         self.release
             .into_iter()
             .filter(|v| v.pre.is_empty())
-            .chain(self.prerelease.filter(|v| previews && !v.pre.is_empty()))
-            .filter(|v| v > current)
-            .max()
+            .map(|version| (version, self.release_notes))
+            .chain(
+                self.prerelease
+                    .filter(|v| previews && !v.pre.is_empty())
+                    .map(|version| (version, self.prerelease_notes)),
+            )
+            .filter(|(version, _)| version > current)
+            .max_by(|(a, _), (b, _)| a.cmp(b))
+            .map(|(version, notes)| Release {
+                url: format!("https://github.com/{repo}/releases/tag/v{version}"),
+                version,
+                notes: notes.filter(|text| !text.trim().is_empty()),
+            })
     }
+}
+
+pub struct Release {
+    pub version: Version,
+    pub url: String,
+    pub notes: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -39,9 +58,10 @@ pub struct Preferences {
 pub struct Updates {
     pub prefs: Preferences,
     path: PathBuf,
-    pending: Option<oneshot::Receiver<Result<Option<Version>>>>,
+    pending: Option<oneshot::Receiver<Result<Option<Release>>>>,
+    prompted: HashSet<Version>,
     pub status: String,
-    pub available: Option<Version>,
+    pub available: Option<Release>,
 }
 
 impl Updates {
@@ -58,6 +78,7 @@ impl Updates {
             prefs,
             path,
             pending: None,
+            prompted: HashSet::new(),
             available: None,
             status: if REPOSITORY.is_some() {
                 ""
@@ -95,12 +116,10 @@ impl Updates {
     pub fn checking(&self) -> bool {
         self.pending.is_some()
     }
-    pub fn release_url(&self) -> Option<String> {
-        Some(format!(
-            "https://github.com/{}/releases/tag/v{}",
-            REPOSITORY?,
-            self.available.as_ref()?
-        ))
+    pub fn take_prompt(&mut self) -> bool {
+        self.available
+            .as_ref()
+            .is_some_and(|release| self.prompted.insert(release.version.clone()))
     }
 
     pub fn poll(&mut self) {
@@ -112,9 +131,9 @@ impl Updates {
         };
         self.pending = None;
         match result {
-            Ok(Some(version)) => {
-                self.status = format!("Version {version} is available");
-                self.available = Some(version);
+            Ok(Some(release)) => {
+                self.status = format!("Version {} is available", release.version);
+                self.available = Some(release);
             }
             Ok(None) => self.status = "You’re up to date".into(),
             Err(e) => self.status = format!("Update check failed: {e}"),
@@ -122,7 +141,7 @@ impl Updates {
     }
 }
 
-async fn fetch(repo: &str, previews: bool) -> Result<Option<Version>> {
+async fn fetch(repo: &str, previews: bool) -> Result<Option<Release>> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()?;
@@ -133,7 +152,7 @@ async fn fetch(repo: &str, previews: bool) -> Result<Option<Version>> {
         ensure!(data.len() + chunk.len() <= 16384, "Invalid release feed");
         data.extend_from_slice(&chunk);
     }
-    Ok(serde_json::from_slice::<Feed>(&data)?.newest(previews, &Version::parse(VERSION)?))
+    Ok(serde_json::from_slice::<Feed>(&data)?.newest(repo, previews, &Version::parse(VERSION)?))
 }
 
 #[cfg(test)]
@@ -150,11 +169,54 @@ mod tests {
             let feed = Feed {
                 release: Some(stable.parse().unwrap()),
                 prerelease: Some(preview.parse().unwrap()),
+                release_notes: Some("Stable notes".into()),
+                prerelease_notes: Some("Preview notes".into()),
             };
-            let actual = feed
-                .newest(opt_in, &"1.0.0".parse().unwrap())
-                .map(|v| v.to_string());
-            assert_eq!(actual.as_deref(), expected);
+            let repo = "owner/project";
+            let actual = feed.newest(repo, opt_in, &"1.0.0".parse().unwrap());
+            assert_eq!(
+                actual.as_ref().map(|r| r.version.to_string()).as_deref(),
+                expected
+            );
+            if let Some(release) = actual {
+                assert_eq!(
+                    release.url,
+                    format!(
+                        "https://github.com/{repo}/releases/tag/v{}",
+                        release.version
+                    )
+                );
+                let notes = if release.version.pre.is_empty() {
+                    "Stable notes"
+                } else {
+                    "Preview notes"
+                };
+                assert_eq!(release.notes.as_deref(), Some(notes));
+            }
+        }
+    }
+
+    #[test]
+    fn feeds_without_notes_still_offer_updates() {
+        let feed: Feed = serde_json::from_str(r#"{"release":"1.0.3","prerelease":null}"#).unwrap();
+        let release = feed
+            .newest("owner/project", false, &"1.0.2".parse().unwrap())
+            .unwrap();
+        assert!(release.notes.is_none());
+    }
+
+    #[test]
+    fn each_version_prompts_once_per_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut updates = Updates::new(dir.path());
+        assert!(!updates.take_prompt());
+        for (version, expected) in [("1.0.3", true), ("1.0.4-rc.1", true), ("1.0.3", false)] {
+            updates.available = Some(Release {
+                version: version.parse().unwrap(),
+                url: String::new(),
+                notes: None,
+            });
+            assert_eq!(updates.take_prompt(), expected);
         }
     }
 }
