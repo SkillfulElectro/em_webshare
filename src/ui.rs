@@ -14,26 +14,55 @@ use std::{
 type Sharing = (Running, mpsc::Receiver<anyhow::Result<()>>);
 
 const SUPPORT_URL: &str = "https://github.com/SkillfulElectro/em_webshare#support-emwebshare";
+const LICENSE_URL: &str = "https://github.com/SkillfulElectro/em_webshare#license";
 
-fn project_info(ui: &mut egui::Ui) {
-    ui.heading("About EMWebShare");
-    ui.weak("Share files and chat over a local network.");
-    ui.weak(format!("Version {}", crate::updates::VERSION));
-    ui.separator();
-    ui.label("If EMWebShare is useful to you, give it a star on GitHub.");
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("Star on GitHub").clicked() {
-            ui.ctx()
-                .open_url(egui::OpenUrl::new_tab(crate::PROJECT_URL));
-        }
-        if ui.button("Donate or sponsor").clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(SUPPORT_URL));
-        }
-        if ui.button("Source code").clicked() {
-            ui.ctx()
-                .open_url(egui::OpenUrl::new_tab(crate::source_url()));
-        }
-    });
+fn project_info(ctx: &egui::Context, safe: egui::Rect, opening: bool) -> bool {
+    let id = egui::Id::new("about-emwebshare");
+    let area = egui::Modal::default_area(id)
+        .anchor(
+            egui::Align2::CENTER_CENTER,
+            safe.center() - ctx.screen_rect().center(),
+        )
+        .fade_in(false);
+    let dialog = egui::Modal::new(id)
+        .area(area)
+        .frame(card())
+        .show(ctx, |ui| {
+            // Leave room for the card frame and safe-area margins, even in landscape.
+            ui.set_width((safe.width() - 50.).clamp(1., 360.));
+            if cfg!(target_os = "android") {
+                ui.spacing_mut().interact_size.y = 48.;
+            }
+            egui::ScrollArea::vertical()
+                .max_height((safe.height() - 50.).max(1.))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.heading("About EMWebShare");
+                    ui.weak(format!("Version {}", crate::updates::VERSION));
+                    ui.label("Share files and chat over a local network.");
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        let source = crate::source_url();
+                        for (label, url) in [
+                            ("Star on GitHub", crate::PROJECT_URL),
+                            ("Donate or sponsor", SUPPORT_URL),
+                            ("Source code", source.as_str()),
+                            ("License", LICENSE_URL),
+                        ] {
+                            if ui.button(label).clicked() {
+                                ctx.open_url(egui::OpenUrl::new_tab(url));
+                            }
+                        }
+                    });
+                    let close = ui.button("Close");
+                    if opening {
+                        close.request_focus();
+                    }
+                    close.clicked()
+                })
+                .inner
+        });
+    dialog.inner || (!opening && dialog.should_close())
 }
 
 fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
@@ -105,6 +134,7 @@ pub struct Dashboard {
     message: String,
     settings_dirty: bool,
     tab: usize,
+    info_trigger: Option<egui::Id>,
     tab_since: f64,
     tab_seen: usize,
     notice: String,
@@ -172,6 +202,7 @@ impl Dashboard {
             message: String::new(),
             settings_dirty: false,
             tab: 0,
+            info_trigger: None,
             tab_since: f64::NEG_INFINITY,
             tab_seen: 0,
             settings,
@@ -673,34 +704,39 @@ impl eframe::App for Dashboard {
         }
         let narrow = safe.width() < 600.;
         let previous_tab = self.tab;
+        let info_was_open = self.info_trigger.is_some();
         let mut content_bottom = safe.bottom();
         let update_available = self.updates.available.is_some();
-        let navigation = |ui: &mut egui::Ui, tab: &mut usize, vertical: bool| {
+        let navigation = |ui: &mut egui::Ui,
+                          tab: &mut usize,
+                          info_trigger: &mut Option<egui::Id>,
+                          vertical: bool| {
             let items = [
                 ("Files", *tab == 0, false),
                 ("Chat", *tab == 1, false),
                 ("Connect", *tab == 3, false),
                 ("Updates", *tab == 2, update_available),
             ];
-            let clicked = if vertical {
+            let (clicked, info) = if vertical {
+                ui.spacing_mut().item_spacing.y = 4.;
                 let mut clicked = None;
                 let width = ui.available_width();
                 for (index, &(label, selected, badge)) in items.iter().enumerate() {
                     if widgets::nav_item(ui, label, selected, badge, width) {
                         clicked = Some(index);
                     }
-                    ui.add_space(2.);
                 }
-                let (_, info_rect) = ui.allocate_space(egui::vec2(widgets::INFO_TARGET_WIDTH, 44.));
-                if widgets::info_nav_button(ui, info_rect, *tab == 4) {
-                    clicked = Some(items.len());
-                }
-                clicked
+                let (_, info_rect) =
+                    ui.allocate_space(egui::Vec2::splat(widgets::INFO_TARGET_WIDTH));
+                (clicked, widgets::info_nav_button(ui, info_rect))
             } else {
-                widgets::bottom_nav(ui, &items, *tab == 4)
+                widgets::bottom_nav(ui, &items)
             };
             if let Some(index) = clicked {
-                *tab = [0, 1, 3, 2, 4][index];
+                *tab = [0, 1, 3, 2][index];
+            }
+            if info.clicked() {
+                *info_trigger = Some(info.id);
             }
         };
         #[cfg(not(target_os = "android"))]
@@ -716,15 +752,17 @@ impl eframe::App for Dashboard {
                     ui.set_clip_rect(safe);
                     if !narrow {
                         egui::SidePanel::left("navigation")
-                            .exact_width(164.)
+                            .exact_width(126.)
                             .frame(
                                 egui::Frame::NONE
                                     .fill(widgets::SURFACE)
-                                    .inner_margin(egui::Margin::symmetric(10, 0)),
+                                    .inner_margin(egui::Margin::symmetric(8, 0)),
                             )
                             .show_inside(ui, |ui| {
-                                ui.add_space(12.);
-                                ui.vertical(|ui| navigation(ui, &mut self.tab, true));
+                                ui.add_space(8.);
+                                ui.vertical(|ui| {
+                                    navigation(ui, &mut self.tab, &mut self.info_trigger, true);
+                                });
                             });
                     }
                     egui::CentralPanel::default()
@@ -732,11 +770,16 @@ impl eframe::App for Dashboard {
                         .show_inside(ui, |ui| {
                             if narrow {
                                 egui::TopBottomPanel::bottom("navigation")
-                                    .exact_height(58.)
+                                    .exact_height(widgets::BOTTOM_NAV_HEIGHT + 4.)
                                     .frame(egui::Frame::NONE.fill(widgets::SURFACE))
                                     .show_inside(ui, |ui| {
-                                        ui.add_space(6.);
-                                        navigation(ui, &mut self.tab, false);
+                                        ui.add_space(2.);
+                                        navigation(
+                                            ui,
+                                            &mut self.tab,
+                                            &mut self.info_trigger,
+                                            false,
+                                        );
                                     });
                             }
                             let current_tab = self.tab;
@@ -821,11 +864,6 @@ impl eframe::App for Dashboard {
                                                     ui.set_min_width(ui.available_width());
                                                     self.updates(ui);
                                                 });
-                                            } else {
-                                                card().show(ui, |ui| {
-                                                    ui.set_min_width(ui.available_width());
-                                                    project_info(ui);
-                                                });
                                             }
                                         });
                                 }
@@ -856,7 +894,9 @@ impl eframe::App for Dashboard {
             // Android editor: the keyboard is up but typing goes nowhere. Keep
             // the field that was last handed over unless something really ended
             // the edit (a tap away, Back, or another field taking focus).
-            if !crate::android_host::ime_closed() && !ctx.input(|input| input.pointer.any_pressed())
+            if self.info_trigger.is_none()
+                && !crate::android_host::ime_closed()
+                && !ctx.input(|input| input.pointer.any_pressed())
             {
                 let last = widgets::take_keyboard_field(ctx);
                 if ctx.memory(|memory| memory.focused()).is_none() {
@@ -867,7 +907,9 @@ impl eframe::App for Dashboard {
                 widgets::restore_keyboard_field(ctx, last);
             }
             let field = widgets::take_keyboard_field(ctx).filter(|(field, _)| {
-                previous_tab == self.tab && ctx.memory(|memory| memory.has_focus(field.id))
+                self.info_trigger.is_none()
+                    && previous_tab == self.tab
+                    && ctx.memory(|memory| memory.has_focus(field.id))
             });
             crate::android_host::keyboard_field(
                 field.map(|(field, _)| field),
@@ -907,6 +949,13 @@ impl eframe::App for Dashboard {
             self.toasts.push(text, tone);
         }
         self.toasts.show(ctx, safe, content_bottom);
+        if let Some(trigger) = self.info_trigger {
+            if project_info(ctx, safe, !info_was_open) {
+                self.info_trigger = None;
+                ctx.memory_mut(|memory| memory.request_focus(trigger));
+                ctx.request_repaint();
+            }
+        }
         if self.tab != 0 {
             self.sponsors.pause();
         }

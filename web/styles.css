@@ -19,6 +19,7 @@ header nav, .action-row, .queue-heading, #file-pager, #upload-queue-pager,
 #chat-toggle-inner, #chat-input-row, #chat-user-row { display: flex; align-items: center; gap: .5rem; }
 .queue-heading, #file-pager, #upload-queue-pager, .action-row, header nav { flex-wrap: wrap; }
 header { padding-bottom: .5rem; }
+header nav { gap: 0 .25rem; }
 h2, #chat-toggle-title { line-height: 1.15; letter-spacing: -.035em; }
 h2, #chat-toggle-title { font-size: 1.35rem; font-weight: 700; }
 .eyebrow { display: block; color: var(--focus); font-size: .8rem; font-weight: 650; letter-spacing: .035em; }
@@ -37,7 +38,11 @@ h2, #chat-toggle-title { font-size: 1.35rem; font-weight: 700; }
 .sponsor-tools { display: flex; flex: 0 0 auto; gap: 4px; }
 .card.sponsor-card .icon-btn { width: 36px; min-width: 36px; min-height: 36px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-header nav a { padding: .55rem .7rem; color: var(--focus); text-underline-offset: .2em; }
+header nav a {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-height: 32px; padding-inline: .5rem; color: var(--focus);
+    font-size: .9rem; text-underline-offset: .2em;
+}
 .combined-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
 .panel, .file-info, #chat-inner { min-width: 0; }
 .card, .modal-content {
@@ -173,8 +178,7 @@ input:not([type=file]), textarea {
 }
 @media (max-width: 680px) {
     .combined-layout { grid-template-columns: minmax(0, 1fr); }
-    header nav { gap: 0 .25rem; }
-    header nav a { justify-content: center; min-width: 44px; text-align: center; padding-inline: .25rem; }
+    header nav a { min-width: 44px; padding-inline: .25rem; }
     .container { padding-top: max(8px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
     .card { padding: 1rem; border-radius: 12px; }
     .file-name, #queued-files li span { white-space: normal; overflow-wrap: anywhere; }
@@ -185,7 +189,7 @@ input:not([type=file]), textarea {
     button, .download-btn { min-width: 48px; }
     .card.sponsor-card .icon-btn, button.icon-btn, .notification .notification-close { width: 48px; min-width: 48px; min-height: 48px; }
     .notification .notification-close { flex-basis: 48px; }
-    header nav a { display: inline-flex; align-items: center; min-width: 48px; min-height: 48px; }
+    header nav a { min-width: 48px; min-height: 48px; }
     #project-info-button { width: 48px; min-height: 48px; }
 }
 @media (pointer: coarse) and (max-width: 340px) {

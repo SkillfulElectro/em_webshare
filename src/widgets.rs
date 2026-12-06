@@ -694,83 +694,74 @@ pub fn extension_label(name: &str) -> String {
 }
 
 pub const INFO_TARGET_WIDTH: f32 = 48.;
+pub const BOTTOM_NAV_HEIGHT: f32 = 48.;
 
 pub fn bottom_nav(
     ui: &mut egui::Ui,
     items: &[(&str, bool, bool)],
-    info_active: bool,
-) -> Option<usize> {
-    let height = 48.;
+) -> (Option<usize>, egui::Response) {
+    let height = BOTTOM_NAV_HEIGHT;
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::hover(),
     );
     let painter = ui.painter();
-    painter.rect_filled(rect, height / 2., RAISED);
+    painter.rect_filled(rect.shrink2(egui::vec2(0., 5.)), 19., RAISED);
     let info_left = (rect.right() - INFO_TARGET_WIDTH).max(rect.left());
     let info = egui::Rect::from_min_max(egui::pos2(info_left, rect.top()), rect.right_bottom());
     let segment = (info.left() - rect.left()) / items.len().max(1) as f32;
+    let font_size = if segment < 56. { 12. } else { 14. };
     let mut clicked = None;
     for (index, &(label, active, badge)) in items.iter().enumerate() {
         let cell = egui::Rect::from_min_size(
             egui::pos2(rect.left() + segment * index as f32, rect.top()),
             egui::vec2(segment, height),
         );
-        let inner = egui::Rect::from_center_size(cell.center(), cell.size() - egui::vec2(6., 6.));
+        let inner = cell.shrink2(egui::vec2(2., 7.));
         let response = ui.interact(cell, ui.id().with(("tabs", index)), egui::Sense::click());
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label)
         });
         if response.hovered() && !active {
-            painter.rect_filled(inner, height / 2. - 3., HOVER);
+            painter.rect_filled(inner, 17., HOVER);
         }
         if active {
-            painter.rect_filled(inner, height / 2. - 3., SELECTED);
+            painter.rect_filled(inner, 17., SELECTED);
         }
         if active || response.has_focus() {
             painter.rect_stroke(
                 inner,
-                height / 2. - 3.,
+                17.,
                 egui::Stroke::new(if response.has_focus() { 2. } else { 1. }, FOCUS),
                 egui::StrokeKind::Inside,
             );
         }
-        painter.text(
+        painter.with_clip_rect(cell).text(
             cell.center(),
             egui::Align2::CENTER_CENTER,
             label,
-            egui::FontId::proportional(14.),
+            egui::FontId::proportional(font_size),
             if active { PRIMARY } else { MUTED },
         );
         if badge {
-            painter.circle_filled(egui::pos2(cell.center().x, cell.bottom() - 8.), 2., PRIMARY);
+            painter.circle_filled(cell.center() + egui::vec2(0., 12.), 2., PRIMARY);
         }
         if response.clicked() {
             clicked = Some(index);
         }
     }
-    if info_nav_button(ui, info, info_active) {
-        clicked = Some(items.len());
-    }
-    clicked
+    (clicked, info_nav_button(ui, info))
 }
 
-pub fn info_nav_button(ui: &egui::Ui, rect: egui::Rect, selected: bool) -> bool {
+pub fn info_nav_button(ui: &egui::Ui, rect: egui::Rect) -> egui::Response {
     let response = ui.interact(rect, ui.id().with("project-info"), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::SelectableLabel,
-            ui.is_enabled(),
-            selected,
-            "Info",
-        )
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Info")
     });
     let center = rect.center();
     let focused = response.has_focus();
     let hovered = response.hovered();
-    let (fill, color) = if selected {
-        (SELECTED, PRIMARY)
-    } else if hovered || focused {
+    let (fill, color) = if hovered || focused {
         (HOVER, FOCUS)
     } else {
         (Color32::TRANSPARENT, MUTED)
@@ -790,11 +781,14 @@ pub fn info_nav_button(ui: &egui::Ui, rect: egui::Rect, selected: bool) -> bool 
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Info")
-        .clicked()
 }
 
 pub fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool, badge: bool, width: f32) -> bool {
-    let height = 42.;
+    let height = if cfg!(target_os = "android") {
+        48.
+    } else {
+        34.
+    };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
@@ -814,10 +808,10 @@ pub fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool, badge: bool, wid
         painter.rect_filled(rect, 9., HOVER);
     }
     painter.text(
-        egui::pos2(rect.left() + 16., rect.center().y),
+        egui::pos2(rect.left() + 12., rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(15.),
+        egui::FontId::proportional(14.),
         if selected { PRIMARY } else { MUTED },
     );
     if badge {

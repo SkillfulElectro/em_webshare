@@ -223,10 +223,29 @@ def main(apk):
     width, height = max(width, physical[0]), max(height, physical[1])
     print(f"screen {width}x{height}", flush=True)
 
-    # Connect is the third of four equal tabs before the compact Info icon.
-    tap_fraction(width, height, 0.55, 0.952, "Connect tab")
+    # Find the Connect tab in the bottom bar rather than assuming its height.
+    connect_tab = next((word for word in words(png)
+                        if word["text"].lower() == "connect"
+                        and word_center(word)[1] > height * 0.88), None)
+    if connect_tab is None:
+        raise AssertionError("Connect tab not found at the bottom of the screen")
+    x, nav_y = word_center(connect_tab)
+    adb("shell", "input", "tap", str(x), str(nav_y))
     time.sleep(1.5)
     screenshot("connect")
+
+    # About overlays the current tab; closing it must return us to Connect.
+    adb("shell", "input", "tap", str(int(width * 0.94)), str(nav_y))
+    for _ in range(5):
+        time.sleep(0.5)
+        about_words = words(screenshot("about"))
+        close = next((word for word in about_words if word["text"].lower() == "close"), None)
+        if close and any(word["text"].lower() == "about" for word in about_words):
+            x, y = word_center(close)
+            adb("shell", "input", "tap", str(x), str(y))
+            break
+    else:
+        raise AssertionError("About dialog did not show a Close button")
 
     # Find fields from their visible labels rather than stale screen
     # percentages; discovery and saved rooms change the form's vertical offset.
