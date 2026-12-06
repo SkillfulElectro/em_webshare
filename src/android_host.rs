@@ -107,6 +107,10 @@ pub fn keyboard_field(field: Option<KeyboardField>, reopen: bool) {
     }
 }
 
+pub fn active_keyboard_field() -> Option<KeyboardField> {
+    KEYBOARD.lock().field
+}
+
 pub fn take_keyboard_events(id: egui::Id, ctx: &egui::Context) -> Vec<Event> {
     let mut keyboard = KEYBOARD.lock();
     if !keyboard.field.is_some_and(|field| field.id == id) {

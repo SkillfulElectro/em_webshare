@@ -117,6 +117,25 @@ fn record_keyboard_field(response: &egui::Response, password: bool, multiline: b
 }
 
 #[cfg(any(target_os = "android", test))]
+pub fn retain_keyboard_on_pointer_down(ctx: &egui::Context, active: Option<KeyboardField>) {
+    // egui drops focus on a press away from the old editor. The new editor
+    // may not take focus until release. Keep the current IME connection in
+    // that gap; the completed tap will switch fields or dismiss it.
+    let Some(field) = active else { return };
+    if ctx.input(|input| input.pointer.any_pressed() && input.pointer.any_down())
+        && ctx.memory(|memory| memory.focused().is_none())
+    {
+        if let Some(response) = ctx
+            .read_response(field.id)
+            .filter(|response| response.enabled())
+        {
+            response.request_focus();
+            record_keyboard_field(&response, field.password, field.multiline);
+        }
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
 pub fn release_focus_on_outside_press(ctx: &egui::Context) {
     if ctx.data_mut(|data| data.remove_temp::<bool>(keep_chat_keyboard_id())) == Some(true) {
         return;
@@ -153,9 +172,10 @@ pub fn release_focus_on_outside_press(ctx: &egui::Context) {
     if on_focused_field {
         ctx.memory_mut(|memory| memory.request_focus(focused));
     } else if !ctx.input(|input| input.pointer.any_pressed()) {
-        // The tap press is still down: egui has not moved focus yet. Wait for
-        // the release so a tap on another field is read as a switch, not a loss.
+        // The tap landed outside the editor. Clear the recorded field too,
+        // so it cannot be restored by the Android focus handoff.
         ctx.memory_mut(|memory| memory.surrender_focus(focused));
+        let _ = take_keyboard_field(ctx);
     }
     ctx.request_repaint();
 }
@@ -355,6 +375,7 @@ fn tapping_away_or_switching_fields_moves_keyboard_focus() {
     let mut touch_input = crate::touch_input::TouchInput::default();
     let mut first = String::new();
     let mut second = String::new();
+    let mut active = None;
     let mut frame = |mut events: Vec<Event>| {
         touch_input.prepare(&mut events);
         let cleanup = touch_input.needs_cleanup();
@@ -383,13 +404,14 @@ fn tapping_away_or_switching_fields_moves_keyboard_focus() {
                     );
                     rects = vec![(a.id, a.rect), (b.id, b.rect)];
                 });
+                retain_keyboard_on_pointer_down(ctx, active);
                 release_focus_on_outside_press(ctx);
             },
         );
-        let target = take_keyboard_field(&ctx)
+        active = take_keyboard_field(&ctx)
             .filter(|(field, _)| ctx.memory(|memory| memory.has_focus(field.id)))
-            .map(|(field, _)| field.id);
-        (target, rects)
+            .map(|(field, _)| field);
+        (active.map(|field| field.id), rects)
     };
     let gesture = |pos: egui::Pos2| {
         let touch = |phase| Event::Touch {
@@ -428,7 +450,7 @@ fn tapping_away_or_switching_fields_moves_keyboard_focus() {
     empty.y = empty.y.min(470.);
     assert!(!first_rect.union(second_rect).contains(empty));
     let (down, up) = gesture(empty);
-    frame(down);
+    assert_eq!(frame(down).0, Some(first_id));
     assert_eq!(frame(up).0, None);
     assert!(!ctx.memory(|memory| memory.has_focus(first_id)));
 
@@ -437,7 +459,8 @@ fn tapping_away_or_switching_fields_moves_keyboard_focus() {
     frame(down);
     assert_eq!(frame(up).0, Some(first_id));
     let (down, up) = gesture(second_rect.center());
-    frame(down);
+    assert_eq!(frame(down).0, Some(first_id));
+    assert_eq!(frame(vec![]).0, Some(first_id));
     assert_eq!(frame(up).0, Some(second_id));
     assert!(!ctx.memory(|memory| memory.has_focus(first_id)));
 

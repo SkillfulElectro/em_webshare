@@ -915,12 +915,17 @@ impl eframe::App for Dashboard {
         }
         #[cfg(target_os = "android")]
         {
+            widgets::retain_keyboard_on_pointer_down(
+                ctx,
+                crate::android_host::active_keyboard_field(),
+            );
             // Runs after layout: by now a press has already moved focus to the
             // field under the finger, so this only drops focus on a tap away.
             widgets::release_focus_on_outside_press(ctx);
             // Android hid the keyboard itself (Back or the keyboard's close
             // button): the field is no longer being edited.
             if crate::android_host::take_ime_closed() {
+                let _ = widgets::take_keyboard_field(ctx);
                 if let Some(id) = ctx.memory(|memory| memory.focused()) {
                     ctx.memory_mut(|memory| memory.surrender_focus(id));
                 }

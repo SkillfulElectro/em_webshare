@@ -159,6 +159,7 @@ public final class ShareActivity extends NativeActivity {
             keyboard.password = password;
             keyboard.multiline = multiline;
             if (activation == 0) {
+                keyboard.imeWasVisible = false;
                 keyboard.cancelShow();
                 keyboard.restartPending = false;
                 if (keyboard.getWindowToken() != null) {
@@ -198,6 +199,7 @@ public final class ShareActivity extends NativeActivity {
         long activation;
         boolean password, multiline;
         private boolean showPending, restartPending;
+        private boolean imeWasVisible;
         private int showRetries;
         private final Runnable showIme = this::showImeWhenFocused;
 
@@ -500,9 +502,14 @@ public final class ShareActivity extends NativeActivity {
             // The Back button and the keyboard's own close button hide the IME
             // without the app asking. egui still thinks the field has focus, so
             // the next tap would only reopen the stale editor.
-            if (!insets.isVisible(WindowInsets.Type.ime()) && keyboard != null
-                    && keyboard.activation != 0 && !keyboard.showPending) {
-                imeHiddenBySystem();
+            if (keyboard != null && keyboard.activation != 0) {
+                // Insets may still report hidden after a show request is
+                // accepted. Only a visible-to-hidden transition ends editing.
+                boolean imeVisible = insets.isVisible(WindowInsets.Type.ime());
+                if (keyboard.imeWasVisible && !imeVisible && !keyboard.showPending) {
+                    imeHiddenBySystem();
+                }
+                keyboard.imeWasVisible = imeVisible;
             }
             android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
                     | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
