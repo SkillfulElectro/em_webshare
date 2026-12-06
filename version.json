@@ -1,5 +1,5 @@
 {
-  "release": "1.0.4",
+  "release": "1.0.5",
   "prerelease": null,
-  "release_notes": "- The compact floating bar has icons for Files, Chat, Connect, and About, with a sliding highlight.\n- The About tab combines project information and links with update checks, release details, and update preferences.\n- The release downloads contain nine app ZIPs. The update feed lives at the repository root."
+  "release_notes": "- Chat has a taller, rounded message field, with an autosaving display name above the conversation.\n- The Android keyboard stays open after Send and when switching between room fields. Back still dismisses it.\n- Files and Connect have clearer labels and cleaner rows, and sponsor backgrounds are easier to see without losing text contrast."
 }
