@@ -1,5 +1,5 @@
 {
   "release": "1.0.4",
   "prerelease": null,
-  "release_notes": "- The compact floating tab bar now has icons above Files, Chat, Connect, and Updates. A rounded highlight slides between tabs, and the circled Info button sits beside the bar.\n- The update feed lives at the repository root, so the release downloads contain just the nine app ZIPs."
+  "release_notes": "- The compact floating bar has icons for Files, Chat, Connect, and About, with a sliding highlight.\n- The About tab combines project information and links with update checks, release details, and update preferences.\n- The release downloads contain nine app ZIPs. The update feed lives at the repository root."
 }
