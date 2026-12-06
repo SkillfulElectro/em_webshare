@@ -25,9 +25,9 @@ struct Feed {
 impl Feed {
     fn newest(self, repo: &str, previews: bool, current: &Version) -> Option<Release> {
         self.release
-            .into_iter()
             .filter(|v| v.pre.is_empty())
             .map(|version| (version, self.release_notes))
+            .into_iter()
             .chain(
                 self.prerelease
                     .filter(|v| previews && !v.pre.is_empty())
