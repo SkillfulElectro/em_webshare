@@ -1,5 +1,5 @@
 {
   "release": "1.0.5",
   "prerelease": null,
-  "release_notes": "- Chat has a taller, rounded message field, with an autosaving display name above the conversation.\n- The Android keyboard stays open after Send and when switching between room fields. Back still dismisses it.\n- Files and Connect have clearer labels and cleaner rows, and sponsor backgrounds are easier to see without losing text contrast."
+  "release_notes": "- Chat has a taller, rounded message field, with an autosaving display name above the conversation.\n- The Android keyboard stays open after Send and when switching between room fields. Back still dismisses it.\n- Files and Connect have clearer labels and cleaner rows, and sponsor backgrounds are easier to see without losing text contrast.\n- The sponsor sound and refresh buttons are smaller in the app and browser, with roomy touch targets on phones."
 }
