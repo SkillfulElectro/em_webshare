@@ -3,19 +3,37 @@
     android:height="108dp"
     android:viewportWidth="256"
     android:viewportHeight="256">
-    <!-- The folded link fits inside Android's adaptive icon safe circle. -->
-    <group android:pivotX="128" android:pivotY="128" android:scaleX="0.77" android:scaleY="0.77">
+    <!-- Keep the two peer nodes inside the adaptive icon's safe circle. -->
+    <group android:pivotX="128" android:pivotY="128" android:scaleX="0.74" android:scaleY="0.74">
         <path
-            android:fillColor="#85f1c6"
-            android:pathData="M47,82q-3,-6 4,-6h19q7,0 11,7l19,43 23,-43q4,-7 12,-7h17l-43,87q-5,10 -14,10t-14,-10Z"/>
+            android:strokeColor="#80efce"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M52 156h19l23-23h20"/>
         <path
-            android:fillColor="#c8ffe4"
-            android:pathData="M51,76h19q7,0 11,7l8,18l-35,-3l-7,-16q-3,-6 4,-6Z"/>
+            android:strokeColor="#ffbd93"
+            android:strokeWidth="12"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M204 100h-19l-23 23h-20"/>
         <path
-            android:fillColor="#8ebcff"
-            android:pathData="M144,115l16,27 25,-58q3,-8 12,-8h13q5,0 3,6l-36,81q-5,10 -14,10q-8,0 -13,-8l-17,-28Z"/>
+            android:fillColor="#80efce"
+            android:pathData="M38 156a14 14 0 1 0 28 0a14 14 0 1 0-28 0Z"/>
         <path
-            android:fillColor="#d1f5ff"
-            android:pathData="M197,76h13q5,0 3,6l-8,18l-28,3l8,-19q3,-8 12,-8Z"/>
+            android:fillColor="#ffbd93"
+            android:pathData="M190 100a14 14 0 1 0 28 0a14 14 0 1 0-28 0Z"/>
+        <path
+            android:fillColor="#d4c5ff"
+            android:pathData="M96 56h37v30q0 11 11 11h26v81q0 12-12 12H96q-12 0-12-12V68q0-12 12-12Z"/>
+        <path
+            android:fillColor="#e2d0ff"
+            android:pathData="M143 57l26 30h-23q-3 0-3-3Z"/>
+        <path
+            android:strokeColor="#5b4b91"
+            android:strokeWidth="10"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M91 136l3-3h21M163 122l-1 1h-20"/>
     </group>
 </vector>
