@@ -1,20 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="504" height="189" viewBox="0 0 504 189">
+  <title>EMWebShare connects devices</title>
   <defs>
     <pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
-      <circle cx="9" cy="9" r="1" fill="#416067"/>
+      <circle cx="9" cy="9" r="1" fill="#425971"/>
     </pattern>
     <linearGradient id="backdrop" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#1e3337"/>
-      <stop offset="1" stop-color="#142528"/>
+      <stop stop-color="#192c3a"/>
+      <stop offset="1" stop-color="#131d31"/>
     </linearGradient>
   </defs>
   <rect width="504" height="189" rx="16" fill="url(#backdrop)"/>
-  <rect width="504" height="189" rx="16" fill="url(#grid)" opacity=".65"/>
-  <g fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
-    <path stroke="#a3f5bf" d="M106 99h39l24-22h33M302 113h39l23-20h35"/>
-    <path stroke="#9de9fa" d="M38 117h75M50 104V78a5 5 0 0 1 5-5h47a5 5 0 0 1 5 5v26z"/>
-    <rect x="399" y="62" width="36" height="65" rx="7" stroke="#9de9fa"/>
-    <path stroke="#9de9fa" d="M413 118h8"/>
+  <rect width="504" height="189" rx="16" fill="url(#grid)" opacity=".6"/>
+  <g fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#73e7bf" d="M108 95h39l25-20h28"/>
+    <path stroke="#8bb8ff" d="M304 115h30l25-20h40"/>
+    <path stroke="#abf5dc" d="M38 115h76M49 101V74q0-5 5-5h49q5 0 5 5v27Z"/>
+    <rect x="399" y="60" width="38" height="69" rx="8" stroke="#ace0ff"/>
+    <path stroke="#ace0ff" d="M414 119h8"/>
   </g>
-  <image href="emwebshare.svg" x="188" y="30" width="128" height="128"/>
+  <circle cx="147" cy="95" r="6" fill="#abf5dc"/>
+  <circle cx="359" cy="95" r="6" fill="#ace0ff"/>
+  <image href="emwebshare.svg" x="183" y="25" width="138" height="138"/>
 </svg>
