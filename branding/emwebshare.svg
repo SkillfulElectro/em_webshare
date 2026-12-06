@@ -1,12 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <title>EMWebShare</title>
   <desc>Two shapes pass around each other, leaving a wave of open space between them.</desc>
+  <!-- Surface, line, primary, and focus colors from web/theme.css. -->
   <rect x="8" y="8" width="240" height="240" rx="58"
-        fill="#1b1829" stroke="#413758" stroke-width="2"/>
+        fill="#192226" stroke="#36464a" stroke-width="2"/>
   <g transform="translate(128 128) scale(.82) translate(-128 -128)">
-    <path fill="#8268fa"
+    <path fill="#91ebae"
           d="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
-    <path fill="#ffab4e" transform="rotate(180 128 128)"
+    <path fill="#94dbea" transform="rotate(180 128 128)"
           d="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
   </g>
 </svg>

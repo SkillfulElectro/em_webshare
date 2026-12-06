@@ -2,24 +2,24 @@
   <title>EMWebShare sponsor artwork</title>
   <defs>
     <linearGradient id="backdrop" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#211b35"/>
-      <stop offset="1" stop-color="#191620"/>
+      <stop stop-color="#192226"/>
+      <stop offset="1" stop-color="#101619"/>
     </linearGradient>
-    <linearGradient id="violet">
-      <stop stop-color="#8268fa" stop-opacity="0"/>
-      <stop offset="1" stop-color="#8268fa" stop-opacity=".6"/>
+    <linearGradient id="mint">
+      <stop stop-color="#91ebae" stop-opacity="0"/>
+      <stop offset="1" stop-color="#91ebae" stop-opacity=".6"/>
     </linearGradient>
-    <linearGradient id="amber">
-      <stop stop-color="#ffab4e" stop-opacity=".54"/>
-      <stop offset="1" stop-color="#ffab4e" stop-opacity="0"/>
+    <linearGradient id="cyan">
+      <stop stop-color="#94dbea" stop-opacity=".54"/>
+      <stop offset="1" stop-color="#94dbea" stop-opacity="0"/>
     </linearGradient>
   </defs>
   <rect width="504" height="189" rx="16" fill="url(#backdrop)"/>
   <g fill="none" stroke-linecap="round">
-    <path stroke="url(#violet)" stroke-width="9" d="M12 148C72 149 98 128 121 93C137 69 153 57 175 56"/>
-    <path stroke="url(#violet)" stroke-width="2" d="M22 170C92 168 121 145 145 108C152 97 160 88 169 83"/>
-    <path stroke="url(#amber)" stroke-width="9" d="M329 133C351 132 367 120 383 96C406 61 432 40 492 41"/>
-    <path stroke="url(#amber)" stroke-width="2" d="M335 106C344 101 352 92 359 81C383 44 412 21 482 19"/>
+    <path stroke="url(#mint)" stroke-width="9" d="M12 148C72 149 98 128 121 93C137 69 153 57 175 56"/>
+    <path stroke="url(#mint)" stroke-width="2" d="M22 170C92 168 121 145 145 108C152 97 160 88 169 83"/>
+    <path stroke="url(#cyan)" stroke-width="9" d="M329 133C351 132 367 120 383 96C406 61 432 40 492 41"/>
+    <path stroke="url(#cyan)" stroke-width="2" d="M335 106C344 101 352 92 359 81C383 44 412 21 482 19"/>
   </g>
   <image href="emwebshare.svg" x="166" y="8.5" width="172" height="172"/>
 </svg>

@@ -6,11 +6,11 @@
     <!-- Keep the outer tips inside the adaptive icon's safe circle. -->
     <group android:pivotX="128" android:pivotY="128" android:scaleX="0.64" android:scaleY="0.64">
         <path
-            android:fillColor="#8268fa"
+            android:fillColor="#91ebae"
             android:pathData="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
         <group android:pivotX="128" android:pivotY="128" android:rotation="180">
             <path
-                android:fillColor="#ffab4e"
+                android:fillColor="#94dbea"
                 android:pathData="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
         </group>
     </group>
