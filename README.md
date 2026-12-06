@@ -61,7 +61,7 @@ In [Build all platforms](https://github.com/SkillfulElectro/em_webshare/actions/
 
 Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare-<platform>-<architecture>-v<version>.zip`. Extract the executable, macOS app or APK before opening it. Android, macOS, and Windows use their platform signing steps; ZIPs do not include `.asc` files or separate signing keys.
 
-After all nine builds pass, the Publish job creates the tagged release with nine ZIPs. It then updates the repository-root [`version.json`](version.json) on the default branch. This is the live feed the app reads for updates. The feed tracks the highest stable and prerelease versions and their optional release-note summaries independently; an empty channel is `null`. The Publish job requests `contents: write` for its `GITHUB_TOKEN`. Repository and branch rules must allow it to create the release and push the feed update.
+After all nine builds pass, the Publish job creates the tagged release. Publishing an existing version stages and verifies the replacement ZIPs before swapping them into the same release and pointing its tag at the new build. Use a new version if the app needs to notify existing installs. The job verifies uploads from GitHub's asset checksums and then updates the root [`version.json`](version.json) on the default branch. The feed tracks the highest stable and prerelease versions independently; an empty channel is `null`. The Publish job needs `contents: write` and repository rules that allow tag and feed updates.
 
 The workflow reads these repository secrets:
 

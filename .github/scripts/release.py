@@ -1,8 +1,18 @@
+import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from zipfile import ZipFile
+
+
+PACKAGES = (
+    'Linux-x64', 'Windows-x64', 'macOS-arm64', 'macOS-x64',
+    'Android-arm64-v8a', 'Android-armeabi-v7a', 'Android-x86', 'Android-x86_64', 'Android-universal',
+)
 
 
 def version_key(value):
@@ -14,6 +24,155 @@ def version_key(value):
     return (int(major), int(minor), int(patch), {None: 3, 'rc': 2, 'beta': 1, 'alpha': 0}[stage], int(revision or 0))
 
 
+def output(*args):
+    return subprocess.check_output(args, text=True)
+
+
+def api(path, method='GET', *fields):
+    return output('gh', 'api', path, '--method', method, *fields)
+
+
+def point_tag_at_build(tag, revision):
+    ref = f'refs/tags/{tag}'
+    peeled = f'{ref}^{{}}'
+    refs = {name: sha for sha, name in (line.split() for line in
+            output('git', 'ls-remote', 'origin', ref, peeled).splitlines())}
+    old = refs.get(ref)
+    if old and refs.get(peeled, old) != revision:
+        # Only move this tag, and only if it still points where we inspected it.
+        subprocess.run(['git', 'fetch', '--no-tags', '--depth=1', 'origin', revision], check=True)
+        subprocess.run(['git', 'push', f'--force-with-lease={ref}:{old}', 'origin',
+                        f'{revision}:{ref}'], check=True)
+
+
+def matching_asset(asset, expected):
+    return bool(asset and asset['state'] == 'uploaded'
+                and (asset['size'], asset.get('digest')) == expected)
+
+
+def publish(version, preview, notes):
+    repo = os.environ['GITHUB_REPOSITORY']
+    revision = os.environ['GITHUB_SHA']
+    tag = f'v{version}'
+    release_api = f'repos/{repo}/releases'
+    archives = {path.name: path for path in Path('dist').glob('*.zip')}
+    if archives.keys() != {f'EMWebShare-{package}-{tag}.zip' for package in PACKAGES}:
+        raise ValueError('Expected exactly nine app ZIPs')
+
+    expected = {}
+    for name, path in sorted(archives.items()):
+        with ZipFile(path) as archive:
+            bad = archive.testzip()
+            if bad is not None:
+                raise ValueError(f'{name}: ZIP integrity check failed for {bad}')
+        with path.open('rb') as file:
+            digest = hashlib.file_digest(file, 'sha256').hexdigest()
+        expected[name] = (path.stat().st_size, f'sha256:{digest}')
+
+    matches = api(f'{release_api}?per_page=100', 'GET', '--paginate', '--jq',
+                  f'.[] | select(.tag_name == "{tag}")').strip()
+    existing = json.loads(matches) if matches else None
+    source = f'[Source code for this release](https://github.com/{repo}/tree/{revision})'
+    release_args = ['--repo', repo]
+    if existing is None:
+        point_tag_at_build(tag, revision)
+        flags = ['--prerelease'] if preview else []
+        stable = json.loads(Path('version.json').read_text(encoding='utf-8'))['release']
+        if preview or (stable and version_key(version) < version_key(stable)):
+            flags.append('--latest=false')
+        body = '\n\n'.join(filter(None, (notes, source)))
+        subprocess.run(['gh', 'release', 'create', tag, *map(str, archives.values()),
+                        *release_args, '--target', revision, '--title', f'EMWebShare {tag}',
+                        '--generate-notes', '--notes', body, *flags], check=True)
+        release = json.loads(api(f'{release_api}/tags/{tag}'))
+        release_id = release['id']
+    else:
+        if existing['draft'] or existing['prerelease'] != preview or existing.get('immutable'):
+            raise ValueError(f'{tag} is a draft, immutable, or on a different release channel')
+        release_id = existing['id']
+        refresh_assets(tag, revision, release_api, release_id, release_args, archives, expected)
+
+        old_body = existing.get('body') or ''
+        marker = re.search(r'^\[Source code for this release\]\([^\n]*\)$', old_body, re.MULTILINE)
+        if marker:
+            intro = notes or old_body[:marker.start()].strip()
+            changelog = old_body[marker.end():].strip()
+        else:
+            intro, changelog = notes, old_body.strip()
+        body = '\n\n'.join(filter(None, (intro, source, changelog)))
+        if body != old_body:
+            api(f'{release_api}/{release_id}', 'PATCH', '-f', f'body={body}')
+
+    assets = release_assets(release_api, release_id)
+    if assets.keys() != expected.keys() or not all(
+            matching_asset(assets[name], value) for name, value in expected.items()):
+        raise ValueError(f'{tag}: GitHub does not have the expected nine ZIPs and checksums')
+    print(f'Published {tag}: verified nine app ZIPs against GitHub asset metadata.')
+
+
+def release_assets(release_api, release_id):
+    result = api(f'{release_api}/{release_id}/assets?per_page=100', 'GET', '--paginate', '--jq', '.[]')
+    assets = (json.loads(line) for line in result.splitlines())
+    return {asset['name']: asset for asset in assets}
+
+
+def refresh_assets(tag, revision, release_api, release_id, release_args, archives, expected):
+    assets = release_assets(release_api, release_id)
+    staged = {}
+    pending_uploads = []
+    # Keep the current ZIPs available until every replacement has been uploaded and checked.
+    with tempfile.TemporaryDirectory(dir='dist') as directory:
+        for name, value in expected.items():
+            if matching_asset(assets.get(name), value):
+                continue
+            staging_name = f'{Path(name).stem}-staged-{value[1].removeprefix("sha256:")}.zip'
+            staged[name] = staging_name
+            if matching_asset(assets.get(staging_name), value):
+                continue
+            if staging_name in assets:
+                api(f'{release_api}/assets/{assets[staging_name]["id"]}', 'DELETE')
+            path = Path(directory, staging_name)
+            os.link(archives[name], path)
+            pending_uploads.append(str(path))
+        if pending_uploads:
+            subprocess.run(['gh', 'release', 'upload', tag, *pending_uploads, *release_args], check=True)
+
+    assets = release_assets(release_api, release_id)
+    for name, staging_name in staged.items():
+        if not matching_asset(assets.get(staging_name), expected[name]):
+            raise ValueError(f'Staged upload did not match: {name}')
+
+    def rename(asset_id, name):
+        api(f'{release_api}/assets/{asset_id}', 'PATCH', '-f', f'name={name}')
+
+    undo = []
+    try:
+        for name, staging_name in staged.items():
+            if name in assets:
+                # Keep earlier assets available for rollback until the new set verifies.
+                asset_id = assets[name]['id']
+                rename(asset_id, f'{Path(name).stem}-replaced-{asset_id}.zip')
+                undo.append((asset_id, name))
+            asset_id = assets[staging_name]['id']
+            rename(asset_id, name)
+            undo.append((asset_id, staging_name))
+
+        assets = release_assets(release_api, release_id)
+        if not all(matching_asset(assets.get(name), value) for name, value in expected.items()):
+            raise ValueError(f'{tag}: replacement ZIPs did not verify')
+        point_tag_at_build(tag, revision)
+    except (subprocess.CalledProcessError, ValueError):
+        for asset_id, previous in reversed(undo):
+            try:
+                rename(asset_id, previous)
+            except subprocess.CalledProcessError:
+                print(f'Could not restore asset {asset_id} to {previous}', file=sys.stderr)
+        raise
+
+    for name in assets.keys() - expected.keys():
+        api(f'{release_api}/assets/{assets[name]["id"]}', 'DELETE')
+
+
 def main():
     version = os.environ['RELEASE_VERSION']
     preview = os.environ['PREVIEW'] == 'true'
@@ -22,19 +181,25 @@ def main():
     version_key(version)
     if preview != ('-' in version):
         raise ValueError('Enable Prerelease when using a preview suffix')
-    if sys.argv[1] == 'prepare':
+    action = sys.argv[1]
+    if action == 'prepare':
         with open(os.environ['GITHUB_OUTPUT'], 'a') as outputs:
             print(f'version={version}', file=outputs)
         return
+    notes = os.environ.get('RELEASE_NOTES', '').strip()
+    if action == 'publish':
+        publish(version, preview, notes)
+        return
+    if action != 'update':
+        raise ValueError(f'Unknown release command: {action}')
     path = Path('version.json')
     feed = json.loads(path.read_text(encoding='utf-8'))
     channel = 'prerelease' if preview else 'release'
     previous = feed[channel]
-    if previous is None or version_key(version) > version_key(previous):
+    if previous is None or version_key(version) > version_key(previous) or (version == previous and notes):
         feed[channel] = version
         # Keep both channel summaries within the app's 16 KiB feed limit.
         # The GitHub release itself still gets the full notes.
-        notes = os.environ.get('RELEASE_NOTES', '').strip()
         if len(notes) > 1200:
             notes = notes[:1199].rstrip() + '…'
         notes_key = channel + '_notes'

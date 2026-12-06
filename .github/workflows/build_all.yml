@@ -13,7 +13,7 @@ on:
         default: false
         type: boolean
       publish:
-        description: Publish the release and update the root version.json feed
+        description: Publish or refresh the release tag and update the root version.json feed
         default: false
         type: boolean
       release_notes:
@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  # Supersede CI on the same ref. A tagged release must finish updating its feed.
+  # Supersede CI on the same ref. Publication is serialized in the Publish job.
   group: ${{ github.workflow }}-${{ inputs.publish && github.run_id || github.ref }}
   cancel-in-progress: ${{ !inputs.publish }}
 
@@ -300,49 +300,32 @@ jobs:
       BRANCH: ${{ github.event.repository.default_branch }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Check out release tooling from the build revision
+        uses: actions/checkout@v6
+        with:
+          path: .release-source
+          persist-credentials: false
       - name: Check out release feed
         uses: actions/checkout@v6
         with:
           ref: ${{ github.event.repository.default_branch }}
+          path: .release-feed
       - name: Collect release artifacts
         uses: actions/download-artifact@v8
-        with: {path: dist, merge-multiple: true, skip-decompress: true}
+        with: {path: .release-feed/dist, merge-multiple: true, skip-decompress: true}
       - name: Publish tagged binaries
-        shell: bash
+        working-directory: .release-feed
         env:
           RELEASE_NOTES: ${{ inputs.release_notes }}
-        run: |
-          set -eu
-          archives=(dist/*.zip)
-          packages=(Linux-x64 Windows-x64 macOS-arm64 macOS-x64 Android-{arm64-v8a,armeabi-v7a,x86,x86_64,universal})
-          [[ ${#archives[@]} == ${#packages[@]} ]] || { echo 'Expected nine app ZIPs'; exit 1; }
-          for package in "${packages[@]}"; do unzip -tq "dist/EMWebShare-$package-v$RELEASE_VERSION.zip"; done
-          tag="v$RELEASE_VERSION"
-          flags=()
-          if [[ "$PREVIEW" == true ]]; then flags+=(--prerelease --latest=false); fi
-          if gh release view "$tag" >/dev/null 2>&1; then
-            git fetch origin "refs/tags/$tag:refs/tags/$tag"
-            [[ "$(git rev-list -n 1 "$tag")" == "$GITHUB_SHA" ]] || { echo 'Tag belongs to another build'; exit 1; }
-            [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == false ]]
-            [[ "$(gh release view "$tag" --json isPrerelease --jq .isPrerelease)" == "$PREVIEW" ]]
-            gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/release-assets"
-            for file in "${archives[@]}"; do grep -Fqx "${file##*/}" "$RUNNER_TEMP/release-assets"; done
-          else
-            notes="[Source code for this release](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA)"
-            if [[ -n "$RELEASE_NOTES" ]]; then
-              printf -v notes '%s\n\n%s' "$RELEASE_NOTES" "$notes"
-            fi
-            gh release create "$tag" "${archives[@]}" \
-              --target "$GITHUB_SHA" --title "EMWebShare $tag" --generate-notes \
-              --notes "$notes" "${flags[@]}"
-          fi
+        run: python3 ../.release-source/.github/scripts/release.py publish
       - name: Update the live feed on the default branch
         shell: bash
+        working-directory: .release-feed
         env:
           RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           set -eu
-          python3 .github/scripts/release.py update
+          python3 ../.release-source/.github/scripts/release.py update
           if ! git diff --quiet -- version.json; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

@@ -473,10 +473,11 @@ impl Sponsors {
 
         let width = ui.available_width();
         let narrow = width < 380.;
+        // Keep a generous touch target around the smaller painted tile.
         let control = if cfg!(target_os = "android") {
-            48.
+            44.
         } else {
-            36.
+            32.
         };
         let stacked = width < 300.;
         let pad = 8.;
@@ -593,8 +594,21 @@ impl Sponsors {
             ),
         );
         let ready = self.feed.is_none();
-        crate::widgets::paint_icon_button(ui, sound_rect, &sound, Icon::Speaker(on), ready);
-        crate::widgets::paint_icon_button(ui, refresh_rect, &refresh, Icon::Refresh, ready);
+        let inset = (control - 28.) / 2.;
+        crate::widgets::paint_icon_button(
+            ui,
+            sound_rect.shrink(inset),
+            &sound,
+            Icon::Speaker(on),
+            ready,
+        );
+        crate::widgets::paint_icon_button(
+            ui,
+            refresh_rect.shrink(inset),
+            &refresh,
+            Icon::Refresh,
+            ready,
+        );
 
         let text_width = (sound_rect.left() - 8. - text_left).max(24.);
         let message_rows = if narrow { 2 } else { 1 };
