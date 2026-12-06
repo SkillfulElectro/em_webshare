@@ -60,4 +60,17 @@ In the native app, **Updates** shows the installed version, a manual check, and 
 
 ## License and trademarks
 
-The software is available under the [MIT License](LICENSE). See the [trademark notice](TRADEMARKS.md) for use of the EMWebShare name and logos.
+The software is available under the [GNU Affero General Public License v3.0](LICENSE). The app's **Info** page includes an offline copy of the license and a source code link. See the [trademark notice](TRADEMARKS.md) for use of the EMWebShare name and logos.
+
+## Support EMWebShare
+
+Open **Info** in the app or browser room for shortcuts to GitHub and this section.
+
+- **Star the project:** Open [EMWebShare on GitHub](https://github.com/SkillfulElectro/em_webshare) and click **Star**.
+- **Donate (optional):** Send **Gram (GRAM)** on **The Open Network (TON)** to this address:
+
+  ```text
+  UQAz9mcfJ5qlba97SPbrCw-Yt8OhhT58yG9PzARyu1Muz0jV
+  ```
+
+- **Sponsor the project:** Read the [sponsor policy](SPONSOR_POLICY.md) and contact [@mronoob on Telegram](https://t.me/mronoob) about a placement.

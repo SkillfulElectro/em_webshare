@@ -702,6 +702,9 @@ function appendChatMessages(messages) {
 }
 
 document.addEventListener('DOMContentLoaded', function () {
+    document.getElementById('project-info-button').onclick = function () {
+        document.getElementById('project-info').showModal();
+    };
     fetch('/cert.crt', { method: 'HEAD' })
         .then(function (r) {
             if (r.ok) document.getElementById('cert-download-link').hidden = false;

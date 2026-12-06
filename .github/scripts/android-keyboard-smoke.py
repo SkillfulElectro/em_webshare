@@ -223,7 +223,7 @@ def main(apk):
     width, height = max(width, physical[0]), max(height, physical[1])
     print(f"screen {width}x{height}", flush=True)
 
-    # The tab bar reads Files, Chat, Connect, Updates.
+    # Connect is the middle tab: Files, Chat, Connect, Updates, Info.
     tap_fraction(width, height, 0.5, 0.952, "Connect tab")
     time.sleep(1.5)
     screenshot("connect")

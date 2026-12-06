@@ -10,7 +10,7 @@ use axum::{
     middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive, Sse},
-        IntoResponse, Response,
+        IntoResponse, Redirect, Response,
     },
     routing::{get, post},
     Extension, Json, Router,
@@ -357,6 +357,10 @@ fn routes(api: Api) -> Router {
         );
     }
     app.route("/api/login", post(login).layer(DefaultBodyLimit::max(4096)))
+        .route(
+            "/source",
+            get(|| async { Redirect::temporary(&crate::source_url()) }),
+        )
         .route(
             "/sponsor.png",
             get(|| async {

@@ -24,6 +24,16 @@ mod widgets;
 
 use std::path::PathBuf;
 
+pub(crate) const PROJECT_URL: &str = "https://github.com/SkillfulElectro/em_webshare";
+
+pub(crate) fn source_url() -> String {
+    match (option_env!("EMWS_REPOSITORY"), option_env!("GITHUB_SHA")) {
+        (Some(repo), Some(revision)) => format!("https://github.com/{repo}/tree/{revision}"),
+        (Some(repo), None) => format!("https://github.com/{repo}"),
+        (None, _) => PROJECT_URL.to_owned(),
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 fn icon() -> eframe::egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../branding/emwebshare.png"))

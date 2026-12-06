@@ -1,6 +1,6 @@
 # EMWebShare trademark notice
 
-The **EMWebShare** name and the project's official logos and app icons are brand marks of the EMWebShare project maintained at [SkillfulElectro/em_webshare](https://github.com/SkillfulElectro/em_webshare). The [MIT License](LICENSE) governs the software and does not grant permission to use these marks to brand a different product or imply official status, affiliation, or endorsement.
+The **EMWebShare** name and the project's official logos and app icons are brand marks of the EMWebShare project maintained at [SkillfulElectro/em_webshare](https://github.com/SkillfulElectro/em_webshare). The [GNU Affero General Public License v3.0](LICENSE) governs the software and does not grant permission to use these marks to brand a different product or imply official status, affiliation, or endorsement.
 
 You may use the name to refer accurately to the project, including in documentation, reviews, and compatibility statements. You may also redistribute unmodified official builds with their original branding intact, as long as you do not imply that you are the project or that it endorses you.
 

@@ -105,8 +105,6 @@ def main():
             if signature.is_file():
                 archive.write(signature, 'emwebshare.asc')
             archive.write('branding/emwebshare.png', 'emwebshare.png')
-        archive.write('LICENSE')
-        archive.write('TRADEMARKS.md')
     print(output)
 
 

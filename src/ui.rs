@@ -13,6 +13,32 @@ use std::{
 
 type Sharing = (Running, mpsc::Receiver<anyhow::Result<()>>);
 
+const SUPPORT_URL: &str = "https://github.com/SkillfulElectro/em_webshare#support-emwebshare";
+
+fn project_info(ui: &mut egui::Ui) {
+    ui.heading("About EMWebShare");
+    ui.weak("Share files and chat over a local network.");
+    ui.weak(format!("Version {}", crate::updates::VERSION));
+    ui.separator();
+    ui.label("If EMWebShare is useful to you, give it a star on GitHub.");
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Star on GitHub").clicked() {
+            ui.ctx()
+                .open_url(egui::OpenUrl::new_tab(crate::PROJECT_URL));
+        }
+        if ui.button("Donate or sponsor").clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(SUPPORT_URL));
+        }
+        if ui.button("Source code").clicked() {
+            ui.ctx()
+                .open_url(egui::OpenUrl::new_tab(crate::source_url()));
+        }
+    });
+    ui.collapsing("License (AGPLv3)", |ui| {
+        ui.add(egui::Label::new(include_str!("../LICENSE")).wrap());
+    });
+}
+
 fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
     ui.collapsing("SHA-256 fingerprint", |ui| {
         if let Ok(fingerprint) = crate::tls::fingerprint(pem) {
@@ -658,6 +684,7 @@ impl eframe::App for Dashboard {
                 ("Chat", *tab == 1, false),
                 ("Connect", *tab == 3, false),
                 ("Updates", *tab == 2, update_available),
+                ("Info", *tab == 4, false),
             ];
             let clicked = if vertical {
                 let mut clicked = None;
@@ -673,7 +700,7 @@ impl eframe::App for Dashboard {
                 widgets::segmented(ui, "tabs", &items, 48.)
             };
             if let Some(index) = clicked {
-                *tab = [0, 1, 3, 2][index];
+                *tab = [0, 1, 3, 2, 4][index];
             }
         };
         #[cfg(not(target_os = "android"))]
@@ -789,10 +816,15 @@ impl eframe::App for Dashboard {
                                                         &self.docs.room,
                                                     );
                                                 });
-                                            } else {
+                                            } else if current_tab == 2 {
                                                 card().show(ui, |ui| {
                                                     ui.set_min_width(ui.available_width());
                                                     self.updates(ui);
+                                                });
+                                            } else {
+                                                card().show(ui, |ui| {
+                                                    ui.set_min_width(ui.available_width());
+                                                    project_info(ui);
                                                 });
                                             }
                                         });

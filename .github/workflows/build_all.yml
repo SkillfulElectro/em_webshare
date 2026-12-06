@@ -337,7 +337,8 @@ jobs:
             for file in "${archives[@]}" "${signatures[@]}"; do grep -Fqx "${file##*/}" "$RUNNER_TEMP/release-assets"; done
           else
             gh release create "$tag" "${archives[@]}" "${signatures[@]}" \
-              --target "$GITHUB_SHA" --title "EMWebShare $tag" --generate-notes "${flags[@]}"
+              --target "$GITHUB_SHA" --title "EMWebShare $tag" --generate-notes \
+              --notes "Corresponding source: https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" "${flags[@]}"
           fi
           python3 .github/scripts/release.py update
           if ! git diff --quiet -- version.json; then
