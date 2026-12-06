@@ -55,6 +55,27 @@ def word_center(word):
             int(word["top"]) + int(word["height"]) // 2)
 
 
+def about_close_button(png):
+    """Find Close in the lower half of the centered About dialog."""
+    if not any(word["text"].lower() == "about" for word in words(png)):
+        return None
+    image = Image.open(io.BytesIO(png)).convert("L")
+    width, height = image.size
+    top = height // 2
+    crop = image.crop((0, top, width, height * 7 // 8))
+    scale = 3
+    enlarged = crop.resize((width * scale, crop.height * scale), Image.Resampling.BICUBIC)
+    # Suppress the button outlines and fill: sparse OCR skips the label
+    # inside the focused button when it sees the original screenshot.
+    buffer = io.BytesIO()
+    enlarged.point(lambda level: 0 if level >= 130 else 255).save(buffer, format="PNG")
+    for word in words(buffer.getvalue()):
+        if word["text"].lower() == "close":
+            x, y = word_center(word)
+            return x // scale, top + y // scale
+    return None
+
+
 def connect_button(png):
     """Find the green primary button in the lower-left of the Connect form.
     Require a button-sized fill so a clipped edge or navigation accent does
@@ -238,10 +259,10 @@ def main(apk):
     adb("shell", "input", "tap", str(int(width * 0.94)), str(nav_y))
     for _ in range(5):
         time.sleep(0.5)
-        about_words = words(screenshot("about"))
-        close = next((word for word in about_words if word["text"].lower() == "close"), None)
-        if close and any(word["text"].lower() == "about" for word in about_words):
-            x, y = word_center(close)
+        close = about_close_button(screenshot("about"))
+        if close is not None:
+            x, y = close
+            print(f"tap About Close at {x},{y}", flush=True)
             adb("shell", "input", "tap", str(x), str(y))
             break
     else:
