@@ -58,7 +58,7 @@ pub fn desktop() -> eframe::Result<()> {
         eframe::NativeOptions {
             viewport: eframe::egui::ViewportBuilder::default()
                 .with_icon(icon())
-                .with_inner_size([780., 680.])
+                .with_inner_size([1056., 680.])
                 .with_min_inner_size([320., 420.])
                 // The app paints its own title bar in the UI colors, so the
                 // window looks the same on Linux, macOS and Windows.

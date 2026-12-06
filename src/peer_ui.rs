@@ -140,8 +140,9 @@ impl Connections {
 
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
         egui::Frame::new()
-            .fill(crate::widgets::SURFACE)
-            .inner_margin(egui::Margin::symmetric(10, 4))
+            .fill(widgets::CANVAS)
+            .stroke(egui::Stroke::new(1., widgets::LINE))
+            .inner_margin(egui::Margin::same(5))
             .corner_radius(12)
             .show(ui, |ui| {
                 egui::ScrollArea::horizontal()
@@ -151,49 +152,70 @@ impl Connections {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.;
+                            let room_height = ui.spacing().interact_size.y;
                             for (index, session) in self.sessions.iter().enumerate() {
                                 let label = if !session.address.is_empty() {
                                     session.address.as_str()
                                 } else {
                                     "New host"
                                 };
-                                ui.selectable_value(
-                                    &mut self.active,
-                                    index,
-                                    format!("Room {}", index + 1),
-                                )
-                                .on_hover_text(label);
+                                let selected = self.active == index;
+                                let title = egui::RichText::new(format!("Room {}", index + 1))
+                                    .color(if selected {
+                                        widgets::PRIMARY
+                                    } else {
+                                        widgets::INK
+                                    });
+                                if ui
+                                    .add(
+                                        egui::Button::new(title)
+                                            .selected(selected)
+                                            .min_size(egui::vec2(84., room_height))
+                                            .corner_radius(9),
+                                    )
+                                    .on_hover_text(label)
+                                    .clicked()
+                                {
+                                    self.active = index;
+                                }
                             }
-                            if ui.button("+ Connection").clicked() {
+                            if ui
+                                .add(egui::Button::new("+ Connection").corner_radius(9))
+                                .clicked()
+                            {
                                 self.active = self.sessions.len();
                                 self.sessions.push(Connection::default());
                             }
                         });
                     });
             });
-        ui.add_space(10.);
         // Keep saved-room actions after the connection form so their changing
         // height never moves the focused field during a network poll.
         let session = &mut self.sessions[self.active];
         let id = *session.ui_id.get_or_insert_with(uuid::Uuid::new_v4);
-        ui.push_id(id, |ui| session.show(ui, rt, room, &self.saved));
-        if self.sessions[self.active].peer.is_none()
-            && self.sessions[self.active].pending.is_none()
-            && !self.saved.is_empty()
+        widgets::panel(ui, |ui| {
+            ui.push_id(id, |ui| session.show(ui, rt, room, &self.saved));
+        });
+        if self.sessions[self.active].peer.is_none() && self.sessions[self.active].pending.is_none()
         {
             let mut open = None;
             let mut forget = None;
-            ui.collapsing("Saved rooms", |ui| {
-                for (index, saved) in self.saved.iter().enumerate() {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button(&saved.address).clicked() {
-                            open = Some(saved.clone());
-                        }
-                        if ui.button("Forget").clicked() {
-                            forget = Some(index);
-                        }
-                    });
-                }
+            widgets::panel(ui, |ui| {
+                ui.collapsing("Saved rooms", |ui| {
+                    if self.saved.is_empty() {
+                        ui.weak("Rooms you join will appear here.");
+                    }
+                    for (index, saved) in self.saved.iter().enumerate() {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(&saved.address).clicked() {
+                                open = Some(saved.clone());
+                            }
+                            if ui.button("Forget").clicked() {
+                                forget = Some(index);
+                            }
+                        });
+                    }
+                });
             });
             if let Some(index) = forget {
                 let mut rooms = self.saved.clone();
@@ -230,7 +252,8 @@ impl Connections {
         let mut chosen = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.;
-            ui.label("Nearby");
+            ui.spacing_mut().interact_size.y = 40.;
+            ui.label(egui::RichText::new("Nearby").strong());
             let Some(hosts) = hosts else {
                 ui.weak("Discovery unavailable");
                 return;
@@ -390,7 +413,9 @@ impl Connection {
     }
 
     fn join_form(&mut self, ui: &mut egui::Ui, rt: &Runtime, saved: &[SavedRoom]) {
-        ui.colored_label(widgets::MUTED, "Room address");
+        let rhythm = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = 7.;
+        let address_label = ui.colored_label(widgets::MUTED, "Room address");
         if widgets::text_field(
             ui,
             "peer-address",
@@ -399,12 +424,13 @@ impl Connection {
                 .desired_width(ui.available_width()),
             false,
         )
+        .labelled_by(address_label.id)
         .changed()
         {
             self.allow_plaintext = false;
             self.offered = None;
         }
-        ui.colored_label(widgets::MUTED, "Room password · optional");
+        let password_label = ui.colored_label(widgets::MUTED, "Room password · optional");
         widgets::text_field(
             ui,
             "peer-password",
@@ -412,7 +438,9 @@ impl Connection {
                 .password(true)
                 .desired_width(ui.available_width()),
             true,
-        );
+        )
+        .labelled_by(password_label.id);
+        ui.spacing_mut().item_spacing.y = rhythm;
         egui::CollapsingHeader::new("Host certificate")
             .open(std::mem::take(&mut self.needs_ca).then_some(true))
             .show(ui, |ui| {
@@ -436,7 +464,7 @@ impl Connection {
         {
             self.allow_plaintext = false;
         } else {
-            crate::widgets::switch(ui, &mut self.allow_plaintext, "Allow plain HTTP");
+            widgets::setting_row(ui, &mut self.allow_plaintext, "Allow plain HTTP");
         }
         let mut approved = false;
         if let Some(offered) = &self.offered {
@@ -501,7 +529,11 @@ impl Connection {
 
     fn show_connected(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared, peer: Peer) {
         ui.add(egui::Label::new(egui::RichText::new(&self.address).monospace()).wrap());
-        ui.weak(format!("Transfer protocol: {}", peer.transport()));
+        widgets::status(
+            ui,
+            format!("Connected · {}", peer.transport()),
+            widgets::PRIMARY,
+        );
         if ui
             .add_enabled(self.pending.is_none(), egui::Button::new("Disconnect"))
             .clicked()
@@ -554,23 +586,7 @@ impl Connection {
         widgets::display_name(ui, &mut self.username);
         // This page already has kinetic outer scrolling. A bounded message
         // viewport avoids an unbounded nested scroller burying the composer.
-        let height = 240.;
-        let messages = &self.messages;
-        let mut copied = false;
-        egui::ScrollArea::vertical()
-            .id_salt("host-conversation")
-            .max_height(height)
-            .auto_shrink([false, true])
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                if messages.is_empty() {
-                    ui.weak("No messages yet.");
-                }
-                for msg in messages {
-                    copied |= widgets::bubble(ui, msg);
-                }
-            });
-        if copied {
+        if widgets::conversation(ui, &self.messages, 240.) {
             self.notice = "Message copied".into();
         }
         if widgets::composer(ui, &mut self.draft, self.pending.is_none(), 72.) {
@@ -664,17 +680,25 @@ fn select_file(
     let start = *page * PAGE_SIZE;
     let mut selected = None;
     for file in &files[start..(start + PAGE_SIZE).min(files.len())] {
-        ui.horizontal_wrapped(|ui| {
-            ui.vertical(|ui| {
-                ui.set_max_width((ui.available_width() - 90.).max(120.));
-                ui.add(egui::Label::new(&file.name).wrap());
-                ui.weak(crate::ui::file_size(file.size));
+        egui::Frame::new()
+            .fill(widgets::RAISED)
+            .stroke(egui::Stroke::new(1., widgets::LINE))
+            .corner_radius(10)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    widgets::file_badge(ui, &file.name);
+                    ui.vertical(|ui| {
+                        ui.set_max_width((ui.available_width() - 104.).max(72.));
+                        ui.add(egui::Label::new(egui::RichText::new(&file.name).strong()).wrap());
+                        ui.weak(crate::ui::file_size(file.size));
+                    });
+                    if ui.button(action).clicked() {
+                        selected = Some(file.name.clone());
+                    }
+                });
             });
-            if ui.button(action).clicked() {
-                selected = Some(file.name.clone());
-            }
-        });
-        ui.separator();
     }
     selected
 }

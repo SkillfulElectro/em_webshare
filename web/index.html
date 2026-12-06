@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
-    <title>EMWebShare | File Transfer</title>
+    <title>EMWebShare | Room workspace</title>
     <link rel="stylesheet" href="theme.css">
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" type="image/png" href="/icon.png">
@@ -14,6 +14,7 @@
     <dialog id="password-modal" class="modal" aria-labelledby="password-title">
         <div class="modal-content">
             <h2 id="password-title">Join the room</h2>
+            <p class="section-description">Enter the password shared by the room host.</p>
             <label for="password-input">Room password</label>
             <div class="action-row">
                 <input type="password" id="password-input" class="modal-input" autocomplete="current-password" autofocus/>
@@ -30,7 +31,7 @@
         <div class="modal-content">
             <h2 id="project-info-title">About EMWebShare</h2>
             <p>Share files and chat over a local network. If EMWebShare is useful to you, give it a star on GitHub.</p>
-            <div class="action-row modal-buttons">
+            <div class="project-links modal-buttons">
                 <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare" target="_blank" rel="noopener noreferrer">Star on GitHub</a>
                 <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare#support-emwebshare" target="_blank" rel="noopener noreferrer">Donate or sponsor</a>
                 <a class="download-btn" href="/source" target="_blank" rel="noopener noreferrer">Source code</a>
@@ -41,23 +42,32 @@
     </dialog>
 
     <div class="container">
-        <header>
+        <header class="room-header">
+            <div class="brand">
+                <img src="/icon.png" width="42" height="42" alt="">
+                <div><strong>EMWebShare</strong><span>Local room</span></div>
+            </div>
             <nav aria-label="Room shortcuts">
-                <a href="#receive">Files</a>
-                <a href="#send">Send</a>
-                <a href="#chat-panel" id="chat-shortcut">Chat</a>
-                <a href="/cert.crt" id="cert-download-link" hidden>Certificate</a>
+                <a class="room-shortcut" href="#receive">Files</a>
+                <a class="room-shortcut" href="#send">Send</a>
+                <a class="room-shortcut" href="#chat-panel" id="chat-shortcut">Chat</a>
                 <button type="button" id="project-info-button" aria-label="Info" title="Info" aria-haspopup="dialog" aria-controls="project-info">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                         <circle cx="12" cy="12" r="10" stroke-width="1.6"/>
                         <circle cx="12" cy="8" r="1.1" fill="currentColor" stroke="none"/>
                         <path d="M12 11v5.5" stroke-width="1.8"/>
                     </svg>
+                    <span>Info</span>
                 </button>
+                <a class="room-shortcut" href="/cert.crt" id="cert-download-link" hidden>Certificate</a>
             </nav>
         </header>
 
         <main>
+            <div class="room-intro">
+                <h1>Room workspace</h1>
+                <p>Download files, send your own, or chat with the room.</p>
+            </div>
             <section class="card sponsor-card" aria-labelledby="sponsor-title">
                 <img id="sponsor-background" alt="" hidden>
                 <a id="sponsor-visit" class="sponsor-link" href="https://t.me/mronoob" target="_blank" rel="noopener noreferrer" aria-label="Visit sponsor" aria-describedby="sponsor-message">
@@ -79,11 +89,14 @@
             <section id="receive" class="panel">
                 <div class="card download-section">
                     <div class="section-heading">
-                        <h2>Shared files</h2>
+                        <div>
+                            <h2>Shared files</h2>
+                            <p class="section-description">Download what others have shared.</p>
+                        </div>
                         <button id="refresh-btn" class="icon-btn" aria-label="Refresh list" title="Refresh list"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
                     </div>
                     <div id="download-list" class="list-container">
-                        <p class="empty-msg">No files shared yet.</p>
+                        <p class="empty-msg"><strong>No files shared yet.</strong>Files will appear here when someone shares them.</p>
                     </div>
                     <nav id="file-pager" aria-label="Shared file pages" hidden>
                         <button type="button" id="files-prev" class="btn-secondary">Previous</button>
@@ -97,8 +110,10 @@
             <section id="send" class="panel">
                 <div class="card upload-section">
                     <h2>Send to room</h2>
+                    <p class="section-description">Upload files directly to the host.</p>
                     <div id="drop-area">
-                        <p>Drop files here or choose them from your device.</p>
+                        <strong>Drop files here</strong>
+                        <p>Or choose them from your device.</p>
                         <input type="file" id="file-input" multiple hidden>
                         <input type="file" id="folder-input" webkitdirectory multiple hidden>
                         <div class="action-row"><button id="browse-btn" class="btn-primary">Add files…</button>

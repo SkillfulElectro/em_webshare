@@ -142,7 +142,10 @@ def room_field_point(png, password_label, field):
     width, height = image.size
     top = int(password_label["top"])
     bottom = top + int(password_label["height"])
-    start, end = (top - 54, top - 2) if field == "address" else (bottom, bottom + 54)
+    # Allow for the taller Connect fields and their spacing from the label.
+    search_height = max(80, round(width * .22))
+    start, end = (top - search_height, top - 2) if field == "address" \
+        else (bottom, bottom + search_height)
     columns = [width * i // 20 for i in range(5, 17)]
     outlines = [(121, 145, 146), (148, 219, 234)]  # OUTLINE and FOCUS in web/theme.css
 
@@ -156,7 +159,7 @@ def room_field_point(png, password_label, field):
     if field == "address":
         pairs.reverse()
     for upper, lower in pairs:
-        if 12 <= lower - upper <= 36:
+        if 12 <= lower - upper <= max(60, round(width * .16)):
             return word_center(password_label)[0], (upper + lower) // 2
     return None
 

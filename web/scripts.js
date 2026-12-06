@@ -192,7 +192,8 @@ function renderFileList(result) {
             '<span class="file-size">' + formatSize(file.size) + '</span></div>' +
             '<a class="download-btn" aria-label="Download ' + name + '" download="' + name +
             '" href="/api/download?file=' + encodeURIComponent(file.name) + '">Download</a></div>';
-    }).join('') || '<p class="empty-msg">No files shared yet.</p>';
+    }).join('') || '<p class="empty-msg"><strong>No files shared yet.</strong>' +
+        'Files will appear here when someone shares them.</p>';
 }
 
 var fileRequest = null, queuedFileRefresh = null, fileRefreshTimer, fileRetryTimer;
