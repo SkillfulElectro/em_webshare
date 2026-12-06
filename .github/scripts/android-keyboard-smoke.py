@@ -87,16 +87,46 @@ def approval_visible(png):
     return any("approval" in word["text"].lower() for word in words(buffer.getvalue(), psm="6"))
 
 
+def room_field_point(png, password_label, field):
+    """Find both horizontal edges of the input next to the password label.
+
+    The label alone can be visible when the keyboard clips the password box.
+    A tap based only on its offset can land on Nearby and close the keyboard.
+    """
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    width, height = image.size
+    top = int(password_label["top"])
+    bottom = top + int(password_label["height"])
+    start, end = (top - 54, top - 2) if field == "address" else (bottom, bottom + 54)
+    columns = [width * i // 20 for i in range(5, 17)]
+    outlines = [(121, 145, 146), (148, 219, 234)]  # OUTLINE and FOCUS in web/theme.css
+
+    def is_outline(pixel):
+        return any(all(abs(a - b) <= 6 for a, b in zip(pixel, outline)) for outline in outlines)
+
+    edges = [y for y in range(max(0, start), min(height, end))
+             if sum(is_outline(image.getpixel((x, y))) for x in columns) >= len(columns) - 1]
+    # Take the complete box closest to the label above/below it.
+    pairs = list(zip(edges, edges[1:]))
+    if field == "address":
+        pairs.reverse()
+    for upper, lower in pairs:
+        if 12 <= lower - upper <= 36:
+            return word_center(password_label)[0], (upper + lower) // 2
+    return None
+
+
 def tap_room_field(field, tries=10):
-    """Use the password label between the two fields as a landmark. The address
-    help wraps on this emulator, and OCR can report it ahead of the address label."""
+    """The password label anchors both fields, even when the address help wraps."""
     for _ in range(tries):
-        for word in words():
+        png = screenshot("screen")
+        for word in words(png):
             if word["text"].lower().rstrip(":.") != "password":
                 continue
-            x, _ = word_center(word)
-            top = int(word["top"])
-            y = top - 23 if field == "address" else top + int(word["height"]) + 20
+            point = room_field_point(png, word, field)
+            if point is None:
+                continue
+            x, y = point
             print(f"tap {field} field at {x},{y}", flush=True)
             adb("shell", "input", "tap", str(x), str(y))
             return True
@@ -109,16 +139,15 @@ def tap_address():
         raise AssertionError("no address field on the Connect page")
 
 
-def tap_password():
-    """Reveal the next field inside egui's scroll area before using OCR. The
-    keyboard deliberately shrinks the viewport, so a field below the fold is
-    expected and must not be treated as missing."""
-    width, height = screen_size()
+def tap_password(width, height):
+    """Scroll the password field into view when the keyboard clips it."""
+    # The gutter inside the form avoids dragging from an editable field.
+    x = str(int(width * 0.92))
     for _ in range(5):
         if tap_room_field("password", tries=1):
             return
-        adb("shell", "input", "swipe", str(width // 2), str(int(height * 0.30)),
-            str(width // 2), str(int(height * 0.16)), "450")
+        adb("shell", "input", "swipe", x, str(int(height * 0.41)),
+            x, str(int(height * 0.29)), "450")
         time.sleep(0.7)
     raise AssertionError("password field could not be scrolled into view")
 
@@ -215,7 +244,7 @@ def main(apk):
     # Typing must reach egui exactly once. OCR reads the painted field because
     # egui widgets are not in Android's view hierarchy. The password field is
     # empty, so the probe is the only word in it.
-    tap_password()
+    tap_password(width, height)
     wait_for(lambda s: editing_room_field(s, "password"), "Android switches to the password editor")
     adb("shell", "input", "text", "probe")
     time.sleep(1.5)
@@ -246,7 +275,7 @@ def main(apk):
     # the next field. The address must still hold what was typed earlier.
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda s: shown(s, False), "Back closes the keyboard again")
-    tap_password()
+    tap_password(width, height)
     wait_for(lambda s: editing_room_field(s, "password"), "keyboard opens on the password field")
     adb("shell", "input", "text", "secret123")
     time.sleep(1.5)
