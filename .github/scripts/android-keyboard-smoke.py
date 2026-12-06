@@ -41,9 +41,9 @@ def screenshot(name):
     return data
 
 
-def words(png=None):
+def words(png=None, *, psm="11"):
     tsv = subprocess.run(
-        ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
+        ["tesseract", "stdin", "stdout", "--psm", psm, "tsv"],
         input=png if png is not None else screenshot("screen"), stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, check=True, timeout=30,
     ).stdout.decode()
@@ -55,18 +55,15 @@ def word_center(word):
             int(word["top"]) + int(word["height"]) // 2)
 
 
-def connect_button(png, form_words):
-    """Find the filled Connect button below the plain HTTP switch. Sparse OCR
-    can skip the dark text on the green button even when it's fully visible."""
-    switch = next((word for word in form_words if word["text"].lower() == "plain"), None)
-    if switch is None:
-        return None
+def connect_button(png):
+    """Find the green primary button in the lower-left of the Connect form.
+    Require a button-sized fill so a clipped edge or navigation accent does
+    not count. Sparse OCR can skip both the button and the switch above it."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width, height = image.size
-    _, switch_y = word_center(switch)
     x = int(width * 0.15)
     candidates = []
-    for y in range(switch_y + 26, min(switch_y + 87, int(height * 0.84))):
+    for y in range(int(height * 0.42), int(height * 0.84)):
         # Sample the left side of the button where the fill dominates the text.
         green_pixels = 0
         for column in range(x - 12, x + 13):
@@ -74,9 +71,20 @@ def connect_button(png, form_words):
             green_pixels += g > 165 and g - r > 45 and g - b > 28
         if green_pixels >= 18:
             candidates.append(y)
-    if len(candidates) < 16:
+    if len(candidates) < 24 or candidates[-1] - candidates[0] > 64:
         return None
     return x, (candidates[0] + candidates[-1]) // 2
+
+
+def approval_visible(png):
+    """Read the persistent toast just above the Nearby and navigation rows."""
+    image = Image.open(io.BytesIO(png))
+    width, height = image.size
+    crop = image.crop((0, int(height * 0.70), width, int(height * 0.85)))
+    enlarged = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.BICUBIC)
+    buffer = io.BytesIO()
+    enlarged.save(buffer, format="PNG")
+    return any("approval" in word["text"].lower() for word in words(buffer.getvalue(), psm="6"))
 
 
 def tap_room_field(field, tries=10):
@@ -267,7 +275,7 @@ def main(apk):
     scroll_x = str(int(width * 0.92))
     for _ in range(4):
         png = screenshot("find-connect")
-        button = connect_button(png, words(png))
+        button = connect_button(png)
         if button is not None:
             x, y = button
             print(f"tap Connect action at {x},{y}", flush=True)
@@ -279,15 +287,12 @@ def main(apk):
     else:
         raise AssertionError("Connect action could not be found above the navigation")
 
-    def approval_visible(rows):
-        return any("approval" in word["text"].lower() for word in rows)
-
     def password_top(rows):
         return next((int(word["top"]) for word in rows
                      if word["text"].lower().rstrip(":.") == "password"), None)
 
     for _ in range(5):
-        before_scroll = words(screenshot("toast-before-scroll"))
+        before_scroll = screenshot("toast-before-scroll")
         if approval_visible(before_scroll):
             break
         time.sleep(0.5)
@@ -297,10 +302,10 @@ def main(apk):
     adb("shell", "input", "swipe", scroll_x, str(int(height * 0.30)),
         scroll_x, str(int(height * 0.70)), "450")
     time.sleep(0.7)
-    after_scroll = words(screenshot("toast-after-scroll"))
+    after_scroll = screenshot("toast-after-scroll")
     if not approval_visible(after_scroll):
         raise AssertionError("scrolling the form should leave the approval toast visible")
-    before_y, after_y = password_top(before_scroll), password_top(after_scroll)
+    before_y, after_y = password_top(words(before_scroll)), password_top(words(after_scroll))
     if after_y is None or (before_y is not None and after_y <= before_y + 10):
         raise AssertionError(f"form did not scroll while the toast was visible: {before_y} -> {after_y}")
     print("form scrolls while the approval toast is visible", flush=True)
