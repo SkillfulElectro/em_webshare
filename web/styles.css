@@ -26,7 +26,9 @@ h1 { font-size: clamp(1.6rem, 4vw, 2rem); }
 h2, #chat-toggle-title { font-size: 1.35rem; font-weight: 700; }
 .eyebrow { display: block; color: var(--focus); font-size: .8rem; font-weight: 650; letter-spacing: .035em; }
 .eyebrow + h2 { margin-top: .25rem; }
-.card.sponsor-card { display: flex; align-items: center; gap: .65rem; width: 100%; height: 96px; margin-bottom: 1rem; padding: 10px; border-radius: 12px; overflow: hidden; }
+.card.sponsor-card { position: relative; display: flex; align-items: center; gap: .65rem; width: 100%; height: 96px; margin-bottom: 1rem; padding: 10px; border-radius: 12px; overflow: hidden; }
+#sponsor-background { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .18; pointer-events: none; }
+.sponsor-link, .sponsor-tools { position: relative; }
 .sponsor-link { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; align-self: stretch; color: var(--ink); text-decoration: none; border-radius: 8px; padding-inline: 6px; }
 .sponsor-link:hover { background: var(--hover); }
 .sponsor-link > img { flex: 0 0 72px; width: 72px; height: 40px; object-fit: contain; border-radius: 8px; }
@@ -168,11 +170,12 @@ input:not([type=file]), textarea {
 }
 @media (max-width: 680px) {
     .combined-layout { grid-template-columns: minmax(0, 1fr); }
-    header { align-items: start; padding-block: 0 .75rem; }
-    .brand img { width: 36px; height: 36px; }
-    header nav { width: 100%; gap: .25rem; }
-    header nav a { text-align: center; padding-inline: .25rem; }
-    .container { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+    header { justify-content: start; flex-wrap: nowrap; gap: .5rem; padding-block: 0 .5rem; }
+    .brand img { width: 28px; height: 28px; }
+    .brand h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    header nav { min-width: 0; gap: 0 .25rem; }
+    header nav a { justify-content: center; min-width: 44px; text-align: center; padding-inline: .25rem; }
+    .container { padding-top: max(8px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
     .card { padding: 1rem; border-radius: 12px; }
     .file-name, #queued-files li span { white-space: normal; overflow-wrap: anywhere; }
     .download-item { align-items: flex-start; }
@@ -182,7 +185,7 @@ input:not([type=file]), textarea {
     button, .download-btn { min-width: 48px; }
     .card.sponsor-card .icon-btn, button.icon-btn, .notification .notification-close { width: 48px; min-width: 48px; min-height: 48px; }
     .notification .notification-close { flex-basis: 48px; }
-    header nav a { display: inline-flex; align-items: center; min-height: 48px; }
+    header nav a { display: inline-flex; align-items: center; min-width: 48px; min-height: 48px; }
 }
 @media (pointer: coarse) and (max-width: 340px) {
     .card.sponsor-card { height: 122px; }

@@ -777,21 +777,7 @@ impl eframe::App for Dashboard {
                                         .id_salt(("page", current_tab))
                                         .show(ui, |ui| {
                                             ui.spacing_mut().item_spacing = egui::vec2(10., 9.);
-                                            ui.add_space(if narrow { 10. } else { 18. });
-                                            if narrow {
-                                                ui.horizontal(|ui| {
-                                                    ui.image((
-                                                        self.logo.id(),
-                                                        egui::vec2(32., 32.),
-                                                    ));
-                                                    ui.label(
-                                                        RichText::new("EMWebShare")
-                                                            .strong()
-                                                            .size(21.),
-                                                    );
-                                                });
-                                            }
-                                            ui.add_space(8.);
+                                            ui.add_space(if narrow { 4. } else { 26. });
                                             if current_tab == 0 {
                                                 self.sponsors.show(ui, &self.runtime);
                                                 card().show(ui, |ui| {

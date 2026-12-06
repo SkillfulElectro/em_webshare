@@ -5,11 +5,13 @@
     const root = 'https://raw.githubusercontent.com/SkillfulElectro/em_webshare/main/';
     const media = root + 'sponsor-media/';
     const element = key => document.getElementById('sponsor-' + key);
-    const title = element('title'), message = element('message'), art = element('art');
+    const title = element('title'), message = element('message');
+    const thumbnail = {element: element('art'), fallback: '/sponsor.png'};
+    const background = {element: element('background')};
     const sound = element('sound'), refresh = element('refresh'), visit = element('visit');
     const status = element('status');
     const fallback = {title: title.textContent, message: message.textContent};
-    let campaigns = [], current = fallback, artUrl, soundUrl, audio, artRequest, soundRequest, rotationTimer;
+    let campaigns = [], current = fallback, soundUrl, audio, soundRequest, rotationTimer;
 
     function validMedia(url, extension) {
         if (typeof url !== 'string' || !url.startsWith(media)) return false;
@@ -58,15 +60,21 @@
         sound.setAttribute('aria-label', 'Turn sound on');
         sound.title = 'Turn sound on';
     }
-    async function artwork(c) {
-        if (artRequest) artRequest.abort();
-        art.src = '/sponsor.png';
-        if (artUrl) URL.revokeObjectURL(artUrl);
-        artUrl = null;
-        if (!validMedia(c.icon_url, '.png')) return;
-        const request = artRequest = new AbortController();
+    async function artwork(slot, url) {
+        slot.request?.abort();
+        slot.request = null;
+        if (slot.fallback) {
+            slot.element.src = slot.fallback;
+        } else {
+            slot.element.hidden = true;
+            slot.element.removeAttribute('src');
+        }
+        if (slot.url) URL.revokeObjectURL(slot.url);
+        slot.url = null;
+        if (!validMedia(url, '.png')) return;
+        const request = slot.request = new AbortController();
         try {
-            const blob = await download(c.icon_url, 1024 * 1024, request);
+            const blob = await download(url, 1024 * 1024, request);
             const header = new DataView(await blob.slice(0, 24).arrayBuffer());
             if (request.signal.aborted || header.byteLength < 24 || header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a || header.getUint32(12) !== 0x49484452) return;
             const w = header.getUint32(16), h = header.getUint32(20);
@@ -77,11 +85,12 @@
                 image.src = candidate;
                 await image.decode();
                 if (request.signal.aborted) return;
-                art.src = artUrl = candidate;
+                slot.element.src = slot.url = candidate;
+                slot.element.hidden = false;
             } finally {
-                if (artUrl !== candidate) URL.revokeObjectURL(candidate);
+                if (slot.url !== candidate) URL.revokeObjectURL(candidate);
             }
-        } catch (_) { /* Keep bundled artwork. */ }
+        } catch (_) { /* Keep the thumbnail fallback or plain card surface. */ }
     }
     function select() {
         clearTimeout(rotationTimer);
@@ -103,7 +112,8 @@
         visit.href = card.destination_url || 'https://t.me/mronoob';
         visit.setAttribute('aria-label', 'Visit ' + card.title);
         visit.title = [card.title, card.message].filter(Boolean).join('\n');
-        artwork(card);
+        artwork(thumbnail, card.icon_url);
+        artwork(background, card.background_url);
     }
     async function reload() {
         if (refresh.disabled) return;

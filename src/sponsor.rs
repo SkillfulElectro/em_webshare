@@ -34,6 +34,7 @@ struct Campaign {
     starts_at: Option<u64>,
     ends_at: Option<u64>,
     icon_url: Option<String>,
+    background_url: Option<String>,
     audio_url: Option<String>,
 }
 
@@ -231,6 +232,14 @@ fn image(data: &[u8]) -> Result<egui::ColorImage> {
     ))
 }
 
+/// Center crop to fill the card without stretching the artwork.
+fn cover_uv(size: egui::Vec2, target: egui::Vec2) -> egui::Rect {
+    let scale = (target.x / size.x).max(target.y / size.y);
+    let fitted = size * scale;
+    let span = egui::vec2(target.x / fitted.x, target.y / fitted.y);
+    egui::Rect::from_center_size(egui::pos2(0.5, 0.5), span)
+}
+
 struct Load<T> {
     result: tokio::sync::oneshot::Receiver<Result<T>>,
     task: JoinHandle<()>,
@@ -264,6 +273,32 @@ impl<T: Send + 'static> Load<T> {
 impl<T> Drop for Load<T> {
     fn drop(&mut self) {
         self.task.abort();
+    }
+}
+
+#[derive(Default)]
+struct Artwork {
+    pending: Option<Load<egui::ColorImage>>,
+    texture: Option<egui::TextureHandle>,
+}
+
+impl Artwork {
+    fn select(&mut self, ctx: &egui::Context, rt: &Runtime, url: Option<&str>) {
+        self.texture = None;
+        self.pending = url.filter(|url| media_url(url, ".png")).map(|url| {
+            let url = url.to_owned();
+            Load::start(
+                ctx,
+                rt,
+                async move { image(&bytes(&url, 1024 * 1024).await?) },
+            )
+        });
+    }
+
+    fn update(&mut self, ctx: &egui::Context, name: &str) {
+        if let Some(Ok(image)) = Load::poll(&mut self.pending) {
+            self.texture = Some(ctx.load_texture(name, image, Default::default()));
+        }
     }
 }
 
@@ -313,8 +348,8 @@ pub struct Sponsors {
     campaigns: Vec<Campaign>,
     current: Option<usize>,
     feed: Option<Load<Vec<Campaign>>>,
-    artwork: Option<Load<egui::ColorImage>>,
-    texture: Option<egui::TextureHandle>,
+    artwork: Artwork,
+    background: Artwork,
     audio: Option<Load<Vec<u8>>>,
     playing: Option<Playback>,
     sound: bool,
@@ -329,8 +364,8 @@ impl Sponsors {
             campaigns: vec![],
             current: None,
             feed: Some(Load::start(ctx, rt, fetch_feed())),
-            artwork: None,
-            texture: None,
+            artwork: Artwork::default(),
+            background: Artwork::default(),
             audio: None,
             playing: None,
             sound: false,
@@ -354,8 +389,8 @@ impl Sponsors {
                 Ok(campaigns) => {
                     self.stop();
                     self.current = None;
-                    self.artwork = None;
-                    self.texture = None;
+                    self.artwork = Artwork::default();
+                    self.background = Artwork::default();
                     self.campaigns = campaigns;
                     self.status = "";
                 }
@@ -374,19 +409,13 @@ impl Sponsors {
         if current != self.current {
             self.stop();
             self.audio_done = false;
-            self.texture = None;
             self.status = "";
             self.current = current;
-            self.artwork = current
-                .and_then(|i| self.campaigns[i].icon_url.clone())
-                .filter(|url| media_url(url, ".png"))
-                .map(|url| {
-                    Load::start(
-                        ctx,
-                        rt,
-                        async move { image(&bytes(&url, 1024 * 1024).await?) },
-                    )
-                });
+            let campaign = current.map(|i| &self.campaigns[i]);
+            self.artwork
+                .select(ctx, rt, campaign.and_then(|c| c.icon_url.as_deref()));
+            self.background
+                .select(ctx, rt, campaign.and_then(|c| c.background_url.as_deref()));
         }
         let audio_url = self
             .current
@@ -406,11 +435,8 @@ impl Sponsors {
                 }));
             }
         }
-        if let Some(result) = Load::poll(&mut self.artwork) {
-            self.texture = result
-                .ok()
-                .map(|im| ctx.load_texture("sponsor-art", im, Default::default()));
-        }
+        self.artwork.update(ctx, "sponsor-art");
+        self.background.update(ctx, "sponsor-background");
         if let Some(result) = Load::poll(&mut self.audio) {
             match result.and_then(|mp3| Playback::start(ctx.clone(), mp3)) {
                 Ok(player) => self.playing = Some(player),
@@ -443,7 +469,7 @@ impl Sponsors {
             .current
             .map(|index| self.campaigns[index].destination_url.clone())
             .unwrap_or_else(|| CONTACT.into());
-        let texture = self.texture.as_ref().unwrap_or(&self.fallback).id();
+        let texture = self.artwork.texture.as_ref().unwrap_or(&self.fallback).id();
 
         let width = ui.available_width();
         let narrow = width < 380.;
@@ -519,15 +545,33 @@ impl Sponsors {
         );
 
         let painter = ui.painter().clone();
-        painter.rect(
+        let background = self
+            .background
+            .texture
+            .as_ref()
+            .filter(|_| rect.is_positive());
+        painter.rect_filled(rect, 10., crate::widgets::SURFACE);
+        if let Some(background) = background {
+            let uv = cover_uv(background.size_vec2(), rect.size());
+            // Keep the same contrast even with a white or high-contrast image.
+            painter.add(
+                egui::epaint::RectShape::filled(rect, 10., egui::Color32::from_white_alpha(46))
+                    .with_texture(background.id(), uv),
+            );
+        }
+        painter.rect_stroke(
             rect,
             10.,
-            crate::widgets::SURFACE,
-            (1.0_f32, crate::widgets::LINE),
+            (1., crate::widgets::LINE),
             egui::StrokeKind::Inside,
         );
         if visit.hovered() {
-            painter.rect_filled(link_rect.shrink(2.), 8., crate::widgets::RAISED);
+            let hover = if background.is_some() {
+                crate::widgets::RAISED.gamma_multiply(0.45)
+            } else {
+                crate::widgets::RAISED
+            };
+            painter.rect_filled(link_rect.shrink(2.), 8., hover);
         }
         visit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, &title));
         crate::widgets::focus_ring(ui, &visit, 8.);
@@ -659,6 +703,17 @@ mod tests {
         let mut header = ART[..24].to_owned();
         header[16..20].copy_from_slice(&1025_u32.to_be_bytes());
         assert!(image(&header).is_err());
+    }
+
+    #[test]
+    fn sponsor_background_crops_to_fill_without_stretching() {
+        let image = egui::vec2(400., 200.);
+        let uv = cover_uv(image, egui::vec2(320., 80.));
+        assert_eq!(uv.min, egui::pos2(0., 0.25));
+        assert_eq!(uv.max, egui::pos2(1., 0.75));
+        let uv = cover_uv(image, egui::vec2(100., 100.));
+        assert_eq!(uv.min, egui::pos2(0.25, 0.));
+        assert_eq!(uv.max, egui::pos2(0.75, 1.));
     }
 
     /// The chosen scale must fit the card, and a font too tall to fit steps

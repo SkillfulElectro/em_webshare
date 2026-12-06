@@ -273,6 +273,15 @@ def main(apk):
     time.sleep(0.7)
     # Stay inside the form and to the right of the PEM text box.
     scroll_x = str(int(width * 0.92))
+
+    def scroll_to_connect():
+        adb("shell", "input", "swipe", scroll_x, str(int(height * 0.72)),
+            scroll_x, str(int(height * 0.43)), "450")
+        time.sleep(0.7)
+
+    # The compact header can leave Connect visible before we scroll. Start
+    # down the form so the later swipe can verify movement back to the editor.
+    scroll_to_connect()
     for _ in range(4):
         png = screenshot("find-connect")
         button = connect_button(png)
@@ -281,9 +290,7 @@ def main(apk):
             print(f"tap Connect action at {x},{y}", flush=True)
             adb("shell", "input", "tap", str(x), str(y))
             break
-        adb("shell", "input", "swipe", scroll_x, str(int(height * 0.72)),
-            scroll_x, str(int(height * 0.43)), "450")
-        time.sleep(0.7)
+        scroll_to_connect()
     else:
         raise AssertionError("Connect action could not be found above the navigation")
 

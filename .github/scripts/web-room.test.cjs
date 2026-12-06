@@ -326,13 +326,15 @@ test('chat autogrow leaves layout to supporting browsers and reads fallback heig
     assert.deepEqual(input.style, { height: '140px', overflowY: 'auto' });
 });
 
-test('sponsor keeps bundled art until the current campaign image decodes', async () => {
+test('sponsor keeps its fallback until artwork decodes and drops stale backgrounds', async () => {
     const { context } = room();
     const art = context.document.getElementById('sponsor-art');
+    const background = context.document.getElementById('sponsor-background');
     const refresh = context.document.getElementById('sponsor-refresh');
     const root = 'https://raw.githubusercontent.com/SkillfulElectro/em_webshare/main/';
-    const decodes = [];
+    const decodes = new Map();
     const revoked = [];
+    const fetched = [];
     let revision = 0;
     let blobId = 0;
     const pngHeader = Buffer.from('89504e470d0a1a0a0000000d494844520000004800000028', 'hex');
@@ -344,12 +346,15 @@ test('sponsor keeps bundled art until the current campaign image decodes', async
             static revokeObjectURL(url) { revoked.push(url); }
         },
         Image: class {
-            decode() { return new Promise(resolve => decodes.push(resolve)); }
+            decode() { return new Promise(resolve => decodes.set(this.src, resolve)); }
         },
         async fetch(url) {
+            fetched.push(url);
             const body = url.endsWith('sponsors.json') ? JSON.stringify({ sponsors: [{
                 id: String(++revision), title: 'Campaign ' + revision,
-                destination_url: 'https://example.org/', icon_url: root + 'sponsor-media/art.png'
+                destination_url: 'https://example.org/',
+                icon_url: root + 'sponsor-media/art.png',
+                background_url: revision <= 2 ? root + 'sponsor-media/background.png' : 'https://example.org/unreviewed.png'
             }] }) : pngHeader;
             return new Response(body);
         }
@@ -357,16 +362,28 @@ test('sponsor keeps bundled art until the current campaign image decodes', async
     vm.runInContext(sponsor, context);
     await settle();
     assert.equal(art.src, '/sponsor.png');
-    assert.equal(decodes.length, 1);
+    assert.equal(background.hidden, true);
+    assert.equal(decodes.size, 2);
 
     await refresh.onclick();
     await settle();
-    assert.equal(decodes.length, 2);
-    decodes[0]();
+    assert.equal(decodes.size, 4);
+    decodes.get('blob:1')();
+    decodes.get('blob:2')();
     await settle();
     assert.equal(art.src, '/sponsor.png');
-    assert.deepEqual(revoked, ['blob:1']);
-    decodes[1]();
+    assert.equal(background.hidden, true);
+    assert.deepEqual(revoked, ['blob:1', 'blob:2']);
+    decodes.get('blob:3')();
+    decodes.get('blob:4')();
     await settle();
-    assert.equal(art.src, 'blob:2');
+    assert.equal(art.src, 'blob:3');
+    assert.equal(background.src, 'blob:4');
+    assert.equal(background.hidden, false);
+
+    await refresh.onclick();
+    await settle();
+    assert.equal(background.hidden, true);
+    assert.ok(revoked.includes('blob:4'));
+    assert.ok(!fetched.includes('https://example.org/unreviewed.png'));
 });
