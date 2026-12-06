@@ -727,7 +727,7 @@ impl eframe::App for Dashboard {
                     }
                 }
                 let (_, info_rect) =
-                    ui.allocate_space(egui::Vec2::splat(widgets::INFO_TARGET_WIDTH));
+                    ui.allocate_space(egui::Vec2::splat(widgets::NAV_TOUCH_TARGET));
                 (clicked, widgets::info_nav_button(ui, info_rect))
             } else {
                 widgets::bottom_nav(ui, &items)
@@ -771,7 +771,7 @@ impl eframe::App for Dashboard {
                             if narrow {
                                 egui::TopBottomPanel::bottom("navigation")
                                     .exact_height(widgets::BOTTOM_NAV_HEIGHT + 4.)
-                                    .frame(egui::Frame::NONE.fill(widgets::SURFACE))
+                                    .frame(egui::Frame::NONE)
                                     .show_inside(ui, |ui| {
                                         ui.add_space(2.);
                                         navigation(

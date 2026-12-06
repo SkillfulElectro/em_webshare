@@ -693,49 +693,69 @@ pub fn extension_label(name: &str) -> String {
     ext.to_ascii_uppercase()
 }
 
-pub const INFO_TARGET_WIDTH: f32 = 48.;
-pub const BOTTOM_NAV_HEIGHT: f32 = 48.;
+pub const NAV_TOUCH_TARGET: f32 = 48.;
+pub const BOTTOM_NAV_HEIGHT: f32 = NAV_TOUCH_TARGET;
 
 pub fn bottom_nav(
     ui: &mut egui::Ui,
     items: &[(&str, bool, bool)],
 ) -> (Option<usize>, egui::Response) {
     let height = BOTTOM_NAV_HEIGHT;
-    let (rect, _) = ui.allocate_exact_size(
+    let (slot, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::hover(),
     );
+
+    // Reserve touch targets first, then spend any extra width on the longer
+    // labels. This caps the dock's width even in a wide window.
+    let cells = (items.len() + 1) as f32; // includes Info
+    let minimum = NAV_TOUCH_TARGET * cells;
+    let available = (slot.width() - 16.).max(minimum).min(slot.width());
+    let target = (available / cells).min(NAV_TOUCH_TARGET);
+    let extra = (available - minimum).max(0.);
+    let inset = (extra / 2.).min(4.);
+    let long_labels = items.iter().filter(|(label, _, _)| label.len() > 5).count() as f32;
+    let label_extra = ((extra - 2. * inset) / long_labels.max(1.)).min(16.);
+    let dock_width = target * cells + label_extra * long_labels + 2. * inset;
+    let rect = egui::Rect::from_center_size(slot.center(), egui::vec2(dock_width, height));
+    let plate = rect.shrink2(egui::vec2(0., 4.));
     let painter = ui.painter();
-    painter.rect_filled(rect.shrink2(egui::vec2(0., 5.)), 19., RAISED);
-    let info_left = (rect.right() - INFO_TARGET_WIDTH).max(rect.left());
-    let info = egui::Rect::from_min_max(egui::pos2(info_left, rect.top()), rect.right_bottom());
-    let segment = (info.left() - rect.left()) / items.len().max(1) as f32;
-    let font_size = if segment < 56. { 12. } else { 14. };
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 2],
+        blur: 8,
+        spread: 0,
+        color: Color32::from_black_alpha(112),
+    };
+    painter.add(shadow.as_shape(plate, 20.));
+    painter.rect(plate, 20., SURFACE, (1., LINE), egui::StrokeKind::Inside);
+
+    let mut left = rect.left() + inset;
     let mut clicked = None;
     for (index, &(label, active, badge)) in items.iter().enumerate() {
-        let cell = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + segment * index as f32, rect.top()),
-            egui::vec2(segment, height),
-        );
-        let inner = cell.shrink2(egui::vec2(2., 7.));
+        let wide = label.len() > 5;
+        let width = target + if wide { label_extra } else { 0. };
+        let cell =
+            egui::Rect::from_min_size(egui::pos2(left, rect.top()), egui::vec2(width, height));
+        left = cell.right();
+        let inner = cell.shrink2(egui::vec2(1., 8.));
         let response = ui.interact(cell, ui.id().with(("tabs", index)), egui::Sense::click());
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label)
         });
-        if response.hovered() && !active {
-            painter.rect_filled(inner, 17., HOVER);
-        }
         if active {
-            painter.rect_filled(inner, 17., SELECTED);
+            painter.rect_filled(inner, 16., SELECTED);
+        } else if response.hovered() {
+            painter.rect_filled(inner, 16., HOVER);
         }
-        if active || response.has_focus() {
+        if response.has_focus() {
             painter.rect_stroke(
                 inner,
-                17.,
-                egui::Stroke::new(if response.has_focus() { 2. } else { 1. }, FOCUS),
+                16.,
+                egui::Stroke::new(2., FOCUS),
                 egui::StrokeKind::Inside,
             );
         }
+        let font_size = if wide && width < 56. { 12. } else { 14. };
         painter.with_clip_rect(cell).text(
             cell.center(),
             egui::Align2::CENTER_CENTER,
@@ -746,10 +766,19 @@ pub fn bottom_nav(
         if badge {
             painter.circle_filled(cell.center() + egui::vec2(0., 12.), 2., PRIMARY);
         }
-        if response.clicked() {
+        if response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
             clicked = Some(index);
         }
     }
+    let info = egui::Rect::from_min_size(egui::pos2(left, rect.top()), egui::vec2(target, height));
+    let divider = egui::pos2(info.left(), rect.center().y);
+    painter.line_segment(
+        [divider - egui::vec2(0., 8.), divider + egui::vec2(0., 8.)],
+        (1., LINE),
+    );
     (clicked, info_nav_button(ui, info))
 }
 

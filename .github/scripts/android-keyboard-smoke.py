@@ -55,6 +55,18 @@ def word_center(word):
             int(word["top"]) + int(word["height"]) // 2)
 
 
+def dock_info_x(png, nav_y):
+    """Locate Info from the floating dock's painted edges, not screen width."""
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    surface = (25, 34, 38)  # SURFACE in web/theme.css
+    span = [x for x in range(image.width)
+            if all(abs(a - b) <= 4 for a, b in zip(image.getpixel((x, nav_y)), surface))]
+    if not span or span[0] < 4 or span[-1] >= image.width - 4:
+        raise AssertionError("expected an inset floating tab dock")
+    left, right = span[0], span[-1]
+    return right - round((right - left) / 10)
+
+
 def about_close_button(png):
     """Find Close in the lower half of the centered About dialog."""
     if not any(word["text"].lower() == "about" for word in words(png)):
@@ -251,12 +263,13 @@ def main(apk):
     if connect_tab is None:
         raise AssertionError("Connect tab not found at the bottom of the screen")
     x, nav_y = word_center(connect_tab)
+    info_x = dock_info_x(png, nav_y)
     adb("shell", "input", "tap", str(x), str(nav_y))
     time.sleep(1.5)
     screenshot("connect")
 
     # About overlays the current tab; closing it must return us to Connect.
-    adb("shell", "input", "tap", str(int(width * 0.94)), str(nav_y))
+    adb("shell", "input", "tap", str(info_x), str(nav_y))
     for _ in range(5):
         time.sleep(0.5)
         close = about_close_button(screenshot("about"))
