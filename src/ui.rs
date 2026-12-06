@@ -684,7 +684,6 @@ impl eframe::App for Dashboard {
                 ("Chat", *tab == 1, false),
                 ("Connect", *tab == 3, false),
                 ("Updates", *tab == 2, update_available),
-                ("Info", *tab == 4, false),
             ];
             let clicked = if vertical {
                 let mut clicked = None;
@@ -695,9 +694,13 @@ impl eframe::App for Dashboard {
                     }
                     ui.add_space(2.);
                 }
+                let (_, info_rect) = ui.allocate_space(egui::vec2(widgets::INFO_TARGET_WIDTH, 44.));
+                if widgets::info_nav_button(ui, info_rect, *tab == 4) {
+                    clicked = Some(items.len());
+                }
                 clicked
             } else {
-                widgets::segmented(ui, "tabs", &items, 48.)
+                widgets::bottom_nav(ui, &items, *tab == 4)
             };
             if let Some(index) = clicked {
                 *tab = [0, 1, 3, 2, 4][index];

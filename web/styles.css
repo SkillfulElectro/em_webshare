@@ -63,6 +63,12 @@ button.icon-btn { width: 40px; min-width: 40px; padding: 0; border-radius: 8px; 
 button.icon-btn.send { background: var(--primary); color: var(--on-primary); border-color: transparent; }
 button.icon-btn.send:disabled { background: var(--raised); color: var(--muted); }
 .icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#project-info-button {
+    width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 50%;
+    background: transparent; color: var(--muted);
+}
+#project-info-button:hover, #project-info-button:focus-visible { background: var(--hover); color: var(--focus); }
+#project-info-button:active { background: var(--selected); }
 #sponsor-sound .waves, #sponsor-sound .cross { display: none; }
 #sponsor-sound[aria-pressed=true] .waves { display: initial; }
 #sponsor-sound[aria-pressed=false] .cross { display: initial; }
@@ -169,7 +175,6 @@ input:not([type=file]), textarea {
     .combined-layout { grid-template-columns: minmax(0, 1fr); }
     header nav { gap: 0 .25rem; }
     header nav a { justify-content: center; min-width: 44px; text-align: center; padding-inline: .25rem; }
-    #project-info-button { min-width: 48px; padding-inline: .25rem; }
     .container { padding-top: max(8px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
     .card { padding: 1rem; border-radius: 12px; }
     .file-name, #queued-files li span { white-space: normal; overflow-wrap: anywhere; }
@@ -181,6 +186,7 @@ input:not([type=file]), textarea {
     .card.sponsor-card .icon-btn, button.icon-btn, .notification .notification-close { width: 48px; min-width: 48px; min-height: 48px; }
     .notification .notification-close { flex-basis: 48px; }
     header nav a { display: inline-flex; align-items: center; min-width: 48px; min-height: 48px; }
+    #project-info-button { width: 48px; min-height: 48px; }
 }
 @media (pointer: coarse) and (max-width: 340px) {
     .card.sponsor-card { height: 122px; }

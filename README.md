@@ -64,7 +64,7 @@ The software is available under the [GNU Affero General Public License v3.0](LIC
 
 ## Support EMWebShare
 
-Open **Info** in the app or browser room for shortcuts to GitHub and this section.
+Select the circled **i** in the app or browser room for shortcuts to GitHub and this section.
 
 - **Star the project:** Open [EMWebShare on GitHub](https://github.com/SkillfulElectro/em_webshare) and click **Star**.
 - **Donate (optional):** Send **Gram (GRAM)** on **The Open Network (TON)** to this address:
