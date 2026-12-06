@@ -84,10 +84,11 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
+      - name: Match the smoke APK to the stable feed version
+        if: matrix.android
+        run: python3 -c 'import json; print("EMWS_VERSION=" + json.load(open("version.json"))["release"])' >> "$GITHUB_ENV"
       - name: Build native library
         if: matrix.android
-        env:
-          EMWS_VERSION: '1.0.3'
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
@@ -97,7 +98,6 @@ jobs:
       - name: Assemble and sign universal APK
         if: matrix.android
         env:
-          EMWS_VERSION: '1.0.3'
           EMWS_ANDROID_CODE: '1'
           KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}

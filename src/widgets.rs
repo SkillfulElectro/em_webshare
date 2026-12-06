@@ -693,7 +693,6 @@ pub fn extension_label(name: &str) -> String {
     ext.to_ascii_uppercase()
 }
 
-pub const NAV_TOUCH_TARGET: f32 = 48.;
 pub const BOTTOM_NAV_HEIGHT: f32 = 56.;
 
 #[derive(Clone, Copy)]
@@ -701,10 +700,19 @@ pub enum NavIcon {
     Files,
     Chat,
     Connect,
-    Updates,
+    About,
 }
 
 impl NavIcon {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Files => "Files",
+            Self::Chat => "Chat",
+            Self::Connect => "Connect",
+            Self::About => "About",
+        }
+    }
+
     fn paint(self, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
         let stroke = egui::Stroke::new(1.8, color);
         let point = |x, y| center + egui::vec2(x, y);
@@ -763,36 +771,29 @@ impl NavIcon {
                     painter.circle(point(x, y), 3.1, Color32::TRANSPARENT, stroke);
                 }
             }
-            Self::Updates => {
+            Self::About => {
                 painter.circle(center, 9.5, Color32::TRANSPARENT, stroke);
-                painter.line_segment([point(0., -5.), point(0., 4.5)], stroke);
-                line(&[(-4., 0.5), (0., 4.5), (4., 0.5)]);
+                painter.circle_filled(point(0., -4.), 1.15, color);
+                painter.line_segment([point(0., -0.5), point(0., 4.5)], stroke);
             }
         }
     }
 }
 
-pub fn bottom_nav(
-    ui: &mut egui::Ui,
-    items: &[(NavIcon, &str, bool, bool)],
-) -> (Option<usize>, egui::Response) {
+pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Option<usize> {
     let height = BOTTOM_NAV_HEIGHT;
     let (slot, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::hover(),
     );
 
-    // Keep four equal tabs inside the floating bar and Info beside it.
     let tabs = items.len() as f32;
-    let minimum = NAV_TOUCH_TARGET * (tabs + 1.);
+    let minimum = 48. * tabs;
     let available = (slot.width() - 16.).max(minimum).min(slot.width());
-    let info_width = available.min(NAV_TOUCH_TARGET);
-    let spacing = ((available - minimum).max(0.) / 3.).min(4.);
-    let tab_width = ((available - info_width - 3. * spacing) / tabs.max(1.)).min(70.);
-    let bar_width = tab_width * tabs + 2. * spacing;
-    let left = slot.center().x - (bar_width + spacing + info_width) / 2.;
-    let bar =
-        egui::Rect::from_min_size(egui::pos2(left, slot.top()), egui::vec2(bar_width, height));
+    let inset = ((available - minimum) / 2.).clamp(0., 4.);
+    let tab_width = ((available - 2. * inset) / tabs).min(70.);
+    let bar_width = tab_width * tabs + 2. * inset;
+    let bar = egui::Rect::from_center_size(slot.center(), egui::vec2(bar_width, height));
     let painter = ui.painter();
     let radius = egui::CornerRadius::same(28);
     let shadow = egui::epaint::Shadow {
@@ -807,26 +808,29 @@ pub fn bottom_nav(
     let pill = painter.add(egui::Shape::Noop);
     let tab_rect = |index: f32| {
         egui::Rect::from_min_size(
-            egui::pos2(bar.left() + spacing + index * tab_width, bar.top()),
+            egui::pos2(bar.left() + inset + index * tab_width, bar.top()),
             egui::vec2(tab_width, height),
         )
     };
     let pill_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(1., 4.));
     let pill_radius = 24.;
-    let widest_label = items.iter().fold(0_f32, |width, &(_, label, _, _)| {
-        let galley = painter.layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.), INK);
+    let widest_label = items.iter().fold(0_f32, |width, &(icon, _, _)| {
+        let galley = painter.layout_no_wrap(
+            icon.label().to_owned(),
+            egui::FontId::proportional(13.),
+            INK,
+        );
         width.max(galley.size().x)
     });
     // Use the same type size for every label, with visible space between tabs.
     let font_size = 13. * ((tab_width - 10.) / widest_label.max(1.)).clamp(0.7, 1.);
     let mut clicked = None;
-    for (index, &(icon, label, active, badge)) in items.iter().enumerate() {
+    for (index, &(icon, active, badge)) in items.iter().enumerate() {
+        let label = icon.label();
         let cell = tab_rect(index as f32);
         let inner = pill_rect(cell);
         let response = ui.interact(cell, ui.id().with(("tabs", index)), egui::Sense::click());
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label)
-        });
+        nav_widget_info(&response, icon, active, badge);
         if !active && response.hovered() && !response.clicked() {
             painter.rect_filled(inner, pill_radius, HOVER);
         }
@@ -852,14 +856,12 @@ pub fn bottom_nav(
         if badge {
             tab_painter.circle_filled(icon_center + egui::vec2(12., -7.), 3., PRIMARY);
         }
-        if response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked() {
             clicked = Some(index);
         }
     }
-    if let Some(selected) = clicked.or_else(|| items.iter().position(|&(_, _, active, _)| active)) {
+    if let Some(selected) = clicked.or_else(|| items.iter().position(|&(_, active, _)| active)) {
         // Interpolate the tab index, so resizing never moves the pill out of its dock.
         let duration = if crate::motion::enabled() {
             crate::motion::SECONDS as f32
@@ -876,53 +878,28 @@ pub fn bottom_nav(
             egui::Shape::rect_filled(pill_rect(tab_rect(position)), pill_radius, SELECTED),
         );
     }
-    let info = egui::Rect::from_min_size(
-        egui::pos2(bar.right() + spacing, bar.top()),
-        egui::vec2(info_width, height),
-    );
-    (clicked, info_nav_button(ui, info))
+    clicked
 }
 
-pub fn info_nav_button(ui: &egui::Ui, rect: egui::Rect) -> egui::Response {
-    let response = ui.interact(rect, ui.id().with("project-info"), egui::Sense::click());
+fn nav_widget_info(response: &egui::Response, icon: NavIcon, selected: bool, badge: bool) {
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Info")
+        let label = if badge && matches!(icon, NavIcon::About) {
+            "About — update available"
+        } else {
+            icon.label()
+        };
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
     });
-    let center = rect.center();
-    let focused = response.has_focus();
-    let hovered = response.hovered();
-    let (fill, color) = if hovered || focused {
-        (HOVER, FOCUS)
-    } else {
-        (Color32::TRANSPARENT, MUTED)
-    };
-    let painter = ui.painter();
-    painter.circle(
-        center,
-        10.,
-        fill,
-        egui::Stroke::new(if focused { 2. } else { 1.5 }, color),
-    );
-    painter.circle_filled(center + egui::vec2(0., -4.), 1., color);
-    painter.line_segment(
-        [center + egui::vec2(0., -1.), center + egui::vec2(0., 4.5)],
-        egui::Stroke::new(1.7, color),
-    );
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Info")
 }
 
-pub fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool, badge: bool, width: f32) -> bool {
+pub fn nav_item(ui: &mut egui::Ui, icon: NavIcon, selected: bool, badge: bool, width: f32) -> bool {
     let height = if cfg!(target_os = "android") {
         48.
     } else {
         34.
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
-    });
+    nav_widget_info(&response, icon, selected, badge);
     let painter = ui.painter();
     if selected {
         painter.rect_filled(rect, 9., SELECTED);
@@ -937,12 +914,18 @@ pub fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool, badge: bool, wid
     } else if response.hovered() {
         painter.rect_filled(rect, 9., HOVER);
     }
+    let color = if selected { PRIMARY } else { MUTED };
+    let mut text_left = rect.left() + 12.;
+    if matches!(icon, NavIcon::About) {
+        icon.paint(painter, egui::pos2(text_left + 10., rect.center().y), color);
+        text_left += 28.;
+    }
     painter.text(
-        egui::pos2(rect.left() + 12., rect.center().y),
+        egui::pos2(text_left, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        label,
+        icon.label(),
         egui::FontId::proportional(14.),
-        if selected { PRIMARY } else { MUTED },
+        color,
     );
     if badge {
         painter.circle_filled(egui::pos2(rect.right() - 12., rect.center().y), 3., PRIMARY);
@@ -955,10 +938,9 @@ pub fn nav_item(ui: &mut egui::Ui, label: &str, selected: bool, badge: bool, wid
             egui::StrokeKind::Inside,
         );
     }
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.clicked()
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// `fill` overrides the tile colour, so a primary action can stand out.

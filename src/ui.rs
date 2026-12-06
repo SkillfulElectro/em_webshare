@@ -27,45 +27,6 @@ fn dialog(ctx: &egui::Context, safe: egui::Rect, id: &'static str) -> egui::Moda
     egui::Modal::new(id).area(area).frame(card())
 }
 
-fn project_info(ctx: &egui::Context, safe: egui::Rect, opening: bool) -> bool {
-    let dialog = dialog(ctx, safe, "about-emwebshare").show(ctx, |ui| {
-        // Leave room for the card frame and safe-area margins, even in landscape.
-        ui.set_width((safe.width() - 50.).clamp(1., 360.));
-        if cfg!(target_os = "android") {
-            ui.spacing_mut().interact_size.y = 48.;
-        }
-        egui::ScrollArea::vertical()
-            .max_height((safe.height() - 50.).max(1.))
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.heading("About EMWebShare");
-                ui.weak(format!("Version {}", crate::updates::VERSION));
-                ui.label("Share files and chat over a local network.");
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    let source = crate::source_url();
-                    for (label, url) in [
-                        ("Star on GitHub", crate::PROJECT_URL),
-                        ("Donate or sponsor", SUPPORT_URL),
-                        ("Source code", source.as_str()),
-                        ("License", LICENSE_URL),
-                    ] {
-                        if ui.button(label).clicked() {
-                            ctx.open_url(egui::OpenUrl::new_tab(url));
-                        }
-                    }
-                });
-                let close = ui.button("Close");
-                if opening {
-                    close.request_focus();
-                }
-                close.clicked()
-            })
-            .inner
-    });
-    dialog.inner || (!opening && dialog.should_close())
-}
-
 fn update_details(
     ctx: &egui::Context,
     safe: egui::Rect,
@@ -186,7 +147,6 @@ pub struct Dashboard {
     message: String,
     settings_dirty: bool,
     tab: usize,
-    info_trigger: Option<egui::Id>,
     update_open: bool,
     update_trigger: Option<egui::Id>,
     tab_since: f64,
@@ -256,7 +216,6 @@ impl Dashboard {
             message: String::new(),
             settings_dirty: false,
             tab: 0,
-            info_trigger: None,
             update_open: false,
             update_trigger: None,
             tab_since: f64::NEG_INFINITY,
@@ -587,30 +546,43 @@ impl Dashboard {
         }
     }
 
-    fn updates(&mut self, ui: &mut egui::Ui) {
-        widgets::section(ui, "Preferences", "Updates");
-        ui.colored_label(
-            MUTED,
-            format!("Installed version  v{}", crate::updates::VERSION),
-        );
-        ui.add_space(8.);
-        ui.horizontal(|ui| {
-            ui.allocate_ui(egui::vec2(24., 24.), |ui| {
+    fn about(&mut self, ui: &mut egui::Ui) {
+        widgets::section(ui, "Project", "About EMWebShare");
+        ui.weak(format!("Installed version v{}", crate::updates::VERSION));
+        ui.label("Share files and chat over a local network.");
+        ui.horizontal_wrapped(|ui| {
+            let source = crate::source_url();
+            for (label, url) in [
+                ("Star on GitHub", crate::PROJECT_URL),
+                ("Donate or sponsor", SUPPORT_URL),
+                ("Source code", source.as_str()),
+                ("License", LICENSE_URL),
+            ] {
+                if ui.button(label).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+            }
+        });
+    }
+
+    fn update_controls(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Updates");
+        if !self.updates.status.is_empty() {
+            ui.horizontal(|ui| {
                 if self.updates.checking() {
                     widgets::spinner(ui, 22.);
                 }
+                ui.add(egui::Label::new(&self.updates.status).wrap());
             });
-            ui.add(egui::Label::new(&self.updates.status).truncate());
-        });
+        }
         if self.updates.available.is_some() {
             let details = ui.button("Update details…");
             if details.clicked() {
+                self.updates.take_prompt();
                 self.update_open = true;
                 self.update_trigger = Some(details.id);
             }
         }
-        ui.separator();
-        ui.label(RichText::new("Update preferences").strong());
         let auto = switch(
             ui,
             &mut self.updates.prefs.automatic,
@@ -757,41 +729,32 @@ impl eframe::App for Dashboard {
         }
         let narrow = safe.width() < 600.;
         let previous_tab = self.tab;
-        let info_was_open = self.info_trigger.is_some();
         let update_was_open = self.update_open;
         let mut content_bottom = safe.bottom();
         let update_available = self.updates.available.is_some();
-        let navigation = |ui: &mut egui::Ui,
-                          tab: &mut usize,
-                          info_trigger: &mut Option<egui::Id>,
-                          vertical: bool| {
+        let navigation = |ui: &mut egui::Ui, tab: &mut usize, vertical: bool| {
             use widgets::NavIcon;
             let items = [
-                (NavIcon::Files, "Files", *tab == 0, false),
-                (NavIcon::Chat, "Chat", *tab == 1, false),
-                (NavIcon::Connect, "Connect", *tab == 3, false),
-                (NavIcon::Updates, "Updates", *tab == 2, update_available),
+                (NavIcon::Files, *tab == 0, false),
+                (NavIcon::Chat, *tab == 1, false),
+                (NavIcon::Connect, *tab == 2, false),
+                (NavIcon::About, *tab == 3, update_available),
             ];
-            let (clicked, info) = if vertical {
+            let clicked = if vertical {
                 ui.spacing_mut().item_spacing.y = 4.;
                 let mut clicked = None;
                 let width = ui.available_width();
-                for (index, &(_, label, selected, badge)) in items.iter().enumerate() {
-                    if widgets::nav_item(ui, label, selected, badge, width) {
+                for (index, &(icon, selected, badge)) in items.iter().enumerate() {
+                    if widgets::nav_item(ui, icon, selected, badge, width) {
                         clicked = Some(index);
                     }
                 }
-                let (_, info_rect) =
-                    ui.allocate_space(egui::Vec2::splat(widgets::NAV_TOUCH_TARGET));
-                (clicked, widgets::info_nav_button(ui, info_rect))
+                clicked
             } else {
                 widgets::bottom_nav(ui, &items)
             };
             if let Some(index) = clicked {
-                *tab = [0, 1, 3, 2][index];
-            }
-            if info.clicked() {
-                *info_trigger = Some(info.id);
+                *tab = index;
             }
         };
         #[cfg(not(target_os = "android"))]
@@ -816,7 +779,7 @@ impl eframe::App for Dashboard {
                             .show_inside(ui, |ui| {
                                 ui.add_space(8.);
                                 ui.vertical(|ui| {
-                                    navigation(ui, &mut self.tab, &mut self.info_trigger, true);
+                                    navigation(ui, &mut self.tab, true);
                                 });
                             });
                     }
@@ -829,16 +792,11 @@ impl eframe::App for Dashboard {
                                     .frame(egui::Frame::NONE)
                                     .show_inside(ui, |ui| {
                                         ui.add_space(4.);
-                                        navigation(
-                                            ui,
-                                            &mut self.tab,
-                                            &mut self.info_trigger,
-                                            false,
-                                        );
+                                        navigation(ui, &mut self.tab, false);
                                     });
                             }
                             let current_tab = self.tab;
-                            if current_tab == 3 {
+                            if current_tab == 2 {
                                 egui::TopBottomPanel::bottom("nearby-peers")
                                     .exact_height(42.)
                                     .show_inside(ui, |ui| self.peer.show_nearby(ui));
@@ -905,7 +863,7 @@ impl eframe::App for Dashboard {
                                                     ui.set_min_width(ui.available_width());
                                                     self.files(ui);
                                                 });
-                                            } else if current_tab == 3 {
+                                            } else if current_tab == 2 {
                                                 card().show(ui, |ui| {
                                                     ui.set_min_width(ui.available_width());
                                                     self.peer.show(
@@ -914,10 +872,14 @@ impl eframe::App for Dashboard {
                                                         &self.docs.room,
                                                     );
                                                 });
-                                            } else if current_tab == 2 {
+                                            } else if current_tab == 3 {
                                                 card().show(ui, |ui| {
                                                     ui.set_min_width(ui.available_width());
-                                                    self.updates(ui);
+                                                    self.about(ui);
+                                                });
+                                                card().show(ui, |ui| {
+                                                    ui.set_min_width(ui.available_width());
+                                                    self.update_controls(ui);
                                                 });
                                             }
                                         });
@@ -932,7 +894,7 @@ impl eframe::App for Dashboard {
             }
             ctx.request_repaint();
         }
-        if self.info_trigger.is_none() && self.updates.take_prompt() {
+        if !self.update_open && self.updates.take_prompt() {
             self.update_open = true;
         }
         #[cfg(target_os = "android")]
@@ -952,8 +914,7 @@ impl eframe::App for Dashboard {
             // Android editor: the keyboard is up but typing goes nowhere. Keep
             // the field that was last handed over unless something really ended
             // the edit (a tap away, Back, or another field taking focus).
-            if self.info_trigger.is_none()
-                && !self.update_open
+            if !self.update_open
                 && !crate::android_host::ime_closed()
                 && !ctx.input(|input| input.pointer.any_pressed())
             {
@@ -966,8 +927,7 @@ impl eframe::App for Dashboard {
                 widgets::restore_keyboard_field(ctx, last);
             }
             let field = widgets::take_keyboard_field(ctx).filter(|(field, _)| {
-                self.info_trigger.is_none()
-                    && !self.update_open
+                !self.update_open
                     && previous_tab == self.tab
                     && ctx.memory(|memory| memory.has_focus(field.id))
             });
@@ -1009,13 +969,7 @@ impl eframe::App for Dashboard {
             self.toasts.push(text, tone);
         }
         self.toasts.show(ctx, safe, content_bottom);
-        if let Some(trigger) = self.info_trigger {
-            if project_info(ctx, safe, !info_was_open) {
-                self.info_trigger = None;
-                ctx.memory_mut(|memory| memory.request_focus(trigger));
-                ctx.request_repaint();
-            }
-        } else if self.update_open {
+        if self.update_open {
             let release = self.updates.available.as_ref();
             if release.is_none_or(|release| {
                 update_details(ctx, safe, release, !update_was_open, &mut self.notice)
@@ -1030,7 +984,7 @@ impl eframe::App for Dashboard {
         if self.tab != 0 {
             self.sponsors.pause();
         }
-        if let Some(deadline) = self.peer.repaint_after(self.tab == 3) {
+        if let Some(deadline) = self.peer.repaint_after(self.tab == 2) {
             ctx.request_repaint_after(deadline);
         }
     }

@@ -56,7 +56,7 @@ def word_center(word):
 
 
 def dock_buttons(png):
-    """Locate the four-tab capsule and the separate circled Info control."""
+    """Locate the centered capsule with all four icons, including About."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width, height = image.size
     raised = (38, 51, 55)  # RAISED in web/theme.css
@@ -71,8 +71,8 @@ def dock_buttons(png):
     if len(rows) < 8:
         raise AssertionError("floating tab capsule not found at the bottom of the screen")
     _, left, right = max(rows, key=lambda row: row[2] - row[1])
-    if left < 4 or right > width - 38:
-        raise AssertionError("expected an inset capsule with room for Info beside it")
+    if left < 4 or right > width - 5 or abs(left + right - width + 1) > 6:
+        raise AssertionError("expected a centered, inset capsule")
     center_y = (rows[0][0] + rows[-1][0]) // 2
     tab_width = (right - left) / 4
     centers = [round(left + (index + 0.5) * tab_width) for index in range(4)]
@@ -85,33 +85,19 @@ def dock_buttons(png):
                for x in range(center_x - 12, center_x + 13)
                for y in range(center_y - 17, center_y - 3)) < 8:
             raise AssertionError(f"missing tab icon near x={center_x}")
-    info = [x for x in range(right + 4, width)
-            if any(min(image.getpixel((x, y))) >= 80
-                   for y in range(center_y - 2, center_y + 3))]
-    if not info:
-        raise AssertionError("circled Info button not found beside the capsule")
-    return (centers[2], center_y), ((info[0] + info[-1]) // 2, center_y)
+    return (centers[2], center_y), (centers[3], center_y)
 
 
-def about_close_button(png):
-    """Find Close in the lower half of the centered About dialog."""
-    if not any(word["text"].lower() == "about" for word in words(png)):
-        return None
+def about_page_visible(png):
+    """Read the project links and update section above the floating bar."""
     image = Image.open(io.BytesIO(png)).convert("L")
     width, height = image.size
-    top = height // 2
-    crop = image.crop((0, top, width, height * 7 // 8))
-    scale = 3
-    enlarged = crop.resize((width * scale, crop.height * scale), Image.Resampling.BICUBIC)
-    # Suppress the button outlines and fill: sparse OCR skips the label
-    # inside the focused button when it sees the original screenshot.
+    crop = image.crop((0, 0, width, int(height * 0.84)))
+    enlarged = crop.resize((width * 2, crop.height * 2), Image.Resampling.BICUBIC)
     buffer = io.BytesIO()
     enlarged.point(lambda level: 0 if level >= 130 else 255).save(buffer, format="PNG")
-    for word in words(buffer.getvalue()):
-        if word["text"].lower() == "close":
-            x, y = word_center(word)
-            return x // scale, top + y // scale
-    return None
+    labels = {word["text"].lower().strip(".,:;|") for word in words(buffer.getvalue())}
+    return {"about", "license", "check", "updates"} <= labels
 
 
 def connect_button(png):
@@ -282,23 +268,19 @@ def main(apk):
     width, height = max(width, physical[0]), max(height, physical[1])
     print(f"screen {width}x{height}", flush=True)
 
-    connect_tab, info_button = dock_buttons(png)
+    connect_tab, about_button = dock_buttons(png)
+    adb("shell", "input", "tap", *map(str, about_button))
+    for _ in range(5):
+        time.sleep(0.5)
+        if about_page_visible(screenshot("about")):
+            break
+    else:
+        raise AssertionError("About tab did not show its project links and update controls")
+
+    # The dock remains usable from About; Connect should open with one tap.
     adb("shell", "input", "tap", *map(str, connect_tab))
     time.sleep(1.5)
     screenshot("connect")
-
-    # About overlays the current tab; closing it must return us to Connect.
-    adb("shell", "input", "tap", *map(str, info_button))
-    for _ in range(5):
-        time.sleep(0.5)
-        close = about_close_button(screenshot("about"))
-        if close is not None:
-            x, y = close
-            print(f"tap About Close at {x},{y}", flush=True)
-            adb("shell", "input", "tap", str(x), str(y))
-            break
-    else:
-        raise AssertionError("About dialog did not show a Close button")
 
     # Find fields from their visible labels rather than stale screen
     # percentages; discovery and saved rooms change the form's vertical offset.
