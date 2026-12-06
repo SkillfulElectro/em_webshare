@@ -13,7 +13,7 @@ on:
         default: false
         type: boolean
       publish:
-        description: Publish the release, attach version.json, and update the live feed
+        description: Publish the release and update the root version.json feed
         default: false
         type: boolean
       release_notes:
@@ -317,9 +317,6 @@ jobs:
           packages=(Linux-x64 Windows-x64 macOS-arm64 macOS-x64 Android-{arm64-v8a,armeabi-v7a,x86,x86_64,universal})
           [[ ${#archives[@]} == ${#packages[@]} ]] || { echo 'Expected nine app ZIPs'; exit 1; }
           for package in "${packages[@]}"; do unzip -tq "dist/EMWebShare-$package-v$RELEASE_VERSION.zip"; done
-          python3 .github/scripts/release.py update
-          cp version.json dist/version.json
-          assets=("${archives[@]}" dist/version.json)
           tag="v$RELEASE_VERSION"
           flags=()
           if [[ "$PREVIEW" == true ]]; then flags+=(--prerelease --latest=false); fi
@@ -329,20 +326,23 @@ jobs:
             [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == false ]]
             [[ "$(gh release view "$tag" --json isPrerelease --jq .isPrerelease)" == "$PREVIEW" ]]
             gh release view "$tag" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/release-assets"
-            for file in "${assets[@]}"; do grep -Fqx "${file##*/}" "$RUNNER_TEMP/release-assets"; done
+            for file in "${archives[@]}"; do grep -Fqx "${file##*/}" "$RUNNER_TEMP/release-assets"; done
           else
             notes="[Source code for this release](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA)"
             if [[ -n "$RELEASE_NOTES" ]]; then
               printf -v notes '%s\n\n%s' "$RELEASE_NOTES" "$notes"
             fi
-            gh release create "$tag" "${assets[@]}" \
+            gh release create "$tag" "${archives[@]}" \
               --target "$GITHUB_SHA" --title "EMWebShare $tag" --generate-notes \
               --notes "$notes" "${flags[@]}"
           fi
       - name: Update the live feed on the default branch
         shell: bash
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           set -eu
+          python3 .github/scripts/release.py update
           if ! git diff --quiet -- version.json; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

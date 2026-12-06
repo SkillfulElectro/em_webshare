@@ -1,5 +1,5 @@
 {
   "release": "1.0.3",
   "prerelease": null,
-  "release_notes": "- The bottom tabs now float on the app background, with a sliding highlight and no shared panel.\n- When an update is available, a dialog shows the new version, GitHub release link, and release notes. You can reopen it from Updates.\n- The release includes nine app ZIPs and a `version.json` snapshot. The ZIPs and release assets no longer include `.asc` files."
+  "release_notes": "- The bottom tabs now float on the app background, with a sliding highlight and no shared panel.\n- When an update is available, a dialog shows the new version, GitHub release link, and release notes. You can reopen it from Updates.\n- The release includes nine app ZIPs. The ZIPs and release assets no longer include `.asc` files."
 }

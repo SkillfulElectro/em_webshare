@@ -39,7 +39,7 @@ In GitHub Actions, open **Build all platforms → Run workflow**. Choose a versi
 
 Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare-<platform>-<architecture>-v<version>.zip`. Extract the executable, macOS app or APK before opening it. Android, macOS, and Windows use their platform signing steps; ZIPs do not include `.asc` files or separate signing keys.
 
-After all nine builds pass, the Publish job creates the tagged release with nine ZIPs and a `version.json` snapshot. It then commits any changes to `version.json` on the default branch, where the app reads the live update feed. The feed tracks the highest stable and prerelease versions and their optional release-note summaries independently; an empty channel is `null`. The Publish job requests `contents: write` for its `GITHUB_TOKEN`. Repository and branch rules must allow it to create the release and push the feed update.
+After all nine builds pass, the Publish job creates the tagged release with nine ZIPs. It then updates the repository-root [`version.json`](version.json) on the default branch. This is the live feed the app reads for updates. The feed tracks the highest stable and prerelease versions and their optional release-note summaries independently; an empty channel is `null`. The Publish job requests `contents: write` for its `GITHUB_TOKEN`. Repository and branch rules must allow it to create the release and push the feed update.
 
 The workflow reads these repository secrets:
 
