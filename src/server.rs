@@ -341,6 +341,11 @@ fn routes(api: Api) -> Router {
             "text/plain; charset=utf-8",
             include_str!("../SPONSOR_POLICY.md"),
         ),
+        (
+            "/license",
+            "text/plain; charset=utf-8",
+            include_str!("../LICENSE"),
+        ),
     ] {
         app = app.route(
             path,

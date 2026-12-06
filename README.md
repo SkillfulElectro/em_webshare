@@ -60,7 +60,7 @@ In the native app, **Updates** shows the installed version, a manual check, and 
 
 ## License and trademarks
 
-The software is available under the [GNU Affero General Public License v3.0](LICENSE). The app's **Info** page includes an offline copy of the license and a source code link. See the [trademark notice](TRADEMARKS.md) for use of the EMWebShare name and logos.
+The software is available under the [GNU Affero General Public License v3.0](LICENSE). For an offline copy, start sharing and open `/license` at the room address in your browser. See the [trademark notice](TRADEMARKS.md) for use of the EMWebShare name and logos.
 
 ## Support EMWebShare
 

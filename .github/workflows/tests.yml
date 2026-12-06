@@ -12,6 +12,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Keep file and line numbers in backtraces with smaller test artifacts.
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
   EMWS_REPOSITORY: ${{ github.repository }}
 
 jobs:
@@ -45,6 +47,12 @@ jobs:
       - name: Check web room behavior
         if: runner.os == 'Linux'
         run: node --check web/sponsor.js && node --test .github/scripts/web-room.test.cjs
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.os }}-${{ matrix.target }}
+          cache-bin: 'false'
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - name: Run tests
         run: cargo test --locked --lib
         shell: bash

@@ -34,9 +34,6 @@ fn project_info(ui: &mut egui::Ui) {
                 .open_url(egui::OpenUrl::new_tab(crate::source_url()));
         }
     });
-    ui.collapsing("License (AGPLv3)", |ui| {
-        ui.add(egui::Label::new(include_str!("../LICENSE")).wrap());
-    });
 }
 
 fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
