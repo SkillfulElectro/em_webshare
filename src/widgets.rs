@@ -706,17 +706,14 @@ pub fn bottom_nav(
         egui::Sense::hover(),
     );
 
-    // Reserve touch targets first, then spend any extra width on the longer
-    // labels. This caps the dock's width even in a wide window.
-    let cells = (items.len() + 1) as f32; // includes Info
-    let minimum = NAV_TOUCH_TARGET * cells;
+    // Size the dock as a whole. Only the separate Info button has a fixed width.
+    let tabs = items.len() as f32;
+    let minimum = NAV_TOUCH_TARGET * (tabs + 1.);
     let available = (slot.width() - 16.).max(minimum).min(slot.width());
-    let target = (available / cells).min(NAV_TOUCH_TARGET);
-    let extra = (available - minimum).max(0.);
-    let inset = (extra / 2.).min(4.);
-    let long_labels = items.iter().filter(|(label, _, _)| label.len() > 5).count() as f32;
-    let label_extra = ((extra - 2. * inset) / long_labels.max(1.)).min(16.);
-    let dock_width = target * cells + label_extra * long_labels + 2. * inset;
+    let info_width = (available / (tabs + 1.)).min(NAV_TOUCH_TARGET);
+    let inset = ((available - minimum).max(0.) / 2.).min(4.);
+    let tab_width = ((available - info_width - 2. * inset) / tabs.max(1.)).min(52.);
+    let dock_width = tab_width * tabs + info_width + 2. * inset;
     let rect = egui::Rect::from_center_size(slot.center(), egui::vec2(dock_width, height));
     let plate = rect.shrink2(egui::vec2(0., 4.));
     let painter = ui.painter();
@@ -729,22 +726,25 @@ pub fn bottom_nav(
     painter.add(shadow.as_shape(plate, 20.));
     painter.rect(plate, 20., SURFACE, (1., LINE), egui::StrokeKind::Inside);
 
-    let mut left = rect.left() + inset;
+    let pill = painter.add(egui::Shape::Noop);
+    let tab_left = rect.left() + inset;
+    let tab_rect = |index: f32| {
+        egui::Rect::from_min_size(
+            egui::pos2(tab_left + index * tab_width, rect.top()),
+            egui::vec2(tab_width, height),
+        )
+    };
+    let pill_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(2., 8.));
+    let font_size = if tab_width >= 52. { 13. } else { 12. };
     let mut clicked = None;
     for (index, &(label, active, badge)) in items.iter().enumerate() {
-        let wide = label.len() > 5;
-        let width = target + if wide { label_extra } else { 0. };
-        let cell =
-            egui::Rect::from_min_size(egui::pos2(left, rect.top()), egui::vec2(width, height));
-        left = cell.right();
-        let inner = cell.shrink2(egui::vec2(1., 8.));
+        let cell = tab_rect(index as f32);
+        let inner = pill_rect(cell);
         let response = ui.interact(cell, ui.id().with(("tabs", index)), egui::Sense::click());
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label)
         });
-        if active {
-            painter.rect_filled(inner, 16., SELECTED);
-        } else if response.hovered() {
+        if !active && response.hovered() && !response.clicked() {
             painter.rect_filled(inner, 16., HOVER);
         }
         if response.has_focus() {
@@ -755,7 +755,6 @@ pub fn bottom_nav(
                 egui::StrokeKind::Inside,
             );
         }
-        let font_size = if wide && width < 56. { 12. } else { 14. };
         painter.with_clip_rect(cell).text(
             cell.center(),
             egui::Align2::CENTER_CENTER,
@@ -773,7 +772,24 @@ pub fn bottom_nav(
             clicked = Some(index);
         }
     }
-    let info = egui::Rect::from_min_size(egui::pos2(left, rect.top()), egui::vec2(target, height));
+    if let Some(selected) = clicked.or_else(|| items.iter().position(|&(_, active, _)| active)) {
+        // Interpolate the tab index, so resizing never moves the pill out of its dock.
+        let duration = if crate::motion::enabled() {
+            crate::motion::SECONDS as f32
+        } else {
+            0.
+        };
+        let goal = selected as f32;
+        let current = ui
+            .ctx()
+            .animate_value_with_time(ui.id().with("dock-pill"), goal, duration);
+        let position = if duration > 0. { current } else { goal };
+        painter.set(
+            pill,
+            egui::Shape::rect_filled(pill_rect(tab_rect(position)), 16., SELECTED),
+        );
+    }
+    let info = egui::Rect::from_min_size(tab_rect(tabs).min, egui::vec2(info_width, height));
     let divider = egui::pos2(info.left(), rect.center().y);
     painter.line_segment(
         [divider - egui::vec2(0., 8.), divider + egui::vec2(0., 8.)],
