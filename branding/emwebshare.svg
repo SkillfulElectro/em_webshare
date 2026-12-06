@@ -1,30 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <title>EMWebShare file relay</title>
-  <desc>A folded file connects two nearby peers.</desc>
-  <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#30294c"/>
-      <stop offset="1" stop-color="#17192e"/>
-    </linearGradient>
-    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
-      <stop stop-color="#675983"/>
-      <stop offset="1" stop-color="#2d2e4c"/>
-    </linearGradient>
-    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
-      <stop stop-color="#f4eaff"/>
-      <stop offset="1" stop-color="#b4a5ff"/>
-    </linearGradient>
-  </defs>
-  <rect x="12" y="12" width="232" height="232" rx="58" fill="url(#tile)" stroke="url(#edge)" stroke-width="2"/>
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="12">
-    <path stroke="#80efce" d="M52 156h19l23-23h20"/>
-    <path stroke="#ffbd93" d="M204 100h-19l-23 23h-20"/>
-  </g>
-  <circle cx="52" cy="156" r="14" fill="#80efce"/>
-  <circle cx="204" cy="100" r="14" fill="#ffbd93"/>
-  <path fill="url(#paper)" d="M96 56h37v30q0 11 11 11h26v81q0 12-12 12H96q-12 0-12-12V68q0-12 12-12Z"/>
-  <path fill="#e2d0ff" d="M143 57l26 30h-23q-3 0-3-3Z"/>
-  <!-- The angled lines continue through the paper as two short traces. -->
-  <path fill="none" stroke="#5b4b91" stroke-linecap="round" stroke-linejoin="round" stroke-width="10"
-        d="M91 136l3-3h21M163 122l-1 1h-20"/>
+  <title>EMWebShare</title>
+  <desc>Two shapes pass around each other, leaving a wave of open space between them.</desc>
+  <path fill="#8268fa"
+        d="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
+  <path fill="#ffab4e" transform="rotate(180 128 128)"
+        d="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
 </svg>

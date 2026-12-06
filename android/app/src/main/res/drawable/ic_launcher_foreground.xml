@@ -3,37 +3,15 @@
     android:height="108dp"
     android:viewportWidth="256"
     android:viewportHeight="256">
-    <!-- Keep the two peer nodes inside the adaptive icon's safe circle. -->
-    <group android:pivotX="128" android:pivotY="128" android:scaleX="0.74" android:scaleY="0.74">
+    <!-- Keep the outer tips inside the adaptive icon's safe circle. -->
+    <group android:pivotX="128" android:pivotY="128" android:scaleX="0.64" android:scaleY="0.64">
         <path
-            android:strokeColor="#80efce"
-            android:strokeWidth="12"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M52 156h19l23-23h20"/>
-        <path
-            android:strokeColor="#ffbd93"
-            android:strokeWidth="12"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M204 100h-19l-23 23h-20"/>
-        <path
-            android:fillColor="#80efce"
-            android:pathData="M38 156a14 14 0 1 0 28 0a14 14 0 1 0-28 0Z"/>
-        <path
-            android:fillColor="#ffbd93"
-            android:pathData="M190 100a14 14 0 1 0 28 0a14 14 0 1 0-28 0Z"/>
-        <path
-            android:fillColor="#d4c5ff"
-            android:pathData="M96 56h37v30q0 11 11 11h26v81q0 12-12 12H96q-12 0-12-12V68q0-12 12-12Z"/>
-        <path
-            android:fillColor="#e2d0ff"
-            android:pathData="M143 57l26 30h-23q-3 0-3-3Z"/>
-        <path
-            android:strokeColor="#5b4b91"
-            android:strokeWidth="10"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M91 136l3-3h21M163 122l-1 1h-20"/>
+            android:fillColor="#8268fa"
+            android:pathData="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
+        <group android:pivotX="128" android:pivotY="128" android:rotation="180">
+            <path
+                android:fillColor="#ffab4e"
+                android:pathData="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
+        </group>
     </group>
 </vector>

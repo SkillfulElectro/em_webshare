@@ -1,24 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="504" height="189" viewBox="0 0 504 189">
-  <title>EMWebShare shares files between nearby devices</title>
+  <title>EMWebShare sponsor artwork</title>
   <defs>
-    <pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
-      <circle cx="9" cy="9" r="1" fill="#564b74"/>
-    </pattern>
     <linearGradient id="backdrop" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#28243e"/>
-      <stop offset="1" stop-color="#191c31"/>
+      <stop stop-color="#211b35"/>
+      <stop offset="1" stop-color="#191620"/>
+    </linearGradient>
+    <linearGradient id="violet">
+      <stop stop-color="#8268fa" stop-opacity="0"/>
+      <stop offset="1" stop-color="#8268fa" stop-opacity=".6"/>
+    </linearGradient>
+    <linearGradient id="amber">
+      <stop stop-color="#ffab4e" stop-opacity=".54"/>
+      <stop offset="1" stop-color="#ffab4e" stop-opacity="0"/>
     </linearGradient>
   </defs>
   <rect width="504" height="189" rx="16" fill="url(#backdrop)"/>
-  <rect width="504" height="189" rx="16" fill="url(#grid)" opacity=".6"/>
-  <g fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
-    <path stroke="#80efce" d="M113 95h34l25 15h57"/>
-    <path stroke="#ffbd93" d="M275 79h57l25 16h42"/>
-    <path stroke="#a6f5de" d="M38 115h76M49 101V74q0-5 5-5h49q5 0 5 5v27Z"/>
-    <rect x="399" y="60" width="38" height="69" rx="8" stroke="#ffd1b5"/>
-    <path stroke="#ffd1b5" d="M414 119h8"/>
+  <g fill="none" stroke-linecap="round">
+    <path stroke="url(#violet)" stroke-width="9" d="M12 148C72 149 98 128 121 93C137 69 153 57 175 56"/>
+    <path stroke="url(#violet)" stroke-width="2" d="M22 170C92 168 121 145 145 108C152 97 160 88 169 83"/>
+    <path stroke="url(#amber)" stroke-width="9" d="M329 133C351 132 367 120 383 96C406 61 432 40 492 41"/>
+    <path stroke="url(#amber)" stroke-width="2" d="M335 106C344 101 352 92 359 81C383 44 412 21 482 19"/>
   </g>
-  <circle cx="147" cy="95" r="6" fill="#a6f5de"/>
-  <circle cx="357" cy="95" r="6" fill="#ffd1b5"/>
-  <image href="emwebshare.svg" x="183" y="25" width="138" height="138"/>
+  <image href="emwebshare.svg" x="166" y="8.5" width="172" height="172"/>
 </svg>
