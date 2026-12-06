@@ -268,7 +268,7 @@ pub fn take_ime_closed() -> bool {
 
 #[no_mangle]
 extern "system" fn Java_com_FC_EmWebShare_ShareActivity_setActivity(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _: jni::objects::JClass,
     activity: JObject,
 ) {

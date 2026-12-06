@@ -141,7 +141,7 @@ impl Connections {
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared) {
         egui::Frame::new()
             .fill(widgets::CANVAS)
-            .stroke(egui::Stroke::new(1., widgets::LINE))
+            .stroke(egui::Stroke::new(1.0_f32, widgets::LINE))
             .inner_margin(egui::Margin::same(5))
             .corner_radius(12)
             .show(ui, |ui| {
@@ -682,7 +682,7 @@ fn select_file(
     for file in &files[start..(start + PAGE_SIZE).min(files.len())] {
         egui::Frame::new()
             .fill(widgets::RAISED)
-            .stroke(egui::Stroke::new(1., widgets::LINE))
+            .stroke(egui::Stroke::new(1.0_f32, widgets::LINE))
             .corner_radius(10)
             .inner_margin(10)
             .show(ui, |ui| {

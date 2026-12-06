@@ -694,7 +694,7 @@ pub fn status(ui: &mut egui::Ui, label: impl Into<String>, color: Color32) {
     let label: String = label.into();
     egui::Frame::new()
         .fill(CANVAS)
-        .stroke(egui::Stroke::new(1., LINE))
+        .stroke(egui::Stroke::new(1.0_f32, LINE))
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(9, 4))
         .show(ui, |ui| {
@@ -705,7 +705,7 @@ pub fn status(ui: &mut egui::Ui, label: impl Into<String>, color: Color32) {
 pub fn empty_state(ui: &mut egui::Ui, title: &str, hint: &str) {
     egui::Frame::new()
         .fill(CANVAS)
-        .stroke(egui::Stroke::new(1., LINE))
+        .stroke(egui::Stroke::new(1.0_f32, LINE))
         .corner_radius(12)
         .inner_margin(12)
         .show(ui, |ui| {
@@ -813,7 +813,7 @@ impl NavIcon {
     }
 
     fn paint(self, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
-        let stroke = egui::Stroke::new(1.8, color);
+        let stroke = egui::Stroke::new(1.8_f32, color);
         let point = |x, y| center + egui::vec2(x, y);
         let line = |points: &[(f32, f32)]| {
             painter.add(egui::Shape::line(
@@ -937,7 +937,7 @@ pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Opti
             painter.rect_stroke(
                 inner,
                 pill_radius,
-                egui::Stroke::new(2., FOCUS),
+                egui::Stroke::new(2.0_f32, FOCUS),
                 egui::StrokeKind::Inside,
             );
         }
@@ -1371,7 +1371,7 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, full_row: bool) -> egui
 fn bubble(ui: &mut egui::Ui, msg: &Message) -> bool {
     let response = egui::Frame::new()
         .fill(RAISED)
-        .stroke(egui::Stroke::new(1., LINE))
+        .stroke(egui::Stroke::new(1.0_f32, LINE))
         .inner_margin(9)
         .corner_radius(12)
         .show(ui, |ui| {
@@ -1445,14 +1445,14 @@ pub fn focus_ring(ui: &egui::Ui, response: &egui::Response, radius: f32) {
 }
 
 /// Put `text` on the clipboard on every platform.
-pub fn copy_text(ui: &egui::Ui, text: &str) {
+pub fn copy_text(_ui: &egui::Ui, text: &str) {
     #[cfg(target_os = "android")]
     {
         let _ = crate::android_host::copy_text(text, false);
     }
     #[cfg(not(target_os = "android"))]
     {
-        ui.ctx().copy_text(text.to_owned());
+        _ui.ctx().copy_text(text.to_owned());
     }
 }
 
@@ -1619,7 +1619,7 @@ pub fn composer(ui: &mut egui::Ui, draft: &mut String, ready: bool, message_heig
                             .corner_radius(14)
                             .fill(CANVAS)
                             .inner_margin(egui::Margin::symmetric(9, 4))
-                            .stroke(egui::Stroke::new(1., OUTLINE))
+                            .stroke(egui::Stroke::new(1.0_f32, OUTLINE))
                             .begin(ui);
                         let inner_height = message_height - 10.;
                         frame.content_ui.spacing_mut().scroll =

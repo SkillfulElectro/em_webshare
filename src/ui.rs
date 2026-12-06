@@ -534,7 +534,7 @@ impl Dashboard {
             } else {
                 egui::Frame::new()
                     .fill(widgets::RAISED)
-                    .stroke(egui::Stroke::new(1., widgets::LINE))
+                    .stroke(egui::Stroke::new(1.0_f32, widgets::LINE))
                     .inner_margin(10)
                     .corner_radius(10)
             };
