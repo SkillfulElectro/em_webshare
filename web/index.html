@@ -13,7 +13,6 @@
 
     <dialog id="password-modal" class="modal" aria-labelledby="password-title">
         <div class="modal-content">
-            <p class="eyebrow">Private room</p>
             <h2 id="password-title">Join the room</h2>
             <label for="password-input">Room password</label>
             <div class="action-row">
@@ -64,9 +63,9 @@
                 <a id="sponsor-visit" class="sponsor-link" href="https://t.me/mronoob" target="_blank" rel="noopener noreferrer" aria-label="Visit sponsor" aria-describedby="sponsor-message">
                     <img id="sponsor-art" src="/sponsor.png" width="72" height="40" alt="">
                     <span class="sponsor-copy">
-                        <strong id="sponsor-title">Sponsor us</strong>
-                        <span id="sponsor-message">Ask us on Telegram.</span>
-                        <span class="sponsor-eyebrow">Visit ↗</span>
+                        <strong id="sponsor-title">Sponsor EMWebShare</strong>
+                        <span id="sponsor-message">Contact us on Telegram.</span>
+                        <span class="sponsor-eyebrow" aria-hidden="true">Visit ↗</span>
                     </span>
                 </a>
                 <div class="sponsor-tools">
@@ -133,15 +132,14 @@
         <div id="chat-body">
             <div id="chat-inner">
                 <div id="chat-user-row">
-                    <input id="chat-username-input" type="text" aria-label="Your display name"
-                           placeholder="Your display name"
+                    <label for="chat-username-input">Display name</label>
+                    <input id="chat-username-input" type="text" placeholder="User"
                            autocomplete="off" spellcheck="false"/>
-                    <button id="chat-set-btn">Set name</button>
                 </div>
                 <div id="chat-messages" role="log" aria-label="Messages" tabindex="0"></div>
                 <div id="chat-input-row">
-                    <textarea id="chat-input" rows="1" aria-label="Message"
-                              placeholder="Message"
+                    <textarea id="chat-input" rows="2" aria-label="Message"
+                              placeholder="Message…"
                               autocomplete="off" spellcheck="true"></textarea>
                     <button id="chat-send-btn" class="icon-btn send" aria-label="Send message" title="Send message"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11.5 21 3l-8.5 18-2.3-7.2L3 11.5z"/><path d="m10.2 13.8 4.3-4.3"/></svg></button>
                 </div>

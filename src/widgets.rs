@@ -57,11 +57,11 @@ pub fn text_field(
     field: egui::TextEdit<'_>,
     _password: bool,
 ) -> egui::Response {
-    text_field_with_mode(ui, id, field, _password, false)
+    text_field_with_mode(ui, id, field, _password, false, 0)
 }
 
 pub fn multiline_field(ui: &mut egui::Ui, id: &str, field: egui::TextEdit<'_>) -> egui::Response {
-    text_field_with_mode(ui, id, field, false, true)
+    text_field_with_mode(ui, id, field, false, true, 0)
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -74,6 +74,11 @@ pub struct KeyboardField {
 
 #[cfg(any(target_os = "android", test))]
 const KEYBOARD_FIELD: egui::Id = egui::Id::NULL;
+
+#[cfg(any(target_os = "android", test))]
+fn keep_chat_keyboard_id() -> egui::Id {
+    egui::Id::new("keep-chat-keyboard")
+}
 
 #[cfg(target_os = "android")]
 const REVEAL_KEYBOARD_FIELD: egui::Id = egui::Id::NULL;
@@ -113,6 +118,9 @@ fn record_keyboard_field(response: &egui::Response, password: bool, multiline: b
 
 #[cfg(any(target_os = "android", test))]
 pub fn release_focus_on_outside_press(ctx: &egui::Context) {
+    if ctx.data_mut(|data| data.remove_temp::<bool>(keep_chat_keyboard_id())) == Some(true) {
+        return;
+    }
     // Call after laying out the frame. egui drops focus itself only when the
     // focused widget is actually laid out that frame; a field scrolled out of
     // view would otherwise keep the Android editor open forever.
@@ -179,6 +187,7 @@ fn text_field_with_mode(
     field: egui::TextEdit<'_>,
     _password: bool,
     _multiline: bool,
+    radius: u8,
 ) -> egui::Response {
     let id = ui.make_persistent_id(id);
     ui.scope(|ui| {
@@ -191,7 +200,7 @@ fn text_field_with_mode(
             &mut widgets.open,
             &mut widgets.noninteractive,
         ] {
-            state.corner_radius = egui::CornerRadius::ZERO;
+            state.corner_radius = egui::CornerRadius::same(radius);
         }
         #[cfg(target_os = "android")]
         let menu_event = ui
@@ -598,19 +607,6 @@ pub fn card() -> egui::Frame {
         .stroke(egui::Stroke::new(1.0_f32, LINE))
 }
 
-pub fn empty_state(ui: &mut egui::Ui, title: &str, detail: &str) {
-    egui::Frame::new()
-        .fill(CANVAS)
-        .stroke(egui::Stroke::new(1.0_f32, LINE))
-        .inner_margin(16)
-        .corner_radius(12)
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(title).strong());
-            ui.add(egui::Label::new(RichText::new(detail).color(MUTED)).wrap());
-        });
-}
-
 pub fn pager(ui: &mut egui::Ui, page: &mut usize, pages: usize) {
     if ui
         .add_enabled(*page > 0, egui::Button::new("Previous"))
@@ -647,11 +643,6 @@ pub fn primary(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Response 
         )
     })
     .inner
-}
-
-pub fn section(ui: &mut egui::Ui, eyebrow: &str, title: &str) {
-    ui.label(RichText::new(eyebrow).small().strong().color(FOCUS));
-    ui.heading(RichText::new(title).color(INK));
 }
 
 /// A fixed-size tile naming a file's type. It is allocated before the name, so
@@ -1300,29 +1291,24 @@ pub fn copy_text(ui: &egui::Ui, text: &str) {
     }
 }
 
-pub struct ComposerResponse {
-    pub name_changed: bool,
-    pub send: bool,
-}
-
-fn message_editor(ui: &mut egui::Ui, draft: &mut String, width: f32) -> bool {
-    let margin = egui::Margin::symmetric(4, 2);
+fn message_editor(ui: &mut egui::Ui, draft: &mut String, height: f32) -> (egui::Response, bool) {
     let edit = egui::TextEdit::multiline(draft)
-        .desired_rows(1)
-        .margin(margin)
-        .desired_width((width - margin.sum().x).max(1.))
-        .hint_text("Write a message…");
+        .min_size(egui::vec2(0., height))
+        .margin(egui::Margin::ZERO)
+        .desired_width(ui.available_width())
+        .hint_text("Message…")
+        .frame(false);
     #[cfg(target_os = "android")]
     {
-        multiline_field(ui, "chat-message", edit);
-        false // The soft keyboard edits multiple lines; the Send button submits.
+        // The soft keyboard edits multiple lines; the Send button submits.
+        (multiline_field(ui, "chat-message", edit), false)
     }
     #[cfg(not(target_os = "android"))]
     {
         let newline = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
         let field = multiline_field(ui, "chat-message", edit.return_key(newline));
         if !field.has_focus() || !field.enabled() {
-            return false;
+            return (field, false);
         }
         // Enter can accept an IME candidate. Track preedit across frames and
         // let a commit and its accompanying keypress finish without sending.
@@ -1350,13 +1336,14 @@ fn message_editor(ui: &mut egui::Ui, draft: &mut String, width: f32) -> bool {
         });
         if let Some(active) = preedit {
             ui.data_mut(|data| data.insert_temp(ime_id, active));
-            return false;
+            return (field, false);
         }
         if field.gained_focus() {
             ui.data_mut(|data| data.remove::<bool>(ime_id));
-            return false;
+            return (field, false);
         }
-        enter && !ui.data(|data| data.get_temp::<bool>(ime_id).unwrap_or(false))
+        let send = enter && !ui.data(|data| data.get_temp::<bool>(ime_id).unwrap_or(false));
+        (field, send)
     }
 }
 
@@ -1382,7 +1369,7 @@ fn desktop_chat_enter_edits_or_sends_only_when_the_message_has_focus() {
                     } else {
                         ui.memory_mut(|mem| mem.surrender_focus(id));
                     }
-                    send |= message_editor(ui, &mut draft, 200.);
+                    send |= message_editor(ui, &mut draft, 52.).1;
                 });
             },
         );
@@ -1428,37 +1415,87 @@ fn desktop_chat_enter_edits_or_sends_only_when_the_message_has_focus() {
     assert!(!frame(false, vec![press(), release()]).0);
 }
 
-pub fn composer(
-    ui: &mut egui::Ui,
-    username: &mut String,
-    draft: &mut String,
-    ready: bool,
-) -> ComposerResponse {
-    let name = text_field(
-        ui,
-        "chat-name",
-        egui::TextEdit::singleline(username)
-            .hint_text("Your display name")
-            .desired_width(ui.available_width()),
-        false,
-    );
-    let send = ui
-        .horizontal(|ui| {
-            let button_width = ui.spacing().interact_size.x.max(40.);
-            let field_width = ui.available_width() - button_width - ui.spacing().item_spacing.x;
-            let enter = ui
-                .add_enabled_ui(ready, |ui| message_editor(ui, draft, field_width))
+pub fn display_name(ui: &mut egui::Ui, username: &mut String) -> bool {
+    ui.horizontal(|ui| {
+        let label = ui.label(RichText::new("Display name").small().color(MUTED));
+        let width = ui.available_width().min(290.);
+        let name = text_field_with_mode(
+            ui,
+            "chat-name",
+            egui::TextEdit::singleline(username)
+                .hint_text("User")
+                .margin(egui::Margin::symmetric(8, 5))
+                .min_size(egui::vec2(0., 34.))
+                .desired_width(width - 16.),
+            false,
+            false,
+            8,
+        );
+        name.labelled_by(label.id).changed()
+    })
+    .inner
+}
+
+pub fn composer(ui: &mut egui::Ui, draft: &mut String, ready: bool, message_height: f32) -> bool {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), message_height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().interact_size = egui::vec2(48., 44.);
+            let width = (ui.available_width() - 48. - ui.spacing().item_spacing.x).max(44.);
+            // Fixed viewport: a long draft scrolls inside the editor instead
+            // of pushing the conversation, Send, or the dock offscreen.
+            let (_field, enter) = ui
+                .allocate_ui_with_layout(
+                    egui::vec2(width, message_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        let mut frame = egui::Frame::new()
+                            .corner_radius(10)
+                            .fill(CANVAS)
+                            .inner_margin(egui::Margin::symmetric(9, 4))
+                            .stroke(egui::Stroke::new(1., OUTLINE))
+                            .begin(ui);
+                        let inner_height = message_height - 10.;
+                        frame.content_ui.spacing_mut().scroll =
+                            egui::style::ScrollStyle::floating();
+                        let (field, enter) = egui::ScrollArea::vertical()
+                            .id_salt("draft-scroll")
+                            .max_height(inner_height)
+                            .min_scrolled_height(inner_height)
+                            .auto_shrink([false, false])
+                            .drag_to_scroll(false)
+                            .show(&mut frame.content_ui, |ui| {
+                                message_editor(ui, draft, inner_height)
+                            })
+                            .inner;
+                        if field.has_focus() {
+                            frame.frame.stroke.color = FOCUS;
+                        }
+                        frame.end(ui);
+                        (field, enter)
+                    },
+                )
                 .inner;
             let can_send = ready && !draft.trim().is_empty();
-            let clicked =
-                icon_button_on(ui, Icon::Send, "Send message", can_send, Some(PRIMARY)).clicked();
-            can_send && (enter || clicked)
-        })
-        .inner;
-    ComposerResponse {
-        name_changed: name.changed(),
-        send,
-    }
+            let send = icon_button_on(ui, Icon::Send, "Send message", can_send, Some(PRIMARY));
+            #[cfg(any(target_os = "android", test))]
+            if ui.memory(|memory| memory.had_focus_last_frame(_field.id))
+                && (send.clicked()
+                    || (send.is_pointer_button_down_on()
+                        && ui.input(|input| input.pointer.any_pressed())))
+            {
+                // egui drops the field on pointer-down, before Send fires on
+                // release. Keep the same Android editor active on both frames.
+                _field.request_focus();
+                record_keyboard_field(&_field, false, true);
+                ui.data_mut(|data| data.insert_temp(keep_chat_keyboard_id(), true));
+                ui.ctx().request_repaint();
+            }
+            can_send && (enter || send.clicked())
+        },
+    )
+    .inner
 }
 
 /// The window title bar for desktop platforms. It is painted in the app's own

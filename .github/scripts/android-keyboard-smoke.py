@@ -85,7 +85,7 @@ def dock_buttons(png):
                for x in range(center_x - 12, center_x + 13)
                for y in range(center_y - 17, center_y - 3)) < 8:
             raise AssertionError(f"missing tab icon near x={center_x}")
-    return (centers[2], center_y), (centers[3], center_y)
+    return [(x, center_y) for x in centers]
 
 
 def about_page_visible(png):
@@ -108,7 +108,7 @@ def connect_button(png):
     width, height = image.size
     x = int(width * 0.15)
     candidates = []
-    for y in range(int(height * 0.42), int(height * 0.84)):
+    for y in range(int(height * 0.28), int(height * 0.84)):
         # Sample the left side of the button where the fill dominates the text.
         green_pixels = 0
         for column in range(x - 12, x + 13):
@@ -162,7 +162,7 @@ def room_field_point(png, password_label, field):
 
 
 def tap_room_field(field, tries=10):
-    """The password label anchors both fields, even when the address help wraps."""
+    """The password label anchors both fields as the form scrolls."""
     for _ in range(tries):
         png = screenshot("screen")
         for word in words(png):
@@ -246,7 +246,71 @@ def editing_room_field(state, field):
     if match is None:
         return False
     input_type = int(match[1], 16)
+    if field == "chat":
+        return (input_type & 0x2000f) == 0x20001  # Multiline text.
     return (input_type & 0xfff) == (0x81 if field == "password" else 0x01)
+
+
+def chat_send_button(png):
+    """Locate the mint Send button at the right edge, above the keyboard."""
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    width, height = image.size
+    mint = {(145, 235, 174), (175, 243, 197), (117, 214, 151)}
+    rows = []
+    for y in range(int(height * 0.12), int(height * 0.75)):
+        span = [x for x in range(int(width * 0.78), width)
+                if image.getpixel((x, y)) in mint]
+        if len(span) >= 18 and span[-1] - span[0] >= 24:
+            rows.append((y, span[0], span[-1]))
+    if len(rows) < 18 or rows[-1][0] - rows[0][0] > 100:
+        return None
+    _, left, right = max(rows, key=lambda row: row[2] - row[1])
+    return (left + right) // 2, (rows[0][0] + rows[-1][0]) // 2
+
+
+def check_chat_keyboard(chat_tab, connect_tab):
+    adb("shell", "input", "tap", *map(str, chat_tab))
+    for _ in range(5):
+        time.sleep(0.5)
+        labels = words(screenshot("chat"))
+        hint = next((word for word in labels
+                     if word["text"].lower().startswith("message")
+                     and chat_tab[1] * 0.72 < int(word["top"]) < chat_tab[1]), None)
+        if hint is not None:
+            adb("shell", "input", "tap", *map(str, word_center(hint)))
+            break
+    else:
+        raise AssertionError("chat composer was not visible above the dock")
+    wait_for(lambda s: editing_room_field(s, "chat"), "chat opens a multiline keyboard")
+    for message in ("Hello", "Again"):
+        adb("shell", "input", "text", message)
+        for _ in range(5):
+            time.sleep(0.5)
+            point = chat_send_button(screenshot("chat-draft"))
+            if point is not None:
+                adb("shell", "input", "tap", *map(str, point))
+                break
+        else:
+            raise AssertionError("Send was not visible with the keyboard open")
+        time.sleep(0.8)
+        if not editing_room_field(input_state(), "chat"):
+            raise AssertionError("Send closed or switched the chat keyboard")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    wait_for(lambda s: shown(s, False), "Back closes the chat keyboard")
+    for _ in range(5):
+        time.sleep(0.5)
+        png = screenshot("chat-sent")
+        image = Image.open(io.BytesIO(png))
+        # Exclude the composer to verify both strings reached the conversation.
+        crop = image.crop((0, 0, image.width, int(image.height * .72)))
+        buffer = io.BytesIO()
+        crop.save(buffer, format="PNG")
+        labels = {word["text"].lower() for word in words(buffer.getvalue())}
+        if {"hello", "again"} <= labels:
+            break
+    else:
+        raise AssertionError("both messages should arrive without reopening the keyboard")
+    adb("shell", "input", "tap", *map(str, connect_tab))
 
 
 def main(apk):
@@ -268,7 +332,7 @@ def main(apk):
     width, height = max(width, physical[0]), max(height, physical[1])
     print(f"screen {width}x{height}", flush=True)
 
-    connect_tab, about_button = dock_buttons(png)
+    _, chat_tab, connect_tab, about_button = dock_buttons(png)
     adb("shell", "input", "tap", *map(str, about_button))
     for _ in range(5):
         time.sleep(0.5)
@@ -277,8 +341,7 @@ def main(apk):
     else:
         raise AssertionError("About tab did not show its project links and update controls")
 
-    # The dock remains usable from About; Connect should open with one tap.
-    adb("shell", "input", "tap", *map(str, connect_tab))
+    check_chat_keyboard(chat_tab, connect_tab)
     time.sleep(1.5)
     screenshot("connect")
 

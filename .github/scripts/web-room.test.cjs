@@ -52,7 +52,7 @@ function room({ renderChat = false } = {}) {
         clearTimeout(id) { timers.delete(id); },
         fetch(url, options) {
             return new Promise(resolve => requests.push({
-                url, signal: options?.signal,
+                url, signal: options?.signal, body: options?.body,
                 reply(data, status = 200) { resolve({ ok: status < 400, status, json: async () => data }); }
             }));
         }
@@ -311,6 +311,29 @@ test('desktop browser Enter does not send on repeat or IME confirmation', () => 
     assert.equal(requests.length, 0);
     assert.equal(key({}), true);
     assert.equal(requests[0].url, '/api/chat');
+});
+
+test('touch Send preserves the editor and uses the latest display name', async () => {
+    const { context, requests } = room();
+    context.window = { matchMedia: () => ({ matches: true }) };
+    context.initChat();
+    const input = context.document.getElementById('chat-input');
+    const name = context.document.getElementById('chat-username-input');
+    const button = context.document.getElementById('chat-send-btn');
+    name.value = '  Room Guest  ';
+    name.input();
+    input.value = 'First message';
+    context.document.activeElement = input;
+    let prevented = false;
+    button.pointerdown({ button: 0, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    button.onclick();
+    assert.equal(requests[0].url, '/api/chat');
+    assert.deepEqual(JSON.parse(requests[0].body), { username: 'Room Guest', message: 'First message' });
+    requests[0].reply(null, 201);
+    await settle();
+    assert.equal(input.value, '');
+    assert.equal(context.document.activeElement, input);
 });
 
 test('chat autogrow leaves layout to supporting browsers and reads fallback height once', () => {

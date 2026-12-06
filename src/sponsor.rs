@@ -458,11 +458,11 @@ impl Sponsors {
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime) {
         self.update(ui.ctx(), rt);
         let title = self.current.map_or_else(
-            || "Sponsor us".to_owned(),
+            || "Sponsor EMWebShare".to_owned(),
             |index| self.campaigns[index].title.clone(),
         );
         let message = self.current.map_or_else(
-            || "Ask us on Telegram.".to_owned(),
+            || "Contact us on Telegram.".to_owned(),
             |index| self.campaigns[index].message.clone(),
         );
         let destination = self
@@ -545,29 +545,39 @@ impl Sponsors {
         );
 
         let painter = ui.painter().clone();
+        let text_left = art_rect.right() + if narrow { 8. } else { 12. };
         let background = self
             .background
             .texture
             .as_ref()
             .filter(|_| rect.is_positive());
-        painter.rect_filled(rect, 10., crate::widgets::SURFACE);
+        painter.rect_filled(rect, 12., crate::widgets::SURFACE);
         if let Some(background) = background {
             let uv = cover_uv(background.size_vec2(), rect.size());
-            // Keep the same contrast even with a white or high-contrast image.
+            // Keep the image visible around the link and controls, then dim
+            // the copy area separately so even bright artwork is readable.
             painter.add(
-                egui::epaint::RectShape::filled(rect, 10., egui::Color32::from_white_alpha(46))
+                egui::epaint::RectShape::filled(rect, 12., egui::Color32::from_white_alpha(92))
                     .with_texture(background.id(), uv),
+            );
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(text_left - 4., inner.top()),
+                    egui::pos2(link_rect.right(), inner.bottom()),
+                ),
+                8.,
+                crate::widgets::SURFACE.gamma_multiply(0.75),
             );
         }
         painter.rect_stroke(
             rect,
-            10.,
+            12.,
             (1., crate::widgets::LINE),
             egui::StrokeKind::Inside,
         );
         if visit.hovered() {
             let hover = if background.is_some() {
-                crate::widgets::RAISED.gamma_multiply(0.45)
+                crate::widgets::RAISED.gamma_multiply(0.35)
             } else {
                 crate::widgets::RAISED
             };
@@ -575,17 +585,17 @@ impl Sponsors {
         }
         visit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, &title));
         crate::widgets::focus_ring(ui, &visit, 8.);
-        painter.image(
-            texture,
-            art_rect,
-            egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)),
-            egui::Color32::WHITE,
+        painter.rect_filled(art_rect, 6., crate::widgets::CANVAS);
+        painter.add(
+            egui::epaint::RectShape::filled(art_rect, 6., egui::Color32::WHITE).with_texture(
+                texture,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+            ),
         );
         let ready = self.feed.is_none();
         crate::widgets::paint_icon_button(ui, sound_rect, &sound, Icon::Speaker(on), ready);
         crate::widgets::paint_icon_button(ui, refresh_rect, &refresh, Icon::Refresh, ready);
 
-        let text_left = art_rect.right() + if narrow { 8. } else { 12. };
         let text_width = (sound_rect.left() - 8. - text_left).max(24.);
         let message_rows = if narrow { 2 } else { 1 };
         let (body_size, small_size, eyebrow_size, total) =

@@ -512,7 +512,6 @@ function autoResizeChatInput(el) {
 
 function initChat() {
     var usernameInput = document.getElementById('chat-username-input');
-    var setBtn        = document.getElementById('chat-set-btn');
     var chatInput     = document.getElementById('chat-input');
     var sendBtn       = document.getElementById('chat-send-btn');
     var toggle        = document.getElementById('chat-toggle');
@@ -520,22 +519,21 @@ function initChat() {
 
     usernameInput.value = chatUsername;
 
-    setBtn.onclick = function () {
-        var val = usernameInput.value.trim();
-        chatUsername = val;
-        try { localStorage.setItem('emwebshare_username', val); } catch (e) {}
-        showNotification(val ? 'Username: ' + val : 'Username cleared');
-        usernameInput.blur();
-    };
-    usernameInput.onkeydown = function (e) {
-        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); setBtn.click(); }
-    };
+    usernameInput.addEventListener('input', function () {
+        chatUsername = usernameInput.value;
+        try { localStorage.setItem('emwebshare_username', chatUsername.trim()); } catch (e) {}
+    });
 
     var isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     chatInput.addEventListener('input', function () {
         autoResizeChatInput(chatInput);
     });
 
+    // Without this, a tap focuses the button and dismisses the soft keyboard
+    // before the click can send. Keyboard users can still tab to Send.
+    sendBtn.addEventListener('pointerdown', function (e) {
+        if (e.button === 0 && document.activeElement === chatInput) e.preventDefault();
+    });
     sendBtn.onclick = sendChatMessage;
     chatInput.onkeydown = function (e) {
         // WebKit can report isComposing=false on the candidate-acceptance key.

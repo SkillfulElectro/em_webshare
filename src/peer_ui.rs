@@ -362,7 +362,6 @@ impl Connection {
                 if self.draft == sent {
                     self.draft.clear();
                 }
-                self.notice = "Sent".into();
                 self.last_poll = None;
             }
             Ok(Event::Received) => self.notice = "Received in Shared files".into(),
@@ -375,15 +374,11 @@ impl Connection {
     }
 
     fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared, saved: &[SavedRoom]) {
-        crate::widgets::section(
-            ui,
-            "Peers",
-            if self.peer.is_some() {
-                "Connected host"
-            } else {
-                "Join a room"
-            },
-        );
+        ui.heading(if self.peer.is_some() {
+            "Connected room"
+        } else {
+            "Join a room"
+        });
         if self.pending.is_some() {
             crate::widgets::spinner(ui, 22.);
         }
@@ -395,8 +390,7 @@ impl Connection {
     }
 
     fn join_form(&mut self, ui: &mut egui::Ui, rt: &Runtime, saved: &[SavedRoom]) {
-        ui.label("Room address");
-        ui.weak("Paste the address shown on the other device.");
+        ui.colored_label(widgets::MUTED, "Room address");
         if widgets::text_field(
             ui,
             "peer-address",
@@ -410,13 +404,12 @@ impl Connection {
             self.allow_plaintext = false;
             self.offered = None;
         }
-        ui.label("Room password · optional");
+        ui.colored_label(widgets::MUTED, "Room password · optional");
         widgets::text_field(
             ui,
             "peer-password",
             egui::TextEdit::singleline(&mut self.password)
                 .password(true)
-                .hint_text("Leave empty if the host has no password")
                 .desired_width(ui.available_width()),
             true,
         );
@@ -508,7 +501,7 @@ impl Connection {
 
     fn show_connected(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared, peer: Peer) {
         ui.add(egui::Label::new(egui::RichText::new(&self.address).monospace()).wrap());
-        ui.weak(format!("Connected · transfers use {}", peer.transport()));
+        ui.weak(format!("Transfer protocol: {}", peer.transport()));
         if ui
             .add_enabled(self.pending.is_none(), egui::Button::new("Disconnect"))
             .clicked()
@@ -522,7 +515,7 @@ impl Connection {
             return;
         }
         ui.add_enabled_ui(self.pending.is_none(), |ui| {
-            ui.collapsing("Files on host", |ui| {
+            ui.collapsing("Room files", |ui| {
                 if ui.button("Refresh list").clicked() {
                     let p = peer.clone();
                     self.run(
@@ -541,7 +534,7 @@ impl Connection {
                     });
                 }
             });
-            ui.collapsing("Send from Shared files", |ui| {
+            ui.collapsing("Send local files", |ui| {
                 if let Some(name) = select_file(ui, &room.snapshot(), &mut self.local_page, "Send")
                 {
                     if let Some(source) = room.file_with_size(&name) {
@@ -557,7 +550,8 @@ impl Connection {
             });
         });
         ui.separator();
-        widgets::section(ui, "Peers", "Host chat");
+        ui.heading("Room chat");
+        widgets::display_name(ui, &mut self.username);
         // This page already has kinetic outer scrolling. A bounded message
         // viewport avoids an unbounded nested scroller burying the composer.
         let height = 240.;
@@ -579,14 +573,7 @@ impl Connection {
         if copied {
             self.notice = "Message copied".into();
         }
-        if widgets::composer(
-            ui,
-            &mut self.username,
-            &mut self.draft,
-            self.pending.is_none(),
-        )
-        .send
-        {
+        if widgets::composer(ui, &mut self.draft, self.pending.is_none(), 72.) {
             let (p, name, msg) = (peer.clone(), self.username.clone(), self.draft.clone());
             self.run(ui.ctx(), rt, async move {
                 p.post(&name, &msg).await?;
