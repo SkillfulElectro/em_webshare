@@ -246,7 +246,7 @@ def editing_room_field(state, field):
     if match is None:
         return False
     input_type = int(match[1], 16)
-    if field == "chat":
+    if field == "multiline":
         return (input_type & 0x2000f) == 0x20001  # Multiline text.
     return (input_type & 0xfff) == (0x81 if field == "password" else 0x01)
 
@@ -281,7 +281,7 @@ def check_chat_keyboard(chat_tab, connect_tab):
             break
     else:
         raise AssertionError("chat composer was not visible above the dock")
-    wait_for(lambda s: editing_room_field(s, "chat"), "chat opens a multiline keyboard")
+    wait_for(lambda s: editing_room_field(s, "multiline"), "chat opens a multiline keyboard")
     for message in ("Hello", "Again"):
         adb("shell", "input", "text", message)
         for _ in range(5):
@@ -293,7 +293,7 @@ def check_chat_keyboard(chat_tab, connect_tab):
         else:
             raise AssertionError("Send was not visible with the keyboard open")
         time.sleep(0.8)
-        if not editing_room_field(input_state(), "chat"):
+        if not editing_room_field(input_state(), "multiline"):
             raise AssertionError("Send closed or switched the chat keyboard")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda s: shown(s, False), "Back closes the chat keyboard")
@@ -310,6 +310,7 @@ def check_chat_keyboard(chat_tab, connect_tab):
             break
     else:
         raise AssertionError("both messages should arrive without reopening the keyboard")
+    print("both chat messages arrived without reopening the keyboard", flush=True)
     adb("shell", "input", "tap", *map(str, connect_tab))
 
 
@@ -408,15 +409,29 @@ def main(apk):
 
     # host.example uses plain HTTP. Without approval, Connect raises a sticky
     # notice without sending a network request. The form must remain usable.
-    # Expand the certificate section so there is scrollable content in both
-    # directions even when the original form nearly fits this viewport.
+    # Give the certificate editor a long draft so the scroll check has room
+    # to move even when the compact form fits almost entirely on screen.
     certificate = next((word for word in final_words
                         if word["text"].lower() == "certificate"), None)
     if certificate is None:
         raise AssertionError("host certificate section not found")
     x, y = word_center(certificate)
     adb("shell", "input", "tap", str(x), str(y))
-    time.sleep(0.7)
+    for _ in range(5):
+        time.sleep(0.5)
+        pem = next((word for word in words(screenshot("find-certificate-editor"))
+                    if word["text"].lower().strip("().") == "pem"), None)
+        if pem is not None:
+            adb("shell", "input", "tap", *map(str, word_center(pem)))
+            break
+    else:
+        raise AssertionError("host certificate editor did not open")
+    wait_for(lambda s: editing_room_field(s, "multiline"), "certificate editor opens the keyboard")
+    adb("shell", "input", "keyevent", *(["KEYCODE_ENTER"] * 12))
+    adb("shell", "input", "text", "ScrollFixture")
+    time.sleep(0.5)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    wait_for(lambda s: shown(s, False), "Back closes the certificate keyboard")
     # Stay inside the form and to the right of the PEM text box.
     scroll_x = str(int(width * 0.92))
 
@@ -425,9 +440,6 @@ def main(apk):
             scroll_x, str(int(height * 0.43)), "450")
         time.sleep(0.7)
 
-    # The compact header can leave Connect visible before we scroll. Start
-    # down the form so the later swipe can verify movement back to the editor.
-    scroll_to_connect()
     for _ in range(4):
         png = screenshot("find-connect")
         button = connect_button(png)
