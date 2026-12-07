@@ -68,11 +68,11 @@
                     </span>
                 </a>
                 <div class="sponsor-tools">
-                    <button type="button" class="icon-btn" id="sponsor-sound" aria-pressed="false" aria-label="Turn sound on" title="Turn sound on"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="speaker" d="M4 9v6h4l5 4V5L8 9H4z"/><path class="waves" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/><path class="cross" d="M16 9.5l5 5m0-5l-5 5"/></svg></button>
+                    <button type="button" class="icon-btn" id="sponsor-sound" data-state="unavailable" aria-pressed="false" aria-label="Sponsor sound" title="No audio for this sponsor"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="speaker" d="M4 9v6h4l5 4V5L8 9H4z"/><path class="waves" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/><path class="cross" d="M16 9.5l5 5m0-5l-5 5"/><path class="loading" d="M12 3a9 9 0 1 1-9 9"/></svg></button>
                     <button type="button" class="icon-btn" id="sponsor-refresh" aria-label="Refresh sponsors" title="Refresh sponsors"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
                 </div>
-                <span id="sponsor-status" class="sr-only" role="status"></span>
             </section>
+            <p id="sponsor-status" role="status"></p>
             <div class="combined-layout">
 
             <section id="receive" class="panel">

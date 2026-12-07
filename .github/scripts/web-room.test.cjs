@@ -410,3 +410,89 @@ test('sponsor keeps its fallback until artwork decodes and drops stale backgroun
     assert.ok(revoked.includes('blob:4'));
     assert.ok(!fetched.includes('https://example.org/unreviewed.png'));
 });
+
+test('sponsor sound requires a click, shows loading and playing, and stops on refresh', async () => {
+    const { context } = room();
+    const sound = context.document.getElementById('sponsor-sound');
+    const refresh = context.document.getElementById('sponsor-refresh');
+    const audioUrl = 'https://raw.githubusercontent.com/SkillfulElectro/em_webshare/main/sponsor-media/clip.mp3';
+    const events = [];
+    let feed = [], reply, source, blockPlayback = false;
+    Object.assign(context, {
+        Blob, TextEncoder, URL,
+        window: {
+            addEventListener() {},
+            AudioContext: class {
+                state = 'suspended';
+                async resume() {
+                    events.push('resume');
+                    if (blockPlayback) throw new DOMException('Blocked', 'NotAllowedError');
+                    this.state = 'running';
+                }
+                async close() { this.state = 'closed'; }
+                async decodeAudioData() { return { duration: 4 }; }
+                createGain() { return { gain: {}, connect() {} }; }
+                createBufferSource() {
+                    return source = {
+                        connect() {},
+                        disconnect() { this.disconnected = true; },
+                        start(...args) { this.startArgs = args; },
+                    };
+                }
+            },
+        },
+        async fetch(url, options) {
+            if (url.endsWith('sponsors.json')) return new Response(JSON.stringify({ sponsors: feed }));
+            assert.equal(url, audioUrl);
+            assert.equal(options.credentials, 'omit');
+            assert.equal(options.referrerPolicy, 'no-referrer');
+            events.push('fetch');
+            return new Promise(resolve => { reply = () => resolve(new Response('audio bytes')); });
+        },
+    });
+    vm.runInContext(sponsor, context);
+    await settle();
+    const status = context.document.getElementById('sponsor-status');
+    const state = () => sound.attributes.get('data-state');
+    assert.equal(state(), 'unavailable');
+    await sound.onclick();
+    assert.match(status.textContent, /No audio/);
+    assert.deepEqual(events, []);
+
+    feed = [{ id: 'sponsor', title: 'Campaign', destination_url: 'https://example.org/', audio_url: audioUrl }];
+    await refresh.onclick();
+    assert.equal(state(), 'muted');
+    assert.deepEqual(events, []);
+
+    const loading = sound.onclick();
+    assert.deepEqual(events, ['resume', 'fetch']);
+    assert.equal(state(), 'loading');
+    assert.equal(sound.attributes.get('aria-pressed'), 'false');
+    reply();
+    await loading;
+    assert.equal(state(), 'playing');
+    assert.equal(sound.attributes.get('aria-pressed'), 'true');
+    assert.deepEqual(source.startArgs, [0, 0, 30]);
+    source.onended();
+    assert.equal(state(), 'muted');
+
+    const playing = sound.onclick();
+    reply();
+    await playing;
+    await refresh.onclick();
+    assert.equal(source.disconnected, true);
+    assert.equal(state(), 'muted');
+
+    const canceled = sound.onclick();
+    await sound.onclick();
+    reply();
+    await canceled;
+    assert.equal(state(), 'muted');
+    assert.equal(status.textContent, '');
+
+    blockPlayback = true;
+    await sound.onclick();
+    reply();
+    assert.equal(state(), 'muted');
+    assert.match(status.textContent, /blocked/);
+});

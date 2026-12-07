@@ -58,6 +58,8 @@ h2, #chat-toggle-title { font-size: 1.35rem; font-weight: 700; }
 .card.sponsor-card .icon-btn:not(:disabled):hover::before { background: var(--hover); border-color: var(--focus); }
 .card.sponsor-card .icon-btn:not(:disabled):active::before { background: var(--selected); }
 .card.sponsor-card .icon-btn .icon { position: relative; width: 17px; height: 17px; }
+#sponsor-status { color: var(--muted); font-size: .82rem; margin: -.6rem 0 1rem; padding-inline: .25rem; }
+#sponsor-status:empty { position: absolute; margin: 0; padding: 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 #project-info-button {
     display: inline-flex; align-items: center; justify-content: center;
@@ -95,9 +97,17 @@ button.icon-btn { width: 40px; min-width: 40px; padding: 0; border-radius: 8px; 
 button.icon-btn.send { background: var(--primary); color: var(--on-primary); border-color: transparent; }
 button.icon-btn.send:disabled { background: var(--raised); color: var(--muted); }
 .icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#sponsor-sound :is(.waves, .cross) { opacity: 0; transition: opacity .13s ease; }
-#sponsor-sound[aria-pressed=true] .waves,
-#sponsor-sound[aria-pressed=false] .cross { opacity: 1; }
+#sponsor-sound :is(.waves, .cross, .loading) { opacity: 0; transition: opacity .13s ease; }
+#sponsor-sound[data-state=unavailable] { color: var(--muted); }
+#sponsor-sound:is([data-state=muted], [data-state=unavailable]) .cross,
+#sponsor-sound[data-state=playing] .waves,
+#sponsor-sound[data-state=loading] .loading { opacity: 1; }
+#sponsor-sound[data-state=loading] { color: var(--focus); }
+#sponsor-sound[data-state=loading] .speaker { opacity: 0; }
+#sponsor-sound[data-state=loading] .loading { transform-origin: center; animation: sponsor-audio-loading .75s linear infinite; }
+@keyframes sponsor-audio-loading { to { transform: rotate(360deg); } }
+.card.sponsor-card #sponsor-sound[data-state=playing] { color: var(--on-primary); }
+.card.sponsor-card #sponsor-sound[data-state=playing]::before { background: var(--primary); border-color: var(--primary); }
 #sponsor-sound .speaker { fill: currentColor; stroke: none; }
 button:is(.btn-primary, .icon-btn.send):not(:disabled):hover { background: var(--primary-hover); }
 button:is(.btn-primary, .icon-btn.send):not(:disabled):active { background: var(--primary-pressed); }

@@ -11,7 +11,7 @@
     const sound = element('sound'), refresh = element('refresh'), visit = element('visit');
     const status = element('status');
     const fallback = {title: title.textContent, message: message.textContent, destination_url: visit.href};
-    let campaigns = [], current = fallback, soundUrl, audio, soundRequest, rotationTimer;
+    let campaigns = [], current = fallback, playback, rotationTimer;
 
     function validMedia(url, extension) {
         if (typeof url !== 'string' || !url.startsWith(media)) return false;
@@ -50,15 +50,31 @@
             return new Blob(chunks);
         } finally { clearTimeout(timeout); }
     }
+    function showSound(state = validMedia(current.audio_url, '.mp3') ? 'muted' : 'unavailable') {
+        const titles = {
+            muted: 'Play sponsor audio',
+            unavailable: 'No audio for this sponsor',
+            loading: 'Cancel loading sponsor audio',
+            playing: 'Stop sponsor audio',
+        };
+        sound.setAttribute('data-state', state);
+        sound.setAttribute('aria-pressed', String(state === 'playing'));
+        sound.title = titles[state];
+    }
     function mute() {
-        if (soundRequest) soundRequest.abort();
-        soundRequest = null;
-        if (audio) { audio.onended = audio.onerror = null; audio.pause(); audio.removeAttribute('src'); audio.load(); audio = null; }
-        if (soundUrl) URL.revokeObjectURL(soundUrl);
-        soundUrl = null;
-        sound.setAttribute('aria-pressed', 'false');
-        sound.setAttribute('aria-label', 'Turn sound on');
-        sound.title = 'Turn sound on';
+        const session = playback;
+        playback = null;
+        if (session) {
+            clearTimeout(session.timeout);
+            session.request.abort();
+            session.context.onstatechange = null;
+            if (session.source) {
+                session.source.onended = null;
+                session.source.disconnect();
+            }
+            if (session.context.state !== 'closed') session.context.close().catch(() => {});
+        }
+        showSound();
     }
     async function artwork(slot, url) {
         slot.request?.abort();
@@ -106,7 +122,9 @@
         if (Number.isFinite(next)) rotationTimer = setTimeout(select, Math.min(2147483647, next * 1000 - time));
         const card = active.length ? active[Math.floor(now / 30) % active.length] : fallback;
         if (card === current) return;
-        mute(); current = card;
+        current = card;
+        mute();
+        if (!refresh.disabled) status.textContent = '';
         title.textContent = card.title;
         message.textContent = card.message || '';
         visit.href = card.destination_url;
@@ -125,26 +143,64 @@
             campaigns = feed.sponsors.filter(valid);
             status.textContent = '';
         } catch (_) { status.textContent = 'Sponsor list unavailable.'; }
-        refresh.disabled = sound.disabled = false;
         select();
+        refresh.disabled = sound.disabled = false;
     }
     sound.onclick = async () => {
-        if (soundRequest || audio) { mute(); return; }
-        if (!validMedia(current.audio_url, '.mp3')) return;
-        const request = soundRequest = new AbortController();
-        sound.setAttribute('aria-pressed', 'true');
-        sound.setAttribute('aria-label', 'Turn sound off'); sound.title = 'Turn sound off';
+        if (refresh.disabled || document.hidden) return;
+        status.textContent = '';
+        if (playback) { mute(); return; }
+        const url = current.audio_url;
+        if (!validMedia(url, '.mp3')) {
+            status.textContent = 'No audio for this sponsor.';
+            return;
+        }
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContext) {
+            status.textContent = 'Sponsor audio is not supported in this browser.';
+            return;
+        }
+        let session;
         try {
-            const blob = await download(current.audio_url, 2 * 1024 * 1024, request);
-            if (request.signal.aborted || document.hidden) return;
-            audio = new Audio(soundUrl = URL.createObjectURL(blob.slice(0, blob.size, 'audio/mpeg')));
-            audio.volume = 0.5;
-            audio.onended = mute;
-            audio.onerror = () => { mute(); status.textContent = 'Sponsor audio unavailable.'; };
-            audio.ontimeupdate = () => { if (audio && audio.currentTime >= 30) mute(); };
-            await audio.play();
-        } catch (_) {
-            if (!request.signal.aborted) { mute(); status.textContent = 'Sponsor audio unavailable.'; }
+            const context = new AudioContext();
+            const request = new AbortController();
+            session = playback = {context, request};
+            showSound('loading');
+            // Unlock playback on the click, while the browser still sees a user gesture.
+            const ready = context.resume();
+            const clip = download(url, 2 * 1024 * 1024, request).then(async blob => {
+                const bytes = await blob.arrayBuffer();
+                if (!request.signal.aborted) return context.decodeAudioData(bytes);
+            });
+            session.timeout = setTimeout(() => {
+                if (playback !== session) return;
+                const blocked = context.state !== 'running';
+                mute();
+                status.textContent = blocked ? 'Audio is blocked. Check your browser’s sound settings and try again.'
+                    : 'Sponsor audio took too long to load. Try again.';
+            }, 15000);
+            const [, buffer] = await Promise.all([ready, clip]);
+            if (playback !== session) return;
+            if (document.hidden) { mute(); return; }
+            clearTimeout(session.timeout);
+            const volume = context.createGain();
+            volume.gain.value = 0.5;
+            volume.connect(context.destination);
+            const source = session.source = context.createBufferSource();
+            source.buffer = buffer;
+            source.connect(volume);
+            source.onended = () => { if (playback === session) mute(); };
+            context.onstatechange = () => {
+                if (playback === session && context.state !== 'running') mute();
+            };
+            source.start(0, 0, 30);
+            showSound('playing');
+        } catch (error) {
+            if (session && session !== playback) return;
+            mute();
+            status.textContent = error?.name === 'NotAllowedError'
+                ? 'Audio is blocked. Check your browser’s sound settings and try again.'
+                : 'Sponsor audio unavailable. Try again.';
         }
     };
     document.addEventListener('visibilitychange', () => { if (document.hidden) mute(); select(); });
