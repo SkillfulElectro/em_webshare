@@ -6,7 +6,7 @@ use anyhow::Context;
 use axum::{
     body::{Body, Bytes},
     extract::{DefaultBodyLimit, Multipart, Query, Request, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, uri::Authority, HeaderMap, HeaderValue, Method, StatusCode, Version},
     middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -15,18 +15,23 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
-use futures_util::{Stream, StreamExt};
+use axum_server::{accept::Accept, tls_rustls::RustlsAcceptor};
+use futures_util::{future::BoxFuture, Stream, StreamExt};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
     convert::Infallible,
+    io,
     net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
+use tokio_util::either::Either as EitherStream;
+use tower::util::Either as EitherService;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
@@ -1037,9 +1042,10 @@ async fn native_peer_streams_quic_in_tcp_pinned_rooms() -> anyhow::Result<()> {
             }));
             let tcp_task = tokio::spawn(serve_tcp(
                 tcp,
-                Some(tcp_tls(&identity, protocol)),
+                tcp_tls(&identity, protocol),
+                true,
                 protocol,
-                router.clone().into_make_service_with_connect_info(),
+                router.clone(),
                 axum_server::Handle::new(),
             ));
             endpoint.configure(if mismatched_quic { &other } else { &identity })?;
@@ -1154,6 +1160,96 @@ async fn failed_host_start_preserves_room() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn browser_redirects_to_the_room_scheme_on_the_same_port() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let room = Room::new(dir.path())?;
+    let path = "/styles.css?theme=dark%20green";
+    let mut ca = None;
+    // Secure hosting is pinned to h2, but the redirect must still answer
+    // plain HTTP/1.1. Test plain hosting both with and without a stored CA.
+    for (https, protocol) in [
+        (false, Protocol::Auto),
+        (true, Protocol::Http2),
+        (false, Protocol::Auto),
+    ] {
+        let (running, task) = start(
+            room.clone(),
+            dir.path().into(),
+            0,
+            https,
+            "pass".into(),
+            protocol,
+        )
+        .await?;
+        let port = running
+            .handle
+            .listening()
+            .await
+            .context("TCP listener missing")?
+            .port();
+        if https {
+            ca = Some(reqwest::Certificate::from_pem(
+                running.public_ca.as_bytes(),
+            )?);
+        } else {
+            assert!(running.public_ca.is_empty());
+        }
+        let (correct, other) = if https {
+            ("https", "http")
+        } else {
+            ("http", "https")
+        };
+        let url = format!("{correct}://localhost:{port}{path}");
+        let wrong_url = format!("{other}://localhost:{port}{path}");
+        let builder = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5));
+        let client = if let Some(ca) = &ca {
+            builder.add_root_certificate(ca.clone()).build()?
+        } else {
+            assert!(crate::tls::list_cas(dir.path())?.0.is_empty());
+            // This first run uses an ephemeral, self-signed certificate.
+            builder.danger_accept_invalid_certs(true).build()?
+        };
+        for method in [Method::GET, Method::HEAD] {
+            let response = client.request(method, &wrong_url).send().await?;
+            assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+            assert_eq!(response.headers()[header::LOCATION], url.as_str());
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            assert!(response.headers().get("x-emws-quic").is_none());
+        }
+        let wrong_login = format!("{other}://localhost:{port}/api/login");
+        let response = client.post(wrong_login).json("pass").send().await?;
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+        assert!(response.headers().get(header::SET_COOKIE).is_none());
+        assert!(response.headers().get(header::LOCATION).is_none());
+
+        let response = client.get(url).send().await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.version(),
+            if https {
+                Version::HTTP_2
+            } else {
+                Version::HTTP_11
+            }
+        );
+        if !https {
+            let cert = client
+                .get(format!("http://localhost:{port}/cert.crt"))
+                .send()
+                .await?;
+            assert_eq!(cert.status(), StatusCode::NOT_FOUND);
+        }
+        running.shutdown();
+        task.await??;
+    }
+    Ok(())
+}
+
 pub async fn start(
     room: Shared,
     dir: PathBuf,
@@ -1176,13 +1272,14 @@ pub async fn start(
     } else {
         addresses
     };
-    // A plain room needs no certificate at all. Preparing one there made an
-    // unrelated certificate problem stop HTTP from starting, and it still
-    // advertised a certificate the room could not serve.
     let identity = if https {
         Some(crate::tls::prepare(&dir, &addresses).await?)
     } else {
         None
+    };
+    let tls = match &identity {
+        Some(identity) => tcp_tls(identity, protocol),
+        None => crate::tls::redirect_tls(&dir, &addresses).await?,
     };
     let public_ca: Arc<str> = identity
         .as_ref()
@@ -1214,18 +1311,13 @@ pub async fn start(
     .layer(axum::middleware::from_fn(move |request, next| {
         advertise_quic(quic_port, https, browser_h3, request, next)
     }));
-    let service = router
-        .clone()
-        .into_make_service_with_connect_info::<SocketAddr>();
     let handle = axum_server::Handle::new();
     let control = handle.clone();
-    let tls = identity
-        .as_ref()
-        .map(|identity| tcp_tls(identity, protocol));
+    let tcp_router = router.clone();
     let quic_server = quic.clone();
     let task = tokio::spawn(async move {
         let _foreground = foreground;
-        let tcp_fut = async move { serve_tcp(tcp, tls, protocol, service, control).await };
+        let tcp_fut = serve_tcp(tcp, tls, https, protocol, tcp_router, control);
         if let Some(endpoint) = quic_server {
             tokio::select! {
                 result = tcp_fut => result,
@@ -1281,35 +1373,137 @@ fn tcp_tls(
     axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(config))
 }
 
+#[derive(Clone)]
+struct SchemeAcceptor {
+    tls: RustlsAcceptor,
+    https: bool,
+    redirect: Router,
+}
+
+impl<S: Send + 'static> Accept<TcpStream, S> for SchemeAcceptor {
+    type Stream = EitherStream<TcpStream, tokio_rustls::server::TlsStream<TcpStream>>;
+    type Service = EitherService<S, Router>;
+    type Future = BoxFuture<'static, io::Result<(Self::Stream, Self::Service)>>;
+
+    fn accept(&self, stream: TcpStream, room: S) -> Self::Future {
+        let acceptor = self.clone();
+        Box::pin(async move {
+            // A TLS ClientHello starts with a handshake record (0x16), while
+            // HTTP starts with a method. Peek without consuming either one.
+            let mut first = [0];
+            let n =
+                tokio::time::timeout(Duration::from_secs(10), stream.peek(&mut first)).await??;
+            if n == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            let encrypted = first[0] == 0x16;
+            let stream = if encrypted {
+                EitherStream::Right(acceptor.tls.accept(stream, ()).await?.0)
+            } else {
+                EitherStream::Left(stream)
+            };
+            let service = if acceptor.https == encrypted {
+                EitherService::Left(room)
+            } else {
+                EitherService::Right(acceptor.redirect)
+            };
+            Ok((stream, service))
+        })
+    }
+}
+
+fn redirect_scheme(request: Request, port: u16, https: bool) -> Response {
+    let uri = request.uri();
+    let authority = uri.authority().cloned().or_else(|| {
+        request
+            .headers()
+            .get(header::HOST)?
+            .to_str()
+            .ok()?
+            .parse::<Authority>()
+            .ok()
+    });
+    let Some(authority) = authority else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let host = authority.host();
+    // Use the authority the client addressed, with this listener's port.
+    // Reject user info and host characters a browser could reinterpret.
+    if authority.as_str().contains('@')
+        || host.is_empty()
+        || !(host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+            || host
+                .strip_prefix('[')
+                .and_then(|host| host.strip_suffix(']'))
+                .is_some_and(|host| host.parse::<std::net::Ipv6Addr>().is_ok()))
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(path) = uri
+        .path_and_query()
+        .map(|path| path.as_str())
+        .filter(|path| path.starts_with('/'))
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let target = format!(
+        "{}://{host}:{port}{path}",
+        if https { "https" } else { "http" }
+    );
+    let mut response = if matches!(*request.method(), Method::GET | Method::HEAD) {
+        Redirect::temporary(&target).into_response()
+    } else {
+        // Do not replay a login, upload or another write across schemes.
+        (
+            StatusCode::MISDIRECTED_REQUEST,
+            "Use the room's displayed address for this request",
+        )
+            .into_response()
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    with_alt_svc(response, None, !https, false)
+}
+
 async fn serve_tcp(
     listener: TcpListener,
-    tls: Option<axum_server::tls_rustls::RustlsConfig>,
+    tls: axum_server::tls_rustls::RustlsConfig,
+    https: bool,
     protocol: Protocol,
-    service: axum::extract::connect_info::IntoMakeServiceWithConnectInfo<Router, SocketAddr>,
+    room: Router,
     control: axum_server::Handle<SocketAddr>,
-) -> std::io::Result<()> {
-    // A plain listener keeps the auto builder, which reads the HTTP/2 preface
-    // itself, so HTTP/1.1 and h2c clients are both answered. Pinning such a
-    // room to prior-knowledge h2 refused every browser.
-    let pin_h2 = tls.is_some() && protocol == Protocol::Http2;
-    let pin_h1 = protocol == Protocol::Http1;
-    macro_rules! serve {
-        ($server:expr) => {{
-            let server = $server;
-            let server = if pin_h2 {
-                server.http2_only()
-            } else if pin_h1 {
-                server.http1_only()
-            } else {
-                server
+) -> io::Result<()> {
+    let port = listener.local_addr()?.port();
+    let redirect =
+        Router::new().fallback(move |request| async move { redirect_scheme(request, port, https) });
+    let room = room.layer(middleware::from_fn(
+        move |request: Request, next: Next| async move {
+            let matches_version = match protocol {
+                Protocol::Http1 => matches!(request.version(), Version::HTTP_10 | Version::HTTP_11),
+                Protocol::Http2 => request.version() == Version::HTTP_2,
+                Protocol::Auto | Protocol::Http3 => true,
             };
-            server.handle(control).serve(service).await
-        }};
-    }
-    match tls {
-        Some(tls) => serve!(axum_server::from_tcp_rustls(listener, tls)?),
-        None => serve!(axum_server::from_tcp(listener)?),
-    }
+            if matches_version {
+                next.run(request).await
+            } else {
+                StatusCode::HTTP_VERSION_NOT_SUPPORTED.into_response()
+            }
+        },
+    ));
+    // Auto connection detection lets an HTTP/1.1 browser get the redirect
+    // even when the actual HTTPS room requires HTTP/2.
+    axum_server::from_tcp(listener)?
+        .acceptor(SchemeAcceptor {
+            tls: RustlsAcceptor::new(tls),
+            https,
+            redirect,
+        })
+        .handle(control)
+        .serve(room.into_make_service_with_connect_info::<SocketAddr>())
+        .await
 }
 
 /// Binds only the transports the selected protocol needs. In Auto mode a UDP

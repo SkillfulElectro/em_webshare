@@ -169,16 +169,15 @@ pub struct Identity {
 
 pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<Identity> {
     fs::create_dir_all(dir)?;
-    let ca = ensure_ca(dir)?;
+    signed_identity(ensure_ca(dir)?, addresses).await
+}
+
+async fn signed_identity(ca: StoredCa, addresses: &[IpAddr]) -> Result<Identity> {
     let (pem, key) = (ca.certificate, ca.key);
     let root_key = KeyPair::from_pem(&key)?;
     let issuer = CertificateParams::from_ca_cert_pem(&pem)?.self_signed(&root_key)?;
     let leaf_key = KeyPair::generate()?;
-    let mut names = vec!["localhost".to_owned(), "127.0.0.1".to_owned()];
-    names.extend(addresses.iter().map(ToString::to_string));
-    names.sort();
-    names.dedup();
-    let params = CertificateParams::new(names)?;
+    let params = host_names(addresses)?;
     let leaf = params.signed_by(&leaf_key, &issuer, &root_key)?;
     let _ = rustls::crypto::ring::default_provider().install_default();
     let chain_pem = leaf.pem() + &pem;
@@ -195,6 +194,29 @@ pub async fn prepare(dir: &Path, addresses: &[IpAddr]) -> Result<Identity> {
         key,
         ca: pem,
     })
+}
+
+fn host_names(addresses: &[IpAddr]) -> Result<CertificateParams> {
+    let mut names = vec!["localhost".to_owned(), "127.0.0.1".to_owned()];
+    names.extend(addresses.iter().map(ToString::to_string));
+    names.sort();
+    names.dedup();
+    Ok(CertificateParams::new(names)?)
+}
+
+/// Even a redirect from HTTPS needs a certificate. Reuse a configured CA so
+/// devices that already trust the host can get the redirect. Plain hosting
+/// otherwise uses an in-memory certificate and does not touch the CA store.
+pub async fn redirect_tls(dir: &Path, addresses: &[IpAddr]) -> Result<RustlsConfig> {
+    if let Ok(Some(ca)) = active_ca(dir) {
+        if let Ok(identity) = signed_identity(ca, addresses).await {
+            return Ok(identity.tls);
+        }
+    }
+    let key = KeyPair::generate()?;
+    let cert = host_names(addresses)?.self_signed(&key)?;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    Ok(RustlsConfig::from_pem(cert.pem().into_bytes(), key.serialize_pem().into_bytes()).await?)
 }
 
 #[cfg(test)]
