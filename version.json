@@ -1,5 +1,5 @@
 {
-  "release": "1.0.5",
+  "release": "1.0.6",
   "prerelease": null,
-  "release_notes": "- Chat has a taller, rounded message field, with an autosaving display name above the conversation.\n- The Android keyboard stays open after Send and when switching between room fields. Back still dismisses it.\n- Files and Connect have clearer labels and cleaner rows, and sponsor backgrounds are easier to see without losing text contrast.\n- The sponsor sound and refresh buttons are smaller in the app and browser, with roomy touch targets on phones."
+  "release_notes": "- Redesigned the native Files, Chat, Connect, and About screens for desktop and Android.\n- Chat shows sent times and lets you copy messages without closing the Android keyboard. Editable fields support selection and clipboard actions.\n- Browser links use the host’s selected HTTP or HTTPS mode on the same port, keeping the path and query.\n- The browser sponsor sound button shows when a clip is loading or playing, and tells you if no clip is available or playback is blocked.\n- macOS downloads are compressed DMG installers; Windows, Linux, and Android downloads are ZIPs."
 }
