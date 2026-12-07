@@ -35,7 +35,6 @@ pub(crate) fn source_url() -> String {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 fn icon() -> eframe::egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../branding/emwebshare.png"))
         .expect("bundled launcher icon is a PNG")

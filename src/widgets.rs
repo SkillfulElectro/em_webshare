@@ -93,6 +93,16 @@ fn reveal_keyboard_field_id() -> egui::Id {
 }
 
 #[cfg(target_os = "android")]
+fn clipboard_menu_id() -> egui::Id {
+    egui::Id::new("android-clipboard-menu")
+}
+
+#[cfg(target_os = "android")]
+pub fn dismiss_clipboard_menu(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove::<egui::Id>(clipboard_menu_id()));
+}
+
+#[cfg(target_os = "android")]
 pub fn set_keyboard_viewport_shrinking(ctx: &egui::Context, shrinking: bool) {
     ctx.data_mut(|data| data.insert_temp(reveal_keyboard_field_id(), shrinking));
 }
@@ -120,7 +130,7 @@ fn record_keyboard_field(response: &egui::Response, password: bool, multiline: b
             password,
             multiline,
         };
-        let reopen = response.clicked();
+        let reopen = response.clicked() || response.long_touched();
         ctx.data_mut(|data| data.insert_temp(KEYBOARD_FIELD, Some((field, reopen))));
     }
 }
@@ -194,9 +204,9 @@ fn edit_with_events(
     ui: &mut egui::Ui,
     field: egui::TextEdit<'_>,
     edits: Vec<egui::Event>,
-) -> egui::Response {
+) -> egui::text_edit::TextEditOutput {
     if edits.is_empty() {
-        return ui.add(field);
+        return field.show(ui);
     }
     // TextEdit can remove IME events itself on a focus change. Restore the
     // original events, rather than truncating a list that may have shifted.
@@ -205,9 +215,9 @@ fn edit_with_events(
         input.events.extend(edits);
         original
     });
-    let response = ui.add(field);
+    let output = field.show(ui);
     ui.input_mut(|input| input.events = original);
-    response
+    output
 }
 
 fn text_field_with_mode(
@@ -238,7 +248,29 @@ fn text_field_with_mode(
                 Vec::new()
             };
             edits.extend(menu_event);
-            edit_with_events(ui, field, edits)
+            let mut output = edit_with_events(ui, field, edits);
+            let response = &output.response;
+            if response.enabled() && response.secondary_clicked() {
+                response.request_focus();
+                if response.long_touched()
+                    || !output
+                        .state
+                        .cursor
+                        .char_range()
+                        .is_some_and(|range| range.primary.index != range.secondary.index)
+                {
+                    if let Some(position) = response.interact_pointer_pos() {
+                        let cursor = output.galley.cursor_from_pos(position - output.galley_pos);
+                        output
+                            .state
+                            .cursor
+                            .set_char_range(word_at(output.galley.text(), cursor.ccursor.index));
+                        output.state.store(ui.ctx(), id);
+                    }
+                }
+                ui.ctx().request_repaint();
+            }
+            output.response
         };
         #[cfg(not(target_os = "android"))]
         let response = ui.add(field);
@@ -581,55 +613,153 @@ fn tapping_a_text_field_requests_the_keyboard_without_locking_the_ui() {
     assert!(field.password && reopen);
 }
 
+#[cfg(any(target_os = "android", test))]
+fn word_at(text: &str, index: usize) -> Option<egui::text::CCursorRange> {
+    use egui::text::{CCursor, CCursorRange};
+    let chars: Vec<_> = text.chars().collect();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut index = index.min(chars.len());
+    if !chars.get(index).is_some_and(|&c| word(c)) && index > 0 && word(chars[index - 1]) {
+        index -= 1;
+    }
+    let c = *chars.get(index)?;
+    if c.is_whitespace() {
+        return None;
+    }
+    let mut start = index;
+    let mut end = index + 1;
+    if word(c) {
+        while start > 0 && word(chars[start - 1]) {
+            start -= 1;
+        }
+        while end < chars.len() && word(chars[end]) {
+            end += 1;
+        }
+    }
+    Some(CCursorRange::two(CCursor::new(start), CCursor::new(end)))
+}
+
+#[cfg(test)]
+#[test]
+fn long_press_selects_the_word_under_the_caret() {
+    let selected = |index| {
+        let [start, end] = word_at("héllo world", index).unwrap().sorted();
+        start.index..end.index
+    };
+    assert_eq!(selected(5), 0..5);
+    assert_eq!(selected(8), 6..11);
+    assert!(word_at("", 0).is_none());
+}
+
 #[cfg(target_os = "android")]
 fn clipboard_menu(field: &egui::Response, password: bool, multiline: bool) {
-    // Long-press opens egui's context menu. Feed edits through TextEdit so it
-    // handles selections, undo, character limits and its normal change events.
-    field.context_menu(|ui| {
-        let mut event = None;
-        if !password {
-            let selected = egui::TextEdit::load_state(ui.ctx(), field.id)
-                .and_then(|state| state.cursor.char_range())
-                .is_some_and(|range| range.primary.index != range.secondary.index);
-            if ui.add_enabled(selected, egui::Button::new("Cut")).clicked() {
-                event = Some(egui::Event::Cut);
-            }
-            if ui
-                .add_enabled(selected, egui::Button::new("Copy"))
-                .clicked()
-            {
-                event = Some(egui::Event::Copy);
-            }
-        }
-        if ui.button("Paste").clicked() {
-            match crate::android_host::paste_text() {
-                Ok(Some(text)) => {
-                    event = Some(egui::Event::Paste(crate::android_text::normalize(
-                        &text, multiline,
-                    )));
-                }
-                Ok(None) => (),
-                Err(e) => eprintln!("Could not read Android clipboard: {e}"),
-            }
-            ui.close_menu();
-        }
-        if ui.button("Select all").clicked() {
-            event = Some(egui::Event::Key {
-                key: egui::Key::A,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::COMMAND,
-            });
-        }
-        if let Some(event) = event {
-            field.request_focus();
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(field.id, Some(event)));
-            ui.ctx().request_repaint();
-            ui.close_menu();
-        }
+    let ctx = &field.ctx;
+    let menu_id = clipboard_menu_id();
+    if field.secondary_clicked() {
+        ctx.data_mut(|data| data.insert_temp(menu_id, field.id));
+    }
+    if ctx.data(|data| data.get_temp::<egui::Id>(menu_id)) != Some(field.id) {
+        return;
+    }
+    let area_id = menu_id.with(field.id);
+    let safe = crate::ui::safe_rect(ctx).shrink(8.);
+    let anchor = field.interact_rect.intersect(safe);
+    let previous = egui::AreaState::load(ctx, area_id).map(|state| state.rect());
+    let dismiss = ctx.input(|input| {
+        input.key_pressed(egui::Key::Escape)
+            || (input.pointer.any_pressed()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| !previous.is_some_and(|rect| rect.contains(pos))))
     });
+    if !anchor.is_positive() || crate::android_host::ime_closed() || dismiss {
+        dismiss_clipboard_menu(ctx);
+        return;
+    }
+    // Anchor to the visible field, with room above the keyboard even when the
+    // composer occupies the bottom of the screen.
+    let above = anchor.top() - safe.top() >= 58. || safe.bottom() - anchor.bottom() < 58.;
+    let position = egui::pos2(
+        anchor.center().x,
+        if above {
+            anchor.top() - 4.
+        } else {
+            anchor.bottom() + 4.
+        },
+    );
+    let menu = egui::Area::new(area_id)
+        .order(egui::Order::Foreground)
+        .default_width(220.)
+        .constrain_to(safe)
+        .pivot(if above {
+            egui::Align2::CENTER_BOTTOM
+        } else {
+            egui::Align2::CENTER_TOP
+        })
+        .fixed_pos(position)
+        .show(ctx, |ui| {
+            egui::Frame::menu(ui.style())
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut event = None;
+                        ui.spacing_mut().interact_size.y = 44.;
+                        ui.spacing_mut().item_spacing.x = 2.;
+                        ui.spacing_mut().button_padding.x = 6.;
+                        if !password {
+                            let selected = egui::TextEdit::load_state(ui.ctx(), field.id)
+                                .and_then(|state| state.cursor.char_range())
+                                .is_some_and(|range| range.primary.index != range.secondary.index);
+                            if ui.add_enabled(selected, egui::Button::new("Cut")).clicked() {
+                                event = Some(egui::Event::Cut);
+                            }
+                            if ui
+                                .add_enabled(selected, egui::Button::new("Copy"))
+                                .clicked()
+                            {
+                                event = Some(egui::Event::Copy);
+                            }
+                        }
+                        let paste = ui.button("Paste").clicked();
+                        if paste {
+                            match crate::android_host::paste_text() {
+                                Ok(Some(text)) => {
+                                    event = Some(egui::Event::Paste(
+                                        crate::android_text::normalize(&text, multiline),
+                                    ));
+                                }
+                                Ok(None) => (),
+                                Err(e) => crate::android_host::report_notice(format!(
+                                    "Could not read Android clipboard: {e}"
+                                )),
+                            }
+                        }
+                        if ui.button("Select all").clicked() {
+                            event = Some(egui::Event::Key {
+                                key: egui::Key::A,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: egui::Modifiers::COMMAND,
+                            });
+                        }
+                        (event, paste)
+                    })
+                    .inner
+                })
+                .inner
+        });
+    let (event, paste) = menu.inner;
+    if event.is_some() || paste {
+        field.request_focus();
+        record_keyboard_field(field, password, multiline);
+        ctx.data_mut(|data| {
+            data.remove::<egui::Id>(menu_id);
+            data.insert_temp(field.id, event);
+            data.insert_temp(keep_chat_keyboard_id(), true);
+        });
+        ctx.request_repaint();
+    }
 }
 
 pub fn card() -> egui::Frame {
@@ -1057,7 +1187,7 @@ fn icon_button_on(
             egui::StrokeKind::Inside,
         );
     }
-    paint_icon(ui.painter(), rect, icon, color);
+    paint_icon(ui.painter(), rect, icon, color, 0.);
     if enabled {
         response.on_hover_text(label)
     } else {
@@ -1117,7 +1247,11 @@ pub fn paint_icon_button(
         );
     }
     let color = if enabled { INK } else { MUTED };
-    paint_icon(ui.painter(), rect, icon, color);
+    let sound = match icon {
+        Icon::Speaker(on) => switch_position(ui, response, rect, on),
+        _ => 0.,
+    };
+    paint_icon(ui.painter(), rect, icon, color, sound);
 }
 
 /// Shortens `text` with a trailing ellipsis so it fits `width` on one row.
@@ -1165,13 +1299,13 @@ pub fn elide_with_font(
 }
 
 /// Draws one of the symbols in `Icon` inside `rect` using plain line segments.
-fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Color32) {
+fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Color32, sound: f32) {
     let c = rect.center();
     // Icon shapes are drawn on a 40-point grid and scale to the button.
     let k = rect.width() / 40.;
     let v = |x: f32, y: f32| c + egui::vec2(x * k, y * k);
     match icon {
-        Icon::Speaker(on) => {
+        Icon::Speaker(_) => {
             // A rounded cabinet with a trapezoid cone, then either two sound
             // arcs or a compact cross where they would be. Every piece is a
             // convex shape, so the glyph stays crisp at any button size.
@@ -1185,8 +1319,8 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
                 color,
                 egui::Stroke::NONE,
             ));
-            let wave = egui::Stroke::new(2.4 * k, color);
-            if on {
+            if sound > 0. {
+                let wave = egui::Stroke::new(2.4 * k, color.gamma_multiply(sound));
                 for (radius, span) in [(6., 0.85f32), (10.5, 0.75f32)] {
                     let steps = 16;
                     let points = (0..=steps)
@@ -1197,9 +1331,11 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
                         .collect::<Vec<egui::Pos2>>();
                     painter.add(egui::Shape::line(points, wave));
                 }
-            } else {
-                painter.add(egui::Shape::line(vec![v(7., -6.), v(14., 5.)], wave));
-                painter.add(egui::Shape::line(vec![v(14., -6.), v(7., 5.)], wave));
+            }
+            if sound < 1. {
+                let cross = egui::Stroke::new(2.4 * k, color.gamma_multiply(1. - sound));
+                painter.add(egui::Shape::line(vec![v(7., -6.), v(14., 5.)], cross));
+                painter.add(egui::Shape::line(vec![v(14., -6.), v(7., 5.)], cross));
             }
         }
         Icon::Refresh => {
@@ -1303,13 +1439,7 @@ pub fn host_https(ui: &mut egui::Ui, on: &mut bool, compact: bool) -> egui::Resp
     );
     let center = rect.right_center() - egui::vec2(20., 0.);
     let track = egui::Rect::from_center_size(center, egui::vec2(38., 22.));
-    ui.painter()
-        .rect_filled(track, 11., if *on { PRIMARY } else { OUTLINE });
-    ui.painter().circle_filled(
-        center + egui::vec2(if *on { 8. } else { -8. }, 0.),
-        8.,
-        ON_PRIMARY,
-    );
+    paint_switch(ui, &response, track, *on, 8.);
     focus_ring(ui, &response, 10.);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -1353,8 +1483,7 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, full_row: bool) -> egui
     };
     let track = egui::Rect::from_center_size(egui::pos2(track_x, mid), egui::vec2(44., 26.));
     let visuals = ui.style().interact(&response);
-    ui.painter()
-        .rect_filled(track, 11., if *on { PRIMARY } else { OUTLINE });
+    paint_switch(ui, &response, track, *on, 10.);
     if response.has_focus() || response.hovered() {
         ui.painter().rect_stroke(
             track.expand(2.),
@@ -1363,20 +1492,6 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, full_row: bool) -> egui
             egui::StrokeKind::Outside,
         );
     }
-    let now = ui.input(|i| i.time);
-    let animate = ui.is_rect_visible(rect) && crate::motion::enabled();
-    let (t, moving) = ui.data_mut(|data| {
-        data.get_temp_mut_or_insert_with(response.id, || crate::motion::Toggle::new(*on))
-            .sample(now, *on, animate)
-    });
-    if moving {
-        ui.ctx().request_repaint_after(crate::motion::FRAME);
-    }
-    ui.painter().circle_filled(
-        egui::pos2(track.left() + 13. + 18. * t, mid),
-        10.,
-        if *on { ON_PRIMARY } else { CANVAS },
-    );
     let text_x = if full_row {
         rect.left() + 10.
     } else {
@@ -1385,6 +1500,42 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, full_row: bool) -> egui
     let pos = egui::pos2(text_x, mid - text.size().y / 2.);
     ui.painter().galley(pos, text, visuals.text_color());
     response
+}
+
+fn paint_switch(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    track: egui::Rect,
+    on: bool,
+    radius: f32,
+) {
+    let t = switch_position(ui, response, track, on);
+    let inset = radius + 3.;
+    ui.painter()
+        .rect_filled(track, 11., OUTLINE.lerp_to_gamma(PRIMARY, t));
+    ui.painter().circle_filled(
+        egui::pos2(
+            egui::lerp(track.left() + inset..=track.right() - inset, t),
+            track.center().y,
+        ),
+        radius,
+        CANVAS.lerp_to_gamma(ON_PRIMARY, t),
+    );
+}
+
+fn switch_position(ui: &egui::Ui, response: &egui::Response, rect: egui::Rect, on: bool) -> f32 {
+    let now = ui.input(|i| i.time);
+    let animate = ui.is_rect_visible(rect) && crate::motion::enabled();
+    let (position, moving) = ui.data_mut(|data| {
+        data.get_temp_mut_or_insert_with(response.id.with("switch-motion"), || {
+            crate::motion::Toggle::new(on)
+        })
+        .sample(now, on, animate)
+    });
+    if moving {
+        ui.ctx().request_repaint_after(crate::motion::FRAME);
+    }
+    position
 }
 
 fn message_date(msg: &Message) -> Option<time::OffsetDateTime> {
@@ -1558,10 +1709,35 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) -> bool {
                             target.center() + egui::vec2(8., -2.),
                             egui::Vec2::splat(28.),
                         );
+                        let clicked = response.clicked();
+                        #[cfg(target_os = "android")]
+                        if clicked
+                            || (response.is_pointer_button_down_on()
+                                && ui.input(|input| input.pointer.any_pressed()))
+                        {
+                            preserve_chat_keyboard(ui.ctx());
+                        }
+                        let copied = clicked && copy_message(ui, &msg.message);
+                        let now = ui.input(|input| input.time);
+                        let feedback_id = response.id.with("copy-feedback");
+                        if copied {
+                            ui.data_mut(|data| data.insert_temp(feedback_id, now + 1.0));
+                        }
+                        let show_feedback = ui.data_mut(|data| {
+                            let active = data
+                                .get_temp::<f64>(feedback_id)
+                                .is_some_and(|until| now < until);
+                            if !active {
+                                data.remove::<f64>(feedback_id);
+                            }
+                            active
+                        });
                         ui.painter().rect(
                             tile,
                             8,
-                            if response.hovered() {
+                            if show_feedback {
+                                SELECTED
+                            } else if response.hovered() {
                                 HOVER
                             } else {
                                 crate::signal::COPY_TILE
@@ -1569,16 +1745,28 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) -> bool {
                             (1., crate::signal::COPY_OUTLINE),
                             egui::StrokeKind::Inside,
                         );
-                        Glyph::Copy.paint(ui.painter(), tile.center(), 17., PRIMARY);
+                        if show_feedback {
+                            let center = tile.center();
+                            ui.painter().add(egui::Shape::line(
+                                vec![
+                                    center + egui::vec2(-5., 0.),
+                                    center + egui::vec2(-1., 4.),
+                                    center + egui::vec2(6., -4.),
+                                ],
+                                (1.8, PRIMARY),
+                            ));
+                            if copied {
+                                ui.ctx()
+                                    .request_repaint_after(std::time::Duration::from_secs(1));
+                            }
+                        } else {
+                            Glyph::Copy.paint(ui.painter(), tile.center(), 17., PRIMARY);
+                        }
                         focus_ring(ui, &response, 8.);
                         #[cfg(target_os = "android")]
-                        if response.clicked()
-                            || (response.is_pointer_button_down_on()
-                                && ui.input(|input| input.pointer.any_pressed()))
-                        {
-                            preserve_chat_keyboard(ui.ctx());
-                        }
-                        response.clicked() && copy_message(ui, &msg.message)
+                        return false; // Android posts the clipboard notice after writing the clip.
+                        #[cfg(not(target_os = "android"))]
+                        copied
                     })
                     .inner
                 })
@@ -1684,10 +1872,13 @@ fn preserve_chat_keyboard(ctx: &egui::Context) {
 fn copy_message(_ui: &egui::Ui, text: &str) -> bool {
     #[cfg(target_os = "android")]
     {
-        if let Err(error) = crate::android_host::copy_text(text, true) {
-            crate::android_host::report_notice(format!("Could not copy message: {error}"));
+        match crate::android_host::copy_text(text, true) {
+            Ok(()) => true,
+            Err(error) => {
+                crate::android_host::report_notice(format!("Could not copy message: {error}"));
+                false
+            }
         }
-        false
     }
     #[cfg(not(target_os = "android"))]
     {

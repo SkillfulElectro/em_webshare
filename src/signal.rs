@@ -117,6 +117,7 @@ pub enum Glyph {
     Chevron,
     External,
     Plus,
+    Close,
     Folder,
     File,
     Wifi,
@@ -160,6 +161,10 @@ impl Glyph {
                 line(&[(5., 12.), (19., 12.)]);
                 line(&[(12., 5.), (12., 19.)]);
             }
+            Self::Close => {
+                line(&[(6., 6.), (18., 18.)]);
+                line(&[(18., 6.), (6., 18.)]);
+            }
             Self::Folder => line(&[
                 (3., 5.),
                 (9., 5.),
@@ -183,16 +188,20 @@ impl Glyph {
                 line(&[(8., 17.), (14., 17.)]);
             }
             Self::Wifi => {
-                for (width, rise, y) in [(9., 4., 9.), (6., 3., 12.), (3., 1., 15.)] {
-                    let arc = (0..=12)
+                // Concentric arcs share the same center as the signal dot.
+                for radius in [5.0, 9.0, 13.0] {
+                    let arc: Vec<_> = (0..=16)
                         .map(|step| {
-                            let x = step as f32 / 6. - 1.;
-                            point(12. + x * width, y - rise * (1. - x * x))
+                            let angle = (step as f32 / 8. - 1.) * 0.84;
+                            point(12. + radius * angle.sin(), 18.5 - radius * angle.cos())
                         })
                         .collect();
+                    for end in [arc[0], arc[arc.len() - 1]] {
+                        painter.circle_filled(end, stroke.width / 2., color);
+                    }
                     painter.add(egui::Shape::line(arc, stroke));
                 }
-                painter.circle_filled(point(12., 18.), scale, color);
+                painter.circle_filled(point(12., 18.5), 1.35 * scale, color);
             }
             Self::Shield => {
                 line(&[
@@ -316,6 +325,7 @@ pub fn disclosure<R>(
     icon: Option<Glyph>,
     height: f32,
     chevron_inset: f32,
+    centered: bool,
     force_open: bool,
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
@@ -344,31 +354,34 @@ pub fn disclosure<R>(
     if response.hovered() {
         painter.rect_filled(rect, 8, RAISED);
     }
-    let inset = if let Some(icon) = icon {
+    let galley = painter.layout_no_wrap(label.into(), FontId::proportional(13.), INK);
+    let icon_inset = if icon.is_some() { 27. } else { 0. };
+    let start = if centered {
+        rect.center().x - (galley.size().x + icon_inset) / 2.
+    } else {
+        rect.left()
+    };
+    if let Some(icon) = icon {
         icon.paint(
             &painter,
-            rect.left_center() + egui::vec2(9., 0.),
+            egui::pos2(start + 9., rect.center().y),
             19.,
             PRIMARY,
         );
-        27.
-    } else {
-        0.
-    };
-    painter.text(
-        rect.left_center() + egui::vec2(inset, 0.),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(13.),
+    }
+    painter.galley(
+        egui::pos2(start + icon_inset, rect.center().y - galley.size().y / 2.),
+        galley,
         INK,
     );
     let center = rect.right_center() - egui::vec2(chevron_inset, 0.);
-    let direction = if state.is_open() { -1. } else { 1. };
+    let angle = state.openness(ui.ctx()) * std::f32::consts::PI;
+    let rotate = egui::emath::Rot2::from_angle(angle);
     painter.add(egui::Shape::line(
         vec![
-            center + egui::vec2(-4., -2. * direction),
-            center + egui::vec2(0., 2. * direction),
-            center + egui::vec2(4., -2. * direction),
+            center + rotate * egui::vec2(-4., -2.),
+            center + rotate * egui::vec2(0., 2.),
+            center + rotate * egui::vec2(4., -2.),
         ],
         Stroke::new(1.7_f32, MUTED),
     ));
@@ -383,6 +396,24 @@ pub fn tile(ui: &mut egui::Ui, glyph: Glyph, size: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
     ui.painter().rect_filled(rect, (size / 4.) as u8, SELECTED);
     glyph.paint(ui.painter(), rect.center(), size * 0.55, PRIMARY);
+}
+
+pub fn project_logo(ui: &mut egui::Ui, size: f32) {
+    let id = egui::Id::new("emwebshare-project-logo");
+    let cached = ui.data(|data| data.get_temp::<egui::TextureHandle>(id));
+    let texture = cached.unwrap_or_else(|| {
+        let icon = crate::icon();
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [icon.width as usize, icon.height as usize],
+            &icon.rgba,
+        );
+        let texture = ui
+            .ctx()
+            .load_texture("EMWebShare logo", image, egui::TextureOptions::LINEAR);
+        ui.data_mut(|data| data.insert_temp(id, texture.clone()));
+        texture
+    });
+    ui.add(egui::Image::new((texture.id(), egui::Vec2::splat(size))));
 }
 
 pub fn rule(ui: &mut egui::Ui) {

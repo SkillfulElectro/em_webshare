@@ -10,7 +10,7 @@
     const background = {element: element('background')};
     const sound = element('sound'), refresh = element('refresh'), visit = element('visit');
     const status = element('status');
-    const fallback = {title: title.textContent, message: message.textContent};
+    const fallback = {title: title.textContent, message: message.textContent, destination_url: visit.href};
     let campaigns = [], current = fallback, soundUrl, audio, soundRequest, rotationTimer;
 
     function validMedia(url, extension) {
@@ -109,8 +109,8 @@
         mute(); current = card;
         title.textContent = card.title;
         message.textContent = card.message || '';
-        visit.href = card.destination_url || 'https://t.me/mronoob';
-        visit.setAttribute('aria-label', 'Visit ' + card.title);
+        visit.href = card.destination_url;
+        visit.setAttribute('aria-label', card === fallback ? 'Read the sponsor policy' : 'Visit ' + card.title);
         visit.title = [card.title, card.message].filter(Boolean).join('\n');
         artwork(thumbnail, card.icon_url);
         artwork(background, card.background_url);

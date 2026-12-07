@@ -391,6 +391,7 @@ impl Dashboard {
                 26.,
                 10.,
                 false,
+                false,
                 |ui| self.manage_certificate(ui),
             );
         }
@@ -762,7 +763,7 @@ impl Dashboard {
                 ui.set_min_height(if wide { 118. } else { 107. });
                 signal::row(ui, 54., |ui| {
                     ui.spacing_mut().item_spacing.x = if wide { 16. } else { 15. };
-                    signal::tile(ui, Glyph::Link, 54.);
+                    signal::project_logo(ui, 54.);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 4.;
                         signal::heading(ui, "EMWebShare", if wide { 27. } else { 24. });
@@ -912,8 +913,15 @@ impl Dashboard {
     }
 
     fn update_preferences(&mut self, ui: &mut egui::Ui) {
-        let (auto, channel) =
-            signal::disclosure(ui, "Update preferences", None, 24., 10., false, |ui| {
+        let (auto, channel) = signal::disclosure(
+            ui,
+            "Update preferences",
+            None,
+            24.,
+            10.,
+            false,
+            false,
+            |ui| {
                 let auto = setting_row(
                     ui,
                     &mut self.updates.prefs.automatic,
@@ -927,8 +935,9 @@ impl Dashboard {
                 )
                 .changed();
                 (auto, channel)
-            })
-            .unwrap_or_default();
+            },
+        )
+        .unwrap_or_default();
         if auto || channel {
             if let Err(e) = self.updates.save() {
                 self.notice = e.to_string();
@@ -1261,6 +1270,8 @@ impl eframe::App for Dashboard {
             }
         }
         if previous_tab != self.tab {
+            #[cfg(target_os = "android")]
+            widgets::dismiss_clipboard_menu(ctx);
             if let Some(id) = ctx.memory(|memory| memory.focused()) {
                 ctx.memory_mut(|memory| memory.surrender_focus(id));
             }
@@ -1281,6 +1292,7 @@ impl eframe::App for Dashboard {
             // Android hid the keyboard itself (Back or the keyboard's close
             // button): the field is no longer being edited.
             if crate::android_host::take_ime_closed() {
+                widgets::dismiss_clipboard_menu(ctx);
                 let _ = widgets::take_keyboard_field(ctx);
                 if let Some(id) = ctx.memory(|memory| memory.focused()) {
                     ctx.memory_mut(|memory| memory.surrender_focus(id));
@@ -1372,7 +1384,7 @@ impl eframe::App for Dashboard {
     }
 }
 
-fn safe_rect(ctx: &egui::Context) -> egui::Rect {
+pub(crate) fn safe_rect(ctx: &egui::Context) -> egui::Rect {
     let screen = ctx.screen_rect();
     #[cfg(target_os = "android")]
     {

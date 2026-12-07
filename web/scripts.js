@@ -549,15 +549,8 @@ function initChat() {
     toggle.onclick = function () {
         chatOpen = !chatOpen;
         toggle.setAttribute('aria-expanded', String(chatOpen));
-        body.hidden = !chatOpen;
+        body.inert = !chatOpen;
     };
-
-    var shortcut = document.getElementById('chat-shortcut');
-    if (shortcut) shortcut.addEventListener('click', function () {
-        chatOpen = true;
-        toggle.setAttribute('aria-expanded', 'true');
-        body.hidden = false;
-    });
 }
 
 function renderIncomingChatMessage(m) {

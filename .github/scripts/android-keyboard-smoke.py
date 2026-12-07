@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 PACKAGE = "com.FC.EmWebShare"
 SIGNAL_PILL = (42, 73, 59)
@@ -338,6 +338,22 @@ def screen_labels(png, top, bottom):
     return [word["text"].lower().strip(".,:;|") for word in words(buffer.getvalue())]
 
 
+def composer_words(png, send):
+    """Read only the draft, excluding borders, tab labels, and Send."""
+    image = Image.open(io.BytesIO(png)).convert("L")
+    width = image.width
+    left, right = round(width * .11), send[0] - round(width * .16)
+    top, bottom = send[1] - round(width * .07), send[1] + round(width * .03)
+    crop = image.crop((left, top, right, bottom))
+    crop = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.BICUBIC)
+    crop = crop.point(lambda level: 0 if level >= 130 else 255)
+    buffer = io.BytesIO()
+    ImageOps.expand(crop, border=15, fill=255).save(buffer, format="PNG")
+    return [(word["text"].lower(),
+             (left + word_center(word)[0] // 3 - 5, top + word_center(word)[1] // 3 - 5))
+            for word in words(buffer.getvalue(), psm="7")]
+
+
 def check_chat_keyboard(chat_tab, connect_tab):
     adb("shell", "input", "tap", *map(str, chat_tab))
     for _ in range(5):
@@ -393,14 +409,34 @@ def check_chat_keyboard(chat_tab, connect_tab):
     for _ in range(5):
         time.sleep(0.5)
         png = screenshot("chat-pasted")
-        # Copy feedback on Android 12 can briefly cover the conversation,
-        # but should never overlap the composer.
-        if "again" in screen_labels(png, composer_top, active_tab[1]):
+        draft = dict(composer_words(png, send))
+        if "again" in draft:
             break
     else:
         raise AssertionError("Copy and Paste did not put the latest message in the composer")
     if not editing_room_field(input_state(), "multiline"):
         raise AssertionError("Paste closed or switched the chat keyboard")
+    # Hold the pasted word, then cut the selection. Cut must be enabled on the
+    # first long press and remove the word without dismissing the editor.
+    point = list(map(str, draft["again"]))
+    adb("shell", "input", "swipe", *point, *point, "1200")
+    for _ in range(5):
+        time.sleep(0.5)
+        menu = words(screenshot("chat-selection"), psm="11")
+        cut = next((word for word in menu if word["text"].lower() == "cut"), None)
+        if cut is not None:
+            adb("shell", "input", "tap", *map(str, word_center(cut)))
+            break
+    else:
+        raise AssertionError("long-pressing the draft did not show Cut")
+    for _ in range(5):
+        time.sleep(0.5)
+        if "write" in dict(composer_words(screenshot("chat-cut"), send)):
+            break
+    else:
+        raise AssertionError("Cut did not remove the selected draft")
+    if not editing_room_field(input_state(), "multiline"):
+        raise AssertionError("Cut closed or switched the chat keyboard")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda s: shown(s, False), "Back closes the chat keyboard")
     for _ in range(8):
@@ -415,7 +451,7 @@ def check_chat_keyboard(chat_tab, connect_tab):
                 break
     else:
         raise AssertionError("both messages and their timestamps should appear in the conversation")
-    print("both messages arrived with timestamps; Copy and paste kept the keyboard open", flush=True)
+    print("both messages arrived with timestamps; Copy, Paste, and Cut kept the keyboard open", flush=True)
     adb("shell", "input", "tap", *map(str, connect_tab))
 
 

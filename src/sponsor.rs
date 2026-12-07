@@ -15,7 +15,7 @@ const FEED: &str =
     "https://raw.githubusercontent.com/SkillfulElectro/em_webshare/main/sponsors.json";
 const MEDIA: &str =
     "https://raw.githubusercontent.com/SkillfulElectro/em_webshare/main/sponsor-media/";
-const CONTACT: &str = "https://t.me/mronoob";
+const POLICY: &str = "https://github.com/SkillfulElectro/em_webshare/blob/main/SPONSOR_POLICY.md";
 #[cfg(test)]
 const TEST_ART: &[u8] = include_bytes!("../branding/sponsor.png");
 
@@ -372,13 +372,13 @@ impl Sponsors {
             |index| self.campaigns[index].title.clone(),
         );
         let message = self.current.map_or_else(
-            || "Visit on Telegram".to_owned(),
+            || "Read the sponsor policy".to_owned(),
             |index| self.campaigns[index].message.clone(),
         );
         let destination = self
             .current
             .map(|index| self.campaigns[index].destination_url.clone())
-            .unwrap_or_else(|| CONTACT.into());
+            .unwrap_or_else(|| POLICY.into());
         let texture = self.artwork.texture.as_ref().map(egui::TextureHandle::id);
 
         let width = ui.available_width();

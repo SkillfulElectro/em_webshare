@@ -166,6 +166,7 @@ impl Connections {
     fn room_controls(&mut self, ui: &mut egui::Ui, rt: &Runtime, room: &Shared, wide: bool) {
         let width = ui.available_width();
         let reveal_active = std::mem::take(&mut self.reveal_active);
+        let mut close = None;
         let switcher = egui::Frame::new()
             .fill(egui::Color32::from_rgb(19, 34, 29))
             .stroke(egui::Stroke::new(1.0_f32, widgets::LINE))
@@ -185,9 +186,9 @@ impl Connections {
                             let button_width = if self.sessions.len() == 1 {
                                 (width - if wide { 30. } else { 18. }) / 2.
                             } else {
-                                90.
+                                117.
                             };
-                            for (index, session) in self.sessions.iter().enumerate() {
+                            for (index, session) in self.sessions.iter_mut().enumerate() {
                                 let label = if !session.address.is_empty() {
                                     session.address.as_str()
                                 } else {
@@ -195,8 +196,19 @@ impl Connections {
                                 };
                                 let selected = self.active == index;
                                 let size = egui::vec2(button_width, room_height);
-                                let response =
-                                    connection_tab(ui, size, index, selected).on_hover_text(label);
+                                let id = *session.ui_id.get_or_insert_with(uuid::Uuid::new_v4);
+                                let (response, closed) = connection_tab(
+                                    ui,
+                                    id,
+                                    size,
+                                    index,
+                                    selected,
+                                    session.pending.is_none(),
+                                );
+                                let response = response.on_hover_text(label);
+                                if closed {
+                                    close = Some(index);
+                                }
                                 if selected && reveal_active {
                                     response.scroll_to_me(None);
                                 }
@@ -218,6 +230,17 @@ impl Connections {
                         });
                     });
             });
+        if let Some(index) = close {
+            if self.sessions.len() == 1 {
+                self.sessions[index] = Connection::default();
+            } else {
+                self.sessions.remove(index);
+                self.active = self.active.saturating_sub(usize::from(index < self.active));
+                self.active = self.active.min(self.sessions.len() - 1);
+            }
+            self.reveal_active = true;
+            ui.ctx().request_repaint();
+        }
         if reveal_active {
             // The entry the user tapped can sit below the form on a phone.
             switcher.response.scroll_to_me(Some(egui::Align::Min));
@@ -240,15 +263,6 @@ impl Connections {
             ui.set_min_width(ui.available_width());
             ui.push_id(id, |ui| session.show(ui, rt, room, &self.saved, wide));
         });
-        if self.sessions.len() > 1
-            && self.sessions[self.active].pending.is_none()
-            && ui.button("Close this connection").clicked()
-        {
-            self.sessions.remove(self.active);
-            self.active = self.active.min(self.sessions.len() - 1);
-            self.reveal_active = true;
-            ui.ctx().request_repaint();
-        }
     }
 
     fn show_saved(&mut self, ui: &mut egui::Ui, wide: bool) {
@@ -438,19 +452,49 @@ impl Connections {
 
 fn connection_tab(
     ui: &mut egui::Ui,
+    id: uuid::Uuid,
     size: egui::Vec2,
     index: usize,
     selected: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    can_close: bool,
+) -> (egui::Response, bool) {
+    let (_, rect) = ui.allocate_space(size);
     let label = format!("Room {}", index + 1);
+    let mut tab = rect;
+    tab.max.x -= 38.;
+    let close_rect = egui::Rect::from_min_max(egui::pos2(tab.right(), rect.top()), rect.max);
+    let close = ui.interact(
+        close_rect,
+        ui.make_persistent_id((id, "close-room")),
+        if can_close {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let close_label = format!("Close {label}");
+    close.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, can_close, &close_label)
+    });
+    let close = if can_close {
+        close
+            .on_hover_text(&close_label)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        close.on_hover_text("Wait for the current room operation to finish")
+    };
+    let response = ui.interact(
+        tab,
+        ui.make_persistent_id((id, "select-room")),
+        egui::Sense::click(),
+    );
     let painter = ui.painter().with_clip_rect(rect);
     let color = if selected {
         widgets::PRIMARY
     } else {
         widgets::INK
     };
-    if selected || response.hovered() {
+    if selected || response.hovered() || close.hovered() {
         painter.rect(
             rect,
             10,
@@ -477,7 +521,21 @@ fn connection_tab(
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &label)
     });
     widgets::focus_ring(ui, &response, 10.);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let tile = egui::Rect::from_center_size(close.rect.center(), egui::Vec2::splat(26.));
+    if close.hovered() && can_close {
+        painter.rect_filled(tile, 7, widgets::HOVER);
+    }
+    Glyph::Close.paint(
+        &painter,
+        tile.center(),
+        17.,
+        if can_close { color } else { widgets::MUTED },
+    );
+    widgets::focus_ring(ui, &close, 8.);
+    (
+        response.on_hover_cursor(egui::CursorIcon::PointingHand),
+        close.clicked(),
+    )
 }
 
 fn add_connection(ui: &mut egui::Ui, size: egui::Vec2) -> egui::Response {
@@ -742,12 +800,14 @@ impl Connection {
             Some(Glyph::Shield),
             31.,
             if wide { 34. } else { 14. },
+            true,
             needs_ca,
             |ui| {
                 if widgets::multiline_field(
                     ui,
                     "peer-ca",
                     egui::TextEdit::multiline(&mut self.ca)
+                        .desired_width(ui.available_width())
                         .hint_text("Public CA certificate (PEM)"),
                 )
                 .changed()
@@ -851,18 +911,6 @@ impl Connection {
             12.,
             91.,
         );
-        if ui
-            .add_enabled(self.pending.is_none(), egui::Button::new("Disconnect"))
-            .clicked()
-        {
-            *self = Self {
-                ui_id: self.ui_id,
-                address: std::mem::take(&mut self.address),
-                ca: std::mem::take(&mut self.ca),
-                ..Self::default()
-            };
-            return;
-        }
         ui.add_enabled_ui(self.pending.is_none(), |ui| {
             ui.collapsing("Room files", |ui| {
                 if ui.button("Refresh list").clicked() {

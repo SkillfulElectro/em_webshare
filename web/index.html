@@ -29,6 +29,7 @@
 
     <dialog id="project-info" class="modal" aria-labelledby="project-info-title">
         <div class="modal-content">
+            <img class="project-logo" src="/icon.png" width="64" height="64" alt="">
             <h2 id="project-info-title">About EMWebShare</h2>
             <p>Share files and chat over a local network. If EMWebShare is useful to you, give it a star on GitHub.</p>
             <div class="project-links modal-buttons">
@@ -36,6 +37,7 @@
                 <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare#support-emwebshare" target="_blank" rel="noopener noreferrer">Donate or sponsor</a>
                 <a class="download-btn" href="/source" target="_blank" rel="noopener noreferrer">Source code</a>
                 <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare/blob/HEAD/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
+                <a class="download-btn" href="/cert.crt" id="cert-download-link" hidden>Host certificate</a>
             </div>
             <form class="modal-buttons" method="dialog"><button autofocus>Close</button></form>
         </div>
@@ -44,31 +46,24 @@
     <div class="container">
         <header class="room-header">
             <img class="room-logo" src="/icon.png" width="32" height="32" alt="">
-            <nav aria-label="Room shortcuts">
-                <a class="room-shortcut" href="#receive">Files</a>
-                <a class="room-shortcut" href="#send">Send</a>
-                <a class="room-shortcut" href="#chat-panel" id="chat-shortcut">Chat</a>
-                <button type="button" id="project-info-button" aria-label="Info" title="Info" aria-haspopup="dialog" aria-controls="project-info">
-                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                        <circle cx="12" cy="12" r="10" stroke-width="1.6"/>
-                        <circle cx="12" cy="8" r="1.1" fill="currentColor" stroke="none"/>
-                        <path d="M12 11v5.5" stroke-width="1.8"/>
-                    </svg>
-                    <span>Info</span>
-                </button>
-                <a class="room-shortcut" href="/cert.crt" id="cert-download-link" hidden>Certificate</a>
-            </nav>
+            <button type="button" id="project-info-button" aria-label="About EMWebShare" title="About EMWebShare" aria-haspopup="dialog" aria-controls="project-info">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <circle cx="12" cy="12" r="10" stroke-width="1.6"/>
+                    <circle cx="12" cy="8" r="1.1" fill="currentColor" stroke="none"/>
+                    <path d="M12 11v5.5" stroke-width="1.8"/>
+                </svg>
+            </button>
         </header>
 
         <main>
             <h1 class="sr-only">Room workspace</h1>
             <section class="card sponsor-card" aria-labelledby="sponsor-title">
                 <img id="sponsor-background" alt="" hidden>
-                <a id="sponsor-visit" class="sponsor-link" href="https://t.me/mronoob" target="_blank" rel="noopener noreferrer" aria-label="Visit sponsor" aria-describedby="sponsor-message">
+                <a id="sponsor-visit" class="sponsor-link" href="https://github.com/SkillfulElectro/em_webshare/blob/main/SPONSOR_POLICY.md" target="_blank" rel="noopener noreferrer" aria-label="Read the sponsor policy" aria-describedby="sponsor-message">
                     <img id="sponsor-art" src="/sponsor.png" width="72" height="40" alt="">
                     <span class="sponsor-copy">
-                        <strong id="sponsor-title">Sponsor EMWebShare</strong>
-                        <span id="sponsor-message">Contact us on Telegram.</span>
+                        <strong id="sponsor-title">Sponsor us</strong>
+                        <span id="sponsor-message">Read the sponsor policy.</span>
                         <span class="sponsor-eyebrow" aria-hidden="true">Visit ↗</span>
                     </span>
                 </a>
