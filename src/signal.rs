@@ -35,18 +35,19 @@ pub const ROOM_PILL: Color32 = Color32::from_rgb(36, 63, 52);
 pub const ROOM_PILL_OUTLINE: Color32 = Color32::from_rgb(62, 101, 82);
 pub const WIDE: f32 = 820.;
 pub const DISCOVERY_OUTLINE: Color32 = Color32::from_rgb(47, 74, 64);
-const SEMIBOLD: &str = "Signal Semibold";
+const EMPHASIS: &str = "Signal Emphasis";
 
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
+    // Tuffy 1.28 is public domain: https://tulrich.com/fonts/
     for (name, bytes) in [
         (
-            "Inter Regular",
-            include_bytes!("../branding/Inter-Regular.ttf").as_slice(),
+            "Tuffy Regular",
+            include_bytes!("../branding/Tuffy-Regular.ttf").as_slice(),
         ),
         (
-            "Inter Semibold",
-            include_bytes!("../branding/Inter-SemiBold.ttf").as_slice(),
+            "Tuffy Bold",
+            include_bytes!("../branding/Tuffy-Bold.ttf").as_slice(),
         ),
     ] {
         fonts
@@ -57,17 +58,17 @@ pub fn install_fonts(ctx: &egui::Context) {
         .families
         .entry(egui::FontFamily::Proportional)
         .or_default();
-    let mut semibold = proportional.clone();
-    proportional.insert(0, "Inter Regular".into());
-    semibold.insert(0, "Inter Semibold".into());
+    let mut emphasis = proportional.clone();
+    proportional.insert(0, "Tuffy Regular".into());
+    emphasis.splice(0..0, ["Tuffy Bold".into(), "Tuffy Regular".into()]);
     fonts
         .families
-        .insert(egui::FontFamily::Name(SEMIBOLD.into()), semibold);
+        .insert(egui::FontFamily::Name(EMPHASIS.into()), emphasis);
     ctx.set_fonts(fonts);
 }
 
-pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, egui::FontFamily::Name(SEMIBOLD.into()))
+pub fn emphasis(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name(EMPHASIS.into()))
 }
 
 /// A two-stop texture lets egui round the corners and clip the gradient as one shape.
@@ -282,7 +283,7 @@ pub fn split(ui: &mut egui::Ui, fraction: f32, mut body: impl FnMut(usize, &mut 
 }
 
 pub fn heading(ui: &mut egui::Ui, label: &str, size: f32) {
-    ui.label(RichText::new(label).font(semibold(size)));
+    ui.label(RichText::new(label).font(emphasis(size)));
 }
 
 pub fn row<R>(ui: &mut egui::Ui, height: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -452,7 +453,7 @@ pub fn action(
         if prominent { text } else { PRIMARY },
     );
     let font = if prominent {
-        semibold(15.)
+        emphasis(15.)
     } else {
         FontId::proportional(14.)
     };
@@ -608,7 +609,7 @@ pub fn host_header(ui: &mut egui::Ui, label: &str, color: Color32, wide: bool) {
         banner.left_top() + egui::vec2(if wide { 18. } else { 16. }, if wide { 51. } else { 50. }),
         Align2::LEFT_TOP,
         "Host a room",
-        semibold(if wide { 27. } else { 24. }),
+        emphasis(if wide { 27. } else { 24. }),
         INK,
     );
     if !wide {

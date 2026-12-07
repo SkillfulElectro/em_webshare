@@ -262,7 +262,7 @@ impl Connections {
                 ui.add_space(5.);
                 ui.label(
                     egui::RichText::new(format!("{} SAVED", self.saved.len()))
-                        .font(signal::semibold(10.))
+                        .font(signal::emphasis(10.))
                         .extra_letter_spacing(0.8)
                         .color(egui::Color32::from_rgb(142, 169, 158)),
                 );
@@ -470,7 +470,7 @@ fn connection_tab(
         rect.left_center() + egui::vec2(if selected { 29. } else { 14. }, 0.),
         egui::Align2::LEFT_CENTER,
         &label,
-        signal::semibold(14.),
+        signal::emphasis(14.),
         color,
     );
     response.widget_info(|| {
@@ -542,7 +542,7 @@ fn room_row(
     );
     let text_inset = if wide { 75. } else { 65. };
     for (text, font, y, color) in [
-        (title, signal::semibold(14.), -9., widgets::INK),
+        (title, signal::emphasis(14.), -9., widgets::INK),
         (detail, egui::FontId::proportional(11.), 11., widgets::MUTED),
     ] {
         painter.text(

@@ -1522,7 +1522,7 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) -> bool {
                         let name_width =
                             (ui.available_width() - ui.spacing().item_spacing.x - time_width - 5.)
                                 .max(1.);
-                        let name_font = crate::signal::semibold(13.);
+                        let name_font = crate::signal::emphasis(13.);
                         let name = elide_with_font(
                             ui.painter(),
                             name.lines().next().unwrap_or("User"),

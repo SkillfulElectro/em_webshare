@@ -540,7 +540,7 @@ impl Sponsors {
             self.status
         };
         let title_pos = egui::pos2(text_left, inner.center().y - 9.);
-        let title_font = signal::semibold(14.);
+        let title_font = signal::emphasis(14.);
         painter.text(
             title_pos,
             egui::Align2::LEFT_CENTER,
@@ -652,7 +652,7 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             let painter = ctx.layer_painter(egui::LayerId::background());
             for (text, font) in [
-                ("A rather long campaign title", crate::signal::semibold(14.)),
+                ("A rather long campaign title", crate::signal::emphasis(14.)),
                 (
                     "Ask about a placement on Telegram.",
                     egui::FontId::proportional(12.),

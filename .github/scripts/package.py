@@ -16,7 +16,6 @@ def mac_bundle(root, executable, version):
     (contents / 'Resources').mkdir()
     shutil.copy2(executable, contents / 'MacOS/emwebshare')
     shutil.copy2('branding/emwebshare.icns', contents / 'Resources/emwebshare.icns')
-    shutil.copy2('branding/Inter-OFL.txt', contents / 'Resources/Inter-OFL.txt')
     with (contents / 'Info.plist').open('wb') as info:
         plistlib.dump({
             'CFBundleIdentifier': 'com.FC.EmWebShare',
@@ -106,7 +105,6 @@ def main():
         mac_dmg(output, binary, version)
     else:
         with ZipFile(output, 'w', ZIP_DEFLATED, compresslevel=9) as archive:
-            archive.write('branding/Inter-OFL.txt', 'Inter-OFL.txt')
             if os.environ.get('ABI'):
                 archive.write(Path(os.environ['RUNNER_TEMP'], 'emwebshare.apk'), stem + '.apk')
             elif target.endswith('windows-gnu'):

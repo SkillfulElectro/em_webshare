@@ -16,7 +16,7 @@ use std::{
 type Sharing = (Running, mpsc::Receiver<anyhow::Result<()>>);
 
 const SUPPORT_URL: &str = "https://github.com/SkillfulElectro/em_webshare#support-emwebshare";
-const LICENSE_URL: &str = "https://github.com/SkillfulElectro/em_webshare#license";
+const LICENSE_URL: &str = "https://github.com/SkillfulElectro/em_webshare/blob/HEAD/LICENSE";
 
 fn dialog(ctx: &egui::Context, safe: egui::Rect, id: &'static str) -> egui::Modal {
     let id = egui::Id::new(id);
@@ -782,7 +782,7 @@ impl Dashboard {
                     ui.label(RichText::new("Installed version").size(13.).color(MUTED));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new(crate::updates::VERSION).font(signal::semibold(13.)),
+                            RichText::new(crate::updates::VERSION).font(signal::emphasis(13.)),
                         );
                     });
                 });
@@ -864,7 +864,7 @@ impl Dashboard {
                             status
                         };
                         let status_label = ui.add(
-                            egui::Label::new(RichText::new(title).font(signal::semibold(15.)))
+                            egui::Label::new(RichText::new(title).font(signal::emphasis(15.)))
                                 .wrap(),
                         );
                         if let Some(details) = &self.updates.error_details {

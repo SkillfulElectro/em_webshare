@@ -85,15 +85,9 @@ CI embeds the repository and version automatically. To test updates in a local b
 - HTTPS uses a local CA stored in the host's application data directory; several CAs are kept and the selected one is served. The browser can download that public certificate from `/cert.crt`; verify its provenance before installing it. Passwords travel in a login request, and subsequent requests use an HTTP-only session cookie. Plain HTTP is unencrypted. EMWebShare does not redirect between schemes. HTTPS responses expire HSTS and clear browser HTTP/3 advertisements when HTTP/3 is not offered to browsers. A browser's own HTTPS-first setting can still try HTTPS before sending an HTTP request.
 - Live downloads of unfinished uploads are not part of this port. Browsers discover HTTP/3 through `Alt-Svc` on the same port, so no port redirect is needed.
 
-## License
-
-EMWebShare is licensed under the [GNU Affero General Public License v3.0](LICENSE). The [trademark notice](TRADEMARKS.md) explains use of the EMWebShare name and logos.
-
-To read the license offline, start sharing and open `/license` at the room address in your browser.
-
 ## Support EMWebShare
 
-Open **About** in the app or the circled **i** in a browser room for links to GitHub, support, source code, and the license. The sponsor card has a refresh button and optional sound, off by default. It shows bundled artwork if no sponsor is active or the list can’t load.
+Open **About** in the app or the circled **i** in a browser room for links to GitHub, support, and source code. The sponsor card has a refresh button and optional sound, off by default. It shows bundled artwork if no sponsor is active or the list can’t load.
 
 - **Star the project:** Open [EMWebShare on GitHub](https://github.com/SkillfulElectro/em_webshare) and click **Star**.
 - **Donate (optional):** Send **Gram (GRAM)** on **The Open Network (TON)** to this address:
