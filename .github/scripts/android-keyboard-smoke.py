@@ -95,13 +95,41 @@ def dock_buttons(png, active=0, *, keyboard=False):
     return [(x, center_y) for x in centers]
 
 
+def update_button_visible(png, bottom):
+    """Read the dark button label separately from the page's light text."""
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    pixels = image.load()
+    rows = []
+    for y in range(round(image.width * .45), bottom):
+        span = [x for x in range(image.width) if pixels[x, y] in SIGNAL_PRIMARY]
+        if len(span) >= image.width * .45:
+            rows.append((y, span[0], span[-1]))
+    if not rows:
+        return False
+    _, left, right = max(rows, key=lambda row: row[2] - row[1])
+    top, bottom = rows[0][0], rows[-1][0] + 1
+    width, height = right - left + 1, bottom - top
+    if not image.width * .06 <= height <= image.width * .23:
+        return False
+
+    # Crop inside the rounded corners and leave out the trailing arrow.
+    label = image.crop((left + round(width * .04), top + round(height * .20),
+                        right - round(width * .18), bottom - round(height * .20)))
+    enlarged = label.resize((label.width * 3, label.height * 3), Image.Resampling.BICUBIC)
+    buffer = io.BytesIO()
+    enlarged.save(buffer, format="PNG")
+    text = " ".join(word["text"].lower() for word in words(buffer.getvalue(), psm="7"))
+    return "check for updates" in text
+
+
 def check_about(width, height, about_button):
     """Check updates, then scroll to the project links on compact screens."""
     adb("shell", "input", "tap", *map(str, about_button))
     for _ in range(5):
         time.sleep(0.5)
-        labels = screen_labels(screenshot("about"), 0, int(height * 0.84))
-        if "check" in labels and "updates" in labels:
+        png = screenshot("about")
+        bottom = int(height * 0.84)
+        if "updates" in screen_labels(png, 0, bottom) and update_button_visible(png, bottom):
             break
     else:
         raise AssertionError("About tab did not show its update controls")
