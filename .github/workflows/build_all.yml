@@ -279,7 +279,11 @@ jobs:
           "$tools/apksigner" verify "$RUNNER_TEMP/emwebshare.apk"
       - name: Package release artifact
         id: package
-        run: python3 .github/scripts/package.py
+        run: |
+          if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+            security unlock-keychain -p ci "$RUNNER_TEMP/signing.keychain-db"
+          fi
+          python3 .github/scripts/package.py
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:

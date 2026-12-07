@@ -31,64 +31,51 @@ def mac_bundle(root, executable, version):
     # A self-signed certificate cannot be timestamped by Apple, so a failed
     # timestamped signature is retried without one.
     identity = os.environ.get('MACOS_SIGN_IDENTITY')
-    bundle = str(contents.parent)
+    bundle = contents.parent
+    attempts = []
     if identity:
-        attempts = [
-            ['--force', '--options', 'runtime', '--timestamp'],
-            ['--force', '--options', 'runtime', '--timestamp=none'],
-            ['--force', '--timestamp=none'],
-        ]
-    else:
-        attempts = [['--force']]
-    signed = False
-    for flags in attempts:
-        try:
-            result = subprocess.run(
-                ['codesign', *flags, '--sign', identity or '-', bundle],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-        except subprocess.TimeoutExpired:
-            if not identity:
-                raise
-            print(f'warning: codesign timed out ({" ".join(flags)})', file=sys.stderr)
-            continue
-        if result.returncode == 0:
-            signed = True
-            break
-    if not signed and identity:
-        # A certificate that vanished from the keychain must not fail the
-        # build; the bundle is signed ad hoc instead and the log explains why.
-        print(f'warning: signing with {identity} failed, signing ad hoc instead',
-              file=sys.stderr)
-        result = subprocess.run(
-            ['codesign', '--force', '--sign', '-', bundle],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        signed = result.returncode == 0
-        identity = None
-    if not signed:
-        raise SystemExit(result.stderr.strip() or 'codesign failed')
-    verify = subprocess.run(
-        ['codesign', '--verify', '--deep', '--strict', bundle],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    if verify.returncode != 0:
-        # A self-signed certificate is not anchored to Apple's trust store, so
-        # strict verification may fail even though the bundle is signed.
-        subprocess.run(
-            ['codesign', '--verify', '--deep', bundle],
-            check=True,
-            capture_output=True,
-            timeout=60,
-        )
-    print('Verified macOS signature (configured identity).' if identity
-          else 'Verified macOS signature (ad hoc).')
+        attempts.extend([
+            (identity, ['--options', 'runtime', '--timestamp']),
+            (identity, ['--options', 'runtime', '--timestamp=none']),
+            (identity, ['--timestamp=none']),
+        ])
+    attempts.append(('-', ['--timestamp=none']))
+
+    for signer, flags in attempts:
+        if signer == '-' and identity:
+            print('warning: signing with the configured identity failed, signing ad hoc instead',
+                  file=sys.stderr)
+        # A killed codesign can leave .cstemp files or a partially signed
+        # executable. Every attempt needs the original, untouched bundle.
+        with tempfile.TemporaryDirectory(dir=root.parent) as staging:
+            candidate = Path(staging) / bundle.name
+            shutil.copytree(bundle, candidate)
+            try:
+                subprocess.run(['codesign', '--force', *flags, '--sign', signer, candidate],
+                               check=True, capture_output=True, text=True, timeout=60)
+                verify = ['codesign', '--verify', '--deep']
+                verification = subprocess.run([*verify, '--strict', candidate],
+                                              capture_output=True, text=True, timeout=60)
+                if verification.returncode != 0:
+                    # The configured certificate may be self-signed. Keep the
+                    # relaxed verification path for that identity only.
+                    if signer == '-':
+                        verification.check_returncode()
+                    subprocess.run([*verify, candidate], check=True, capture_output=True,
+                                   text=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                error = f'codesign timed out ({" ".join(flags)})'
+            except subprocess.CalledProcessError as failure:
+                error = failure.stderr.strip() or 'codesign failed'
+            else:
+                shutil.rmtree(bundle)
+                candidate.replace(bundle)
+                print('Verified macOS signature (ad hoc).' if signer == '-'
+                      else 'Verified macOS signature (configured identity).')
+                return
+            if signer == '-':
+                raise SystemExit(error)
+            print(f'warning: {error}', file=sys.stderr)
 
 
 def mac_dmg(output, executable, version):
