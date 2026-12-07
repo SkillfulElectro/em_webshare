@@ -7,14 +7,17 @@ and confirms a persistent notice is visible during an input-method check.
 import csv
 import io
 import re
+import shlex
 import struct
 import subprocess
 import sys
 import time
+import uuid
 
 from PIL import Image, ImageOps
 
 PACKAGE = "com.FC.EmWebShare"
+CLIPBOARD_PROBE = "org.emwebshare.clipboardprobe/.ClipboardProbe"
 SIGNAL_PILL = (42, 73, 59)
 SIGNAL_PRIMARY = {(188, 245, 207), (207, 249, 221), (166, 232, 189)}
 SIGNAL_COPY = (35, 57, 48)
@@ -42,6 +45,27 @@ def screenshot(name):
     with open(f"keyboard-smoke-{name}.png", "wb") as file:
         file.write(data)
     return data
+
+
+def check_system_clipboard(expected):
+    """Read Android's primary clip from a different foreground app."""
+    token = uuid.uuid4().hex
+    command = ["am", "start", "-W", "-n", CLIPBOARD_PROBE,
+               "--es", "expected", expected, "--es", "token", token]
+    launch = adb("shell", shlex.join(command))
+    if b"Status: ok" not in launch:
+        raise AssertionError(launch.decode(errors="replace"))
+    for _ in range(8):
+        logs = adb("logcat", "-d", "-s", "EMWSClipboardSmoke:I", "-v", "raw").decode()
+        match = re.search(rf"^{token}: (true|false)$", logs, re.MULTILINE)
+        if match:
+            if match[1] != "true":
+                raise AssertionError(f"the second app did not read {expected!r} from the system clipboard")
+            print(f"second app read {expected!r} from the Android clipboard", flush=True)
+            time.sleep(0.7)  # The probe finishes and returns focus to EMWebShare.
+            return
+        time.sleep(0.3)
+    raise AssertionError("the clipboard probe did not get window focus")
 
 
 def words(png=None, *, psm="11"):
@@ -186,16 +210,21 @@ def host_certificate_button(png):
     return None
 
 
-def approval_visible(png):
-    """Read the persistent toast above the dock."""
+def approval_toast(png):
+    """Find the copy region of the persistent toast above the dock."""
     image = Image.open(io.BytesIO(png))
     dock_y = dock_buttons(png, active=2)[2][1]
     width = image.width
-    crop = image.crop((0, max(0, dock_y - round(width * .44)), width, dock_y - round(width * .12)))
+    top = max(0, dock_y - round(width * .44))
+    crop = image.crop((0, top, width, dock_y - round(width * .12)))
     enlarged = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.BICUBIC)
     buffer = io.BytesIO()
     enlarged.save(buffer, format="PNG")
-    return any("approval" in word["text"].lower() for word in words(buffer.getvalue(), psm="6"))
+    for word in words(buffer.getvalue(), psm="6"):
+        if "approval" in word["text"].lower():
+            x, y = word_center(word)
+            return x // 3, top + y // 3
+    return None
 
 
 def room_field_point(png, password_label, field):
@@ -472,16 +501,33 @@ def check_chat_keyboard(chat_tab, connect_tab):
     else:
         raise AssertionError("both messages and their timestamps should appear in the conversation")
     print("both messages arrived with timestamps; Copy, Paste, and Cut kept the keyboard open", flush=True)
+    check_system_clipboard("Again")
+    # Use a different bubble so this assertion can't pass on the clip left
+    # behind by Cut. The earlier keyboard-open paste exercises the other tile.
+    for _ in range(5):
+        png = screenshot("chat-closed-copy")
+        send = chat_send_button(png, dock_buttons(png, active=1)[1][1])
+        if send is not None:
+            latest = chat_copy_button(png, send[1])
+            first = chat_copy_button(png, latest[1]) if latest else None
+            if first:
+                adb("shell", "input", "tap", *map(str, first))
+                break
+        time.sleep(0.4)
+    else:
+        raise AssertionError("the first message's Copy tile was not visible")
+    check_system_clipboard("Hello")
     adb("shell", "input", "tap", *map(str, connect_tab))
 
 
-def main(apk):
+def main(apk, clipboard_probe):
     adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
     # Also exercise launching and changing tabs with Android's Remove animations setting.
     adb("shell", "settings", "put", "global", "animator_duration_scale", "0")
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
     adb("install", "-r", apk)
+    adb("install", "-r", clipboard_probe)
     launch = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.ShareActivity", check=False)
     if b"Status: ok" not in launch:
         raise AssertionError(launch.decode(errors="replace"))
@@ -617,7 +663,7 @@ def main(apk):
 
     for _ in range(5):
         before_scroll = screenshot("toast-before-scroll")
-        if approval_visible(before_scroll):
+        if approval_toast(before_scroll):
             break
         time.sleep(0.5)
     else:
@@ -628,7 +674,7 @@ def main(apk):
             scroll_x, str(round(height * end)), "450")
         time.sleep(0.7)
         after_scroll = screenshot("toast-after-scroll")
-        if not approval_visible(after_scroll):
+        if not approval_toast(after_scroll):
             raise AssertionError("scrolling the form should leave the approval toast visible")
         after = form_positions(after_scroll)
         direction = 1 if end > start else -1
@@ -648,16 +694,27 @@ def main(apk):
     else:
         raise AssertionError("could not scroll back to the address field while the toast was visible")
     with open(f"keyboard-smoke-toast-return-{attempt}.png", "rb") as frame:
-        if not approval_visible(frame.read()):
+        if not approval_toast(frame.read()):
             raise AssertionError("the approval toast should still be visible before tapping the address")
     wait_for(lambda s: editing_room_field(s, "address"),
              "keyboard opens while a notice is visible")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    wait_for(lambda s: shown(s, False), "Back closes the address keyboard")
+    for _ in range(5):
+        point = approval_toast(screenshot("toast-before-copy"))
+        if point:
+            adb("shell", "input", "tap", *map(str, point))
+            break
+        time.sleep(0.4)
+    else:
+        raise AssertionError("the approval toast was not visible for copying")
+    check_system_clipboard("Plain HTTP requires explicit approval")
     print("Android 12 keyboard and focus checks passed", flush=True)
 
 
 if __name__ == "__main__":
     try:
-        main(sys.argv[1])
+        main(sys.argv[1], sys.argv[2])
     except Exception:
         with open("keyboard-smoke.log", "a") as file:
             pid = adb("shell", "pidof", PACKAGE, check=False).decode().strip()

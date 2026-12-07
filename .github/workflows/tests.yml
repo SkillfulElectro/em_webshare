@@ -124,6 +124,7 @@ jobs:
             --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
             --out "$RUNNER_TEMP/emwebshare.apk" "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" verify "$RUNNER_TEMP/emwebshare.apk"
+          bash .github/scripts/android-clipboard-probe/build.sh
       - name: Enable KVM for the emulator
         if: matrix.android
         run: |
@@ -150,7 +151,7 @@ jobs:
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
             -no-boot-anim -camera-back none -camera-front none
-          script: /usr/bin/python3 .github/scripts/android-keyboard-smoke.py "$RUNNER_TEMP/emwebshare.apk"
+          script: /usr/bin/python3 .github/scripts/android-keyboard-smoke.py "$RUNNER_TEMP/emwebshare.apk" "$RUNNER_TEMP/clipboard-probe.apk"
       - name: Upload Android smoke screenshots and diagnostics
         if: ${{ matrix.android && !cancelled() }}
         uses: actions/upload-artifact@v7

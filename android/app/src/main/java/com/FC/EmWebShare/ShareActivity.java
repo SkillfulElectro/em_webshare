@@ -230,18 +230,21 @@ public final class ShareActivity extends NativeActivity {
         }
 
         @Override public boolean onKeyPreIme(int keyCode, KeyEvent event) {
-            // NativeActivity can consume paste shortcuts in its native input
-            // queue before onKeyDown. Use Android's clipboard while this editor
-            // owns focus, before either the IME or the native queue handles it.
-            if (activation != 0 && isPasteShortcut(event)) return forwardKey(event);
+            // NativeActivity can consume shortcuts before onKeyDown. Handle
+            // them here while this editor owns focus.
+            if (activation != 0 && clipboardAction(event) != 0) return forwardKey(event);
             return super.onKeyPreIme(keyCode, event);
         }
 
-        private boolean isPasteShortcut(KeyEvent event) {
+        private int clipboardAction(KeyEvent event) {
             int key = event.getKeyCode();
-            return key == KeyEvent.KEYCODE_PASTE
-                    || (key == KeyEvent.KEYCODE_V && event.isCtrlPressed())
-                    || (key == KeyEvent.KEYCODE_INSERT && event.isShiftPressed());
+            boolean ctrl = event.isCtrlPressed() && !event.isAltPressed();
+            if (key == KeyEvent.KEYCODE_PASTE || (ctrl && key == KeyEvent.KEYCODE_V)
+                    || (key == KeyEvent.KEYCODE_INSERT && event.isShiftPressed())) return android.R.id.paste;
+            if (key == KeyEvent.KEYCODE_COPY || (ctrl && key == KeyEvent.KEYCODE_C)) return android.R.id.copy;
+            if (key == KeyEvent.KEYCODE_CUT || (ctrl && key == KeyEvent.KEYCODE_X)) return android.R.id.cut;
+            if (ctrl && key == KeyEvent.KEYCODE_A) return android.R.id.selectAll;
+            return 0;
         }
 
         /**
@@ -265,7 +268,7 @@ public final class ShareActivity extends NativeActivity {
         /** Does this key produce or remove text in the egui field? */
         private boolean keyEditsText(KeyEvent event) {
             int key = event.getKeyCode();
-            if (isPasteShortcut(event)
+            if (clipboardAction(event) != 0
                     || key == KeyEvent.KEYCODE_DEL
                     || key == KeyEvent.KEYCODE_FORWARD_DEL
                     || key == KeyEvent.KEYCODE_ENTER
@@ -286,11 +289,20 @@ public final class ShareActivity extends NativeActivity {
         private boolean forwardKey(KeyEvent event) {
             if (activation == 0) return false;
             int key = event.getKeyCode();
-            if (isPasteShortcut(event)) {
-                if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
-                String text = pasteShareText();
-                if (text != null && !text.isEmpty()) {
-                    keyboardEdit(activation, PASTE_TEXT, text, 0, 0);
+            int action = clipboardAction(event);
+            if (action != 0) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    if (action == android.R.id.paste) {
+                        String text = pasteShareText();
+                        if (text != null && !text.isEmpty()) {
+                            keyboardEdit(activation, PASTE_TEXT, text, 0, 0);
+                        }
+                    } else if (action == android.R.id.selectAll) {
+                        keyboardEdit(activation, SELECT_ALL, null, 0, 0);
+                    } else if (!password) {
+                        keyboardEdit(activation, action == android.R.id.copy ? COPY_TEXT : CUT_TEXT,
+                                null, 0, 0);
+                    }
                 }
                 return true;
             }
@@ -468,9 +480,10 @@ public final class ShareActivity extends NativeActivity {
 
                 @Override public boolean sendKeyEvent(KeyEvent event) {
                     int key = event.getKeyCode();
-                    if (isPasteShortcut(event)) {
+                    int action = clipboardAction(event);
+                    if (action != 0) {
                         return event.getAction() != KeyEvent.ACTION_DOWN
-                                || performContextMenuAction(android.R.id.paste);
+                                || performContextMenuAction(action);
                     }
                     if (event.getAction() == KeyEvent.ACTION_MULTIPLE && event.getCharacters() != null) {
                         return commitText(event.getCharacters(), 1);
@@ -542,18 +555,21 @@ public final class ShareActivity extends NativeActivity {
         }
     }
 
-    public void copyShareText(String text, boolean showConfirmation) {
-        runOnUiThread(() -> {
-            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-            try {
-                clipboard.setPrimaryClip(ClipData.newPlainText("EMWebShare", text));
-                if (showConfirmation && Build.VERSION.SDK_INT < 33) reportNotice("Copied to clipboard");
-            } catch (RuntimeException error) { reportNotice("Could not copy to clipboard"); }
-        });
+    public boolean copyShareText(String text) {
+        // ClipboardManager talks directly to the system service; it doesn't
+        // need the UI thread or a focus change. Confirm the write before egui
+        // acknowledges it, including when Android drops it without throwing.
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        if (clipboard == null) return false;
+        clipboard.setPrimaryClip(ClipData.newPlainText("EMWebShare", text));
+        return text.equals(primaryClipText(clipboard));
     }
 
     public String pasteShareText() {
-        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        return primaryClipText(getSystemService(ClipboardManager.class));
+    }
+
+    private static String primaryClipText(ClipboardManager clipboard) {
         ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) return null;
         CharSequence text = clip.getItemAt(0).getText();

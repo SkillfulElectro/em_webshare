@@ -23,6 +23,7 @@ function room({ renderChat = false } = {}) {
     function element() {
         return {
             children: [],
+            get firstElementChild() { return this.children.find(child => !child.removed); },
             style: {},
             attributes: new Map(),
             append(...children) { this.children.push(...children); },
@@ -241,6 +242,22 @@ test('a replacement toast cancels the old timer and can be dismissed', () => {
     toast.children[1].click();
     assert.equal(toast.removed, true);
     assert.equal(timers.size, 0);
+});
+
+test('a toast can retry a failed write and only confirms a successful copy', async () => {
+    const { context, timers, elements } = room();
+    const attempts = [];
+    context.copyText = async text => attempts.push(text) > 1;
+    context.showNotification('Copy this notice');
+    const container = elements.get('notification-container');
+    await container.firstElementChild.children[0].click();
+    assert.equal(container.firstElementChild.children[0].textContent, 'Copy failed. Tap to retry.');
+    assert.equal(timers.size, 0);
+    await container.firstElementChild.children[0].click();
+    assert.deepEqual(attempts, ['Copy this notice', 'Copy this notice']);
+    assert.equal(container.firstElementChild.children[0].textContent, 'Copied to clipboard');
+    await container.firstElementChild.children[0].click();
+    assert.equal(container.firstElementChild, undefined);
 });
 
 function transferNodes(context) {

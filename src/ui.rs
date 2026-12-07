@@ -55,7 +55,7 @@ fn update_details(
                             ctx.open_url(egui::OpenUrl::new_tab(&release.url));
                         }
                         if ui.button("Copy link").clicked() {
-                            *notice = copy_text(ui, &release.url);
+                            *notice = copy_text(ui.ctx(), &release.url);
                         }
                         let close = ui.button("Close");
                         if opening {
@@ -91,7 +91,7 @@ fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
             *notice = export_certificate(pem);
         }
         if ui.button("Copy public CA certificate").clicked() {
-            *notice = copy_text(ui, pem);
+            *notice = copy_text(ui.ctx(), pem);
         }
     });
 }
@@ -262,7 +262,7 @@ impl Dashboard {
                     ui.horizontal_wrapped(|ui| {
                         ui.add(egui::Label::new(RichText::new(url).monospace()).wrap());
                         if ui.button("Copy address").clicked() {
-                            self.notice = copy_text(ui, url);
+                            self.notice = copy_text(ui.ctx(), url);
                         }
                     })
                 });
@@ -956,10 +956,8 @@ impl Dashboard {
         }
         signal::row(ui, if wide { 54. } else { 32. }, |ui| {
             signal::heading(ui, "Room 1", if wide { 28. } else { 23. });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                widgets::status_pill(ui, "Local room", PRIMARY, 12., 110.);
-                if wide {
-                    ui.add_space(12.);
+            if wide {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.allocate_ui_with_layout(
                         egui::vec2(256., 54.),
                         egui::Layout::top_down(egui::Align::Min),
@@ -969,8 +967,8 @@ impl Dashboard {
                                 widgets::display_name(ui, &mut self.settings.username);
                         },
                     );
-                }
-            });
+                });
+            }
         });
         if wide {
             ui.add_space(8.);
@@ -1336,7 +1334,7 @@ impl eframe::App for Dashboard {
                 copies
             });
             for text in copies {
-                let _ = crate::android_host::copy_text(&text, true);
+                self.notice = copy_text(ctx, &text);
             }
         }
         if std::mem::take(&mut self.settings_dirty) {
@@ -1398,17 +1396,10 @@ pub(crate) fn safe_rect(ctx: &egui::Context) -> egui::Rect {
     screen
 }
 
-fn copy_text(_ui: &egui::Ui, text: &str) -> String {
-    #[cfg(target_os = "android")]
-    {
-        crate::android_host::copy_text(text, true)
-            .map(|_| String::new())
-            .unwrap_or_else(|e| format!("Clipboard: {e}"))
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        _ui.ctx().copy_text(text.to_owned());
-        "Copied to clipboard".into()
+fn copy_text(ctx: &egui::Context, text: &str) -> String {
+    match crate::widgets::copy_text(ctx, text) {
+        Ok(()) => "Copied to clipboard".into(),
+        Err(error) => format!("Could not copy to clipboard: {error}"),
     }
 }
 

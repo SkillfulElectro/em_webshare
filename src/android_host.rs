@@ -367,15 +367,18 @@ fn exception_message(env: &mut JNIEnv<'_>) -> String {
     }
 }
 
-pub fn copy_text(text: &str, show_confirmation: bool) -> Result<()> {
+pub fn copy_text(text: &str) -> Result<()> {
     with_activity(|env, activity| {
         let text = env.new_string(text)?;
-        env.call_method(
-            activity,
-            "copyShareText",
-            "(Ljava/lang/String;Z)V",
-            &[JValue::Object(&text), JValue::Bool(show_confirmation as u8)],
-        )?;
+        let copied = env
+            .call_method(
+                activity,
+                "copyShareText",
+                "(Ljava/lang/String;)Z",
+                &[JValue::Object(&text)],
+            )?
+            .z()?;
+        anyhow::ensure!(copied, "Android did not confirm the clipboard write");
         Ok(())
     })
 }

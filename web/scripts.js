@@ -63,21 +63,33 @@ async function copyText(text) {
 
 var noticeTimer;
 
-function showNotification(msg, isError) {
+function showNotification(msg, isError, confirmation) {
     var c = document.getElementById('notification-container');
     clearTimeout(noticeTimer);
     var d = document.createElement('div');
     d.className = 'notification' + (isError ? ' error' : '');
     var text = document.createElement('button');
     text.type = 'button'; text.className = 'notification-copy'; text.textContent = msg;
-    text.setAttribute('aria-label', msg + '. Copy and dismiss.');
-    text.title = 'Copy and dismiss';
+    text.setAttribute('aria-label', msg + (confirmation ? '. Dismiss.' : '. Copy notice.'));
+    text.title = confirmation ? 'Dismiss' : 'Copy notice';
     var close = document.createElement('button');
     close.type = 'button'; close.className = 'notification-close';
     close.setAttribute('aria-label', 'Dismiss notification'); close.textContent = '×';
     d.append(text, close); c.replaceChildren(d);
     function remove() { clearTimeout(noticeTimer); d.remove(); }
-    text.addEventListener('click', function () { copyText(msg); remove(); });
+    text.addEventListener('click', async function () {
+        if (confirmation) { remove(); return; }
+        var copied = await copyText(msg);
+        // A pending write must not replace a newer notice or undo a dismissal.
+        if (c.firstElementChild !== d) return;
+        if (copied) {
+            showNotification('Copied to clipboard', false, true);
+        } else {
+            text.textContent = 'Copy failed. Tap to retry.';
+            text.setAttribute('aria-label', 'Copy failed. Retry copying: ' + msg);
+            clearTimeout(noticeTimer);
+        }
+    });
     close.addEventListener('click', remove);
     noticeTimer = setTimeout(remove, isError ? 8000 : 3000);
 }
@@ -670,6 +682,11 @@ function chatBubble(m) {
         showNotification(copied ? 'Message copied' : 'Copy failed', !copied);
     }
 
+    div.addEventListener('mousedown', function (event) {
+        // Keep the composing field focused on a mouse click while still
+        // allowing ordinary selection in the message when not composing.
+        if (document.activeElement === document.getElementById('chat-input')) event.preventDefault();
+    });
     div.addEventListener('click', function () {
         var selection = window.getSelection();
         if (selection && !selection.isCollapsed && selection.containsNode(div, true)) return;

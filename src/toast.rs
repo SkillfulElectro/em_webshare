@@ -31,6 +31,16 @@ struct Live {
     toast: Toast,
     deadline: Instant,
     hovered: bool,
+    copy_status: Option<bool>,
+}
+
+impl Live {
+    fn sticky(&self) -> bool {
+        match self.copy_status {
+            Some(copied) => !copied,
+            None => self.toast.tone.sticky(),
+        }
+    }
 }
 
 /// Compact in-app toasts. Tap the message to copy it or the close button to dismiss.
@@ -43,18 +53,15 @@ pub struct Toasts {
 impl Toasts {
     pub fn push(&mut self, text: impl Into<String>, tone: Tone) {
         let text: String = text.into();
-        let mut text = text.trim().to_owned();
+        let text = text.trim().to_owned();
         if text.is_empty() {
             return;
-        }
-        if text.chars().count() > MAX_CHARS {
-            let cut: String = text.chars().take(MAX_CHARS).collect();
-            text = format!("{cut}…");
         }
         let toast = Toast { text, tone };
         // Repeating the same message restarts the timer instead of stacking.
         if let Some(live) = self.live.as_mut().filter(|live| live.toast == toast) {
             live.deadline = Instant::now() + LIFETIME;
+            live.copy_status = None;
             return;
         }
         if self.queue.last() == Some(&toast) {
@@ -83,7 +90,7 @@ impl Toasts {
         if self
             .live
             .as_ref()
-            .is_some_and(|live| !live.hovered && !live.toast.tone.sticky() && now >= live.deadline)
+            .is_some_and(|live| !live.hovered && !live.sticky() && now >= live.deadline)
         {
             self.live = None;
         }
@@ -96,15 +103,21 @@ impl Toasts {
                 toast,
                 deadline: now + LIFETIME,
                 hovered: false,
+                copy_status: None,
             });
         }
 
         let live = self.live.as_mut().unwrap();
+        let displayed = match live.copy_status {
+            Some(true) => "Copied to clipboard".into(),
+            Some(false) => "Could not copy. Tap to retry.".into(),
+            None => abbreviated(&live.toast.text),
+        };
         let text_inset = 32.;
         let chrome = text_inset + 12. + DISMISS_WIDTH;
         let galley = ctx.fonts(|fonts| {
             let mut job = egui::text::LayoutJob::simple(
-                live.toast.text.clone(),
+                displayed.clone(),
                 egui::FontId::proportional(14.5),
                 crate::widgets::INK,
                 (available.width() - chrome).min(390.),
@@ -140,7 +153,17 @@ impl Toasts {
                 let card = egui::Rect::from_min_size(ui.max_rect().min, size);
                 ui.set_clip_rect(card.intersect(available));
                 ui.set_min_size(size);
-                Self::paint_card(ui, card, galley, text_inset, &live.toast)
+                let tone = match live.copy_status {
+                    Some(true) => Tone::Success,
+                    Some(false) => Tone::Error,
+                    None => live.toast.tone,
+                };
+                let copy_label = match live.copy_status {
+                    Some(true) => "Dismiss clipboard confirmation".into(),
+                    Some(false) => displayed.clone(),
+                    None => format!("Copy notice: {displayed}"),
+                };
+                Self::paint_card(ui, card, galley, text_inset, tone, copy_label)
             })
             .inner;
 
@@ -151,16 +174,24 @@ impl Toasts {
             live.deadline = now + LIFETIME;
         }
         live.hovered = hovering;
-        if copy.clicked() {
-            #[cfg(target_os = "android")]
-            let _ = crate::android_host::copy_text(&live.toast.text, false);
-            #[cfg(not(target_os = "android"))]
-            ctx.copy_text(live.toast.text.clone());
-        }
-        if close.clicked() || copy.clicked() {
+        if close.clicked() || (copy.clicked() && live.copy_status == Some(true)) {
             self.live = None;
             ctx.request_repaint();
-        } else if !hovering && !live.toast.tone.sticky() {
+        } else if copy.clicked() {
+            match crate::widgets::copy_text(ctx, &live.toast.text) {
+                Ok(()) if cfg!(target_os = "android") => {
+                    live.copy_status = Some(true);
+                    live.deadline = now + LIFETIME;
+                }
+                Ok(()) => self.live = None,
+                Err(error) => {
+                    eprintln!("Could not copy notice: {error}");
+                    live.copy_status = Some(false);
+                    live.deadline = now + LIFETIME;
+                }
+            }
+            ctx.request_repaint();
+        } else if !hovering && !live.sticky() {
             ctx.request_repaint_after(live.deadline.saturating_duration_since(now));
         }
     }
@@ -170,20 +201,15 @@ impl Toasts {
         card: egui::Rect,
         galley: std::sync::Arc<egui::Galley>,
         text_inset: f32,
-        toast: &Toast,
+        tone: Tone,
+        copy_label: String,
     ) -> (egui::Response, egui::Response) {
         let divider = card.right() - DISMISS_WIDTH;
         let copy_rect = egui::Rect::from_min_max(card.min, egui::pos2(divider, card.bottom()));
         let close_rect = card.with_min_x(divider);
         let copy = ui.interact(copy_rect, ui.id().with("copy"), egui::Sense::click());
         let close = ui.interact(close_rect, ui.id().with("close"), egui::Sense::click());
-        copy.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
-                true,
-                format!("Copy notice: {}", toast.text),
-            )
-        });
+        copy.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &copy_label));
         close.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Dismiss notice")
         });
@@ -191,7 +217,7 @@ impl Toasts {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
         }
 
-        let accent = match toast.tone {
+        let accent = match tone {
             Tone::Info => crate::widgets::FOCUS,
             Tone::Success => crate::widgets::PRIMARY,
             Tone::Warning => crate::widgets::WARNING,
@@ -225,6 +251,14 @@ impl Toasts {
         }
 
         (copy, close)
+    }
+}
+
+fn abbreviated(text: &str) -> String {
+    if let Some((end, _)) = text.char_indices().nth(MAX_CHARS) {
+        format!("{}…", &text[..end])
+    } else {
+        text.to_owned()
     }
 }
 
@@ -297,7 +331,11 @@ mod tests {
         assert_eq!(toasts.queue.len(), 1);
         let long: String = "x".repeat(1000);
         toasts.push(long, Tone::Error);
-        assert!(toasts.queue[1].text.chars().count() <= MAX_CHARS + 1);
+        assert_eq!(toasts.queue[1].text.chars().count(), 1000);
+        assert_eq!(
+            abbreviated(&toasts.queue[1].text).chars().count(),
+            MAX_CHARS + 1
+        );
     }
 
     fn frame(

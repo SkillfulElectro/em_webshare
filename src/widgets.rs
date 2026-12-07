@@ -1717,7 +1717,7 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) -> bool {
                         {
                             preserve_chat_keyboard(ui.ctx());
                         }
-                        let copied = clicked && copy_message(ui, &msg.message);
+                        let copied = clicked && copy_message(ui.ctx(), &msg.message);
                         let now = ui.input(|input| input.time);
                         let feedback_id = response.id.with("copy-feedback");
                         if copied {
@@ -1763,9 +1763,6 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) -> bool {
                             Glyph::Copy.paint(ui.painter(), tile.center(), 17., PRIMARY);
                         }
                         focus_ring(ui, &response, 8.);
-                        #[cfg(target_os = "android")]
-                        return false; // Android posts the clipboard notice after writing the clip.
-                        #[cfg(not(target_os = "android"))]
                         copied
                     })
                     .inner
@@ -1868,22 +1865,28 @@ fn preserve_chat_keyboard(ctx: &egui::Context) {
     }
 }
 
-/// On Android the clipboard integration provides its own feedback.
-fn copy_message(_ui: &egui::Ui, text: &str) -> bool {
+pub fn copy_text(_ctx: &egui::Context, text: &str) -> anyhow::Result<()> {
     #[cfg(target_os = "android")]
     {
-        match crate::android_host::copy_text(text, true) {
-            Ok(()) => true,
-            Err(error) => {
-                crate::android_host::report_notice(format!("Could not copy message: {error}"));
-                false
-            }
-        }
+        crate::android_host::copy_text(text)
     }
     #[cfg(not(target_os = "android"))]
     {
-        _ui.ctx().copy_text(text.to_owned());
-        true
+        _ctx.copy_text(text.to_owned());
+        Ok(())
+    }
+}
+
+fn copy_message(ctx: &egui::Context, text: &str) -> bool {
+    match copy_text(ctx, text) {
+        Ok(()) => true,
+        Err(error) => {
+            #[cfg(target_os = "android")]
+            crate::android_host::report_notice(format!("Could not copy message: {error}"));
+            #[cfg(not(target_os = "android"))]
+            eprintln!("Could not copy message: {error}");
+            false
+        }
     }
 }
 
