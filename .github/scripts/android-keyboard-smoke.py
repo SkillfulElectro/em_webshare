@@ -157,6 +157,19 @@ def update_button_visible(png, bottom):
     return "check for updates" in text
 
 
+def host_start_button(png, bottom):
+    """The mint Start button spans the card; the HTTPS switch does not."""
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    rows = []
+    for y in range(round(image.width * .42), bottom):
+        span = [x for x in range(image.width) if image.getpixel((x, y)) in SIGNAL_PRIMARY]
+        if len(span) >= image.width * .55:
+            rows.append(y)
+    if not rows or not image.width * .09 <= rows[-1] - rows[0] <= image.width * .20:
+        return None
+    return image.width // 2, (rows[0] + rows[-1]) // 2
+
+
 def check_about(width, height, about_button):
     """Check updates, then scroll to the project links on compact screens."""
     adb("shell", "input", "tap", *map(str, about_button))
@@ -454,12 +467,14 @@ def check_chat_keyboard(chat_tab, connect_tab):
         composer_top = send[1] - round(Image.open(io.BytesIO(png)).width * .085)
         labels = screen_labels(png, 0, composer_top)
         copy = chat_copy_button(png, send[1])
-        if "again" in labels and "sent" in labels and copy is not None:
+        # A taller keyboard can clip the bubble header while its message and
+        # Copy tile remain visible. Check both timestamps with the IME closed.
+        if "again" in labels and copy is not None:
             print(f"tap Copy at {copy[0]},{copy[1]}", flush=True)
             adb("shell", "input", "tap", *map(str, copy))
             break
     else:
-        raise AssertionError("the latest message, timestamp, and Copy should be visible with the keyboard open")
+        raise AssertionError("the latest message and Copy should be visible with the keyboard open")
     time.sleep(0.8)
     screenshot("chat-copied")
     if not editing_room_field(input_state(), "multiline"):
@@ -534,7 +549,7 @@ def check_copy_address(files_tab):
     adb("shell", "input", "tap", *map(str, files_tab))
     for _ in range(6):
         time.sleep(0.5)
-        point = phrase_point(screenshot("host-before-start"), ("start", "sharing"))
+        point = host_start_button(screenshot("host-before-start"), files_tab[1] - 36)
         if point:
             adb("shell", "input", "tap", *map(str, point))
             break
