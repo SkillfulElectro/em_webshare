@@ -43,10 +43,7 @@
 
     <div class="container">
         <header class="room-header">
-            <div class="brand">
-                <img src="/icon.png" width="42" height="42" alt="">
-                <div><strong>EMWebShare</strong><span>Local room</span></div>
-            </div>
+            <img class="room-logo" src="/icon.png" width="32" height="32" alt="">
             <nav aria-label="Room shortcuts">
                 <a class="room-shortcut" href="#receive">Files</a>
                 <a class="room-shortcut" href="#send">Send</a>
@@ -64,10 +61,7 @@
         </header>
 
         <main>
-            <div class="room-intro">
-                <h1>Room workspace</h1>
-                <p>Download files, send your own, or chat with the room.</p>
-            </div>
+            <h1 class="sr-only">Room workspace</h1>
             <section class="card sponsor-card" aria-labelledby="sponsor-title">
                 <img id="sponsor-background" alt="" hidden>
                 <a id="sponsor-visit" class="sponsor-link" href="https://t.me/mronoob" target="_blank" rel="noopener noreferrer" aria-label="Visit sponsor" aria-describedby="sponsor-message">
@@ -89,10 +83,7 @@
             <section id="receive" class="panel">
                 <div class="card download-section">
                     <div class="section-heading">
-                        <div>
-                            <h2>Shared files</h2>
-                            <p class="section-description">Download what others have shared.</p>
-                        </div>
+                        <h2>Shared files</h2>
                         <button id="refresh-btn" class="icon-btn" aria-label="Refresh list" title="Refresh list"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
                     </div>
                     <div id="download-list" class="list-container">
@@ -110,7 +101,6 @@
             <section id="send" class="panel">
                 <div class="card upload-section">
                     <h2>Send to room</h2>
-                    <p class="section-description">Upload files directly to the host.</p>
                     <div id="drop-area">
                         <strong>Drop files here</strong>
                         <p>Or choose them from your device.</p>

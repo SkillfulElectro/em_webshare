@@ -736,20 +736,7 @@ impl Dashboard {
             ui.spacing_mut().interact_size.y = 48.;
             ui.spacing_mut().button_padding = egui::vec2(10., 6.);
         }
-        let header = |ui: &mut egui::Ui, title, description| {
-            #[cfg(target_os = "android")]
-            ui.scope(|ui| {
-                ui.spacing_mut().interact_size.y = 34.;
-                ui.horizontal(|ui| widgets::brand(ui, 30.));
-            });
-            widgets::page_header(ui, title, description);
-            ui.add_space(4.);
-        };
         if tab == 1 {
-            // Give the conversation room when the Android keyboard opens.
-            if ui.available_height() >= 300. {
-                header(ui, "Room chat", "Messages in your hosted room.");
-            }
             panel(ui, |ui| {
                 ui.set_min_height(ui.available_height());
                 self.chat(ui);
@@ -759,18 +746,9 @@ impl Dashboard {
         widgets::form_scroll_area()
             .id_salt(("page", tab))
             .show(ui, |ui| match tab {
-                0 => {
-                    header(ui, "Files", "Share files and host a room on your network.");
-                    self.files_workspace(ui);
-                }
-                2 => {
-                    header(ui, "Connect", "Join another EMWebShare room.");
-                    self.peer.show(ui, &self.runtime, &self.docs.room);
-                }
-                3 => {
-                    header(ui, "About", "Project links and app updates.");
-                    self.about_workspace(ui);
-                }
+                0 => self.files_workspace(ui),
+                2 => self.peer.show(ui, &self.runtime, &self.docs.room),
+                3 => self.about_workspace(ui),
                 _ => (),
             });
     }

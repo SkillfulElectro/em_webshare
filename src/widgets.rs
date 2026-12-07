@@ -651,13 +651,7 @@ pub fn panel(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-pub fn page_header(ui: &mut egui::Ui, title: &str, description: &str) {
-    ui.label(RichText::new(title).size(28.).strong());
-    if !description.is_empty() {
-        ui.add(egui::Label::new(RichText::new(description).small().color(MUTED)).wrap());
-    }
-}
-
+#[cfg(not(target_os = "android"))]
 fn paint_logo(ui: &egui::Ui, rect: egui::Rect) {
     let key = egui::Id::new("emwebshare-brand");
     let logo = ui.data(|data| data.get_temp::<egui::TextureHandle>(key));
@@ -681,13 +675,6 @@ fn paint_logo(ui: &egui::Ui, rect: egui::Rect) {
         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
         Color32::WHITE,
     );
-}
-
-#[cfg(target_os = "android")]
-pub fn brand(ui: &mut egui::Ui, size: f32) {
-    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
-    paint_logo(ui, rect);
-    ui.add(egui::Label::new(RichText::new("EMWebShare").strong()).selectable(false));
 }
 
 pub fn status(ui: &mut egui::Ui, label: impl Into<String>, color: Color32) {
@@ -1676,21 +1663,14 @@ pub fn title_bar(ui: &mut egui::Ui) {
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
         ui.painter().rect_filled(rect, 0., SURFACE);
-        if width >= 160. {
-            // Paint the identity without registering a hit target over the drag area.
+        if width >= 48. {
+            // Paint the logo without registering a hit target over the drag area.
             paint_logo(
                 ui,
                 egui::Rect::from_center_size(
                     egui::pos2(rect.left() + 24., rect.center().y),
                     egui::Vec2::splat(24.),
                 ),
-            );
-            ui.painter().text(
-                egui::pos2(rect.left() + 46., rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                "EMWebShare",
-                egui::FontId::proportional(15.),
-                INK,
             );
         }
         if response.dragged() {

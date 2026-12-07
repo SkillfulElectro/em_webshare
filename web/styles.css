@@ -19,17 +19,12 @@ header nav, .action-row, .queue-heading, #file-pager, #upload-queue-pager,
 #chat-toggle-inner, #chat-input-row, #chat-user-row { display: flex; align-items: center; gap: .5rem; }
 .queue-heading, #file-pager, #upload-queue-pager, .action-row, header nav { flex-wrap: wrap; }
 .room-header {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: .75rem; margin-bottom: 1.5rem; padding-bottom: .8rem; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+    gap: .5rem; margin-bottom: 1rem;
 }
-.brand { display: flex; align-items: center; gap: .65rem; line-height: 1.15; }
-.brand strong { display: block; font-size: 1.14rem; letter-spacing: -.02em; }
-.brand span { display: block; margin-top: .2rem; color: var(--muted); font-size: .8rem; }
+.room-logo { flex: none; }
 .room-header nav { gap: .25rem; padding: .25rem; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
-.room-intro { margin-bottom: 1rem; }
-h1 { font-size: clamp(1.75rem, 4vw, 2.15rem); line-height: 1.15; letter-spacing: -.04em; }
-.room-intro p, .section-description { color: var(--muted); margin-top: .35rem; }
-.section-description { font-size: .875rem; }
+.section-description { color: var(--muted); margin-top: .35rem; font-size: .875rem; }
 h2, #chat-toggle-title { line-height: 1.15; letter-spacing: -.035em; }
 h2, #chat-toggle-title { font-size: 1.35rem; font-weight: 700; }
 .card.sponsor-card { position: relative; display: flex; align-items: center; gap: .65rem; width: 100%; height: 96px; margin-bottom: 1rem; padding: 10px; border-radius: 12px; overflow: hidden; }
@@ -85,7 +80,7 @@ h2, #chat-toggle-title { font-size: 1.35rem; font-weight: 700; }
     background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
 }
 .modal-content > h2 { margin-bottom: .65rem; }
-.modal-content > .section-description, .upload-section > .section-description { margin-bottom: .85rem; }
+.modal-content > .section-description, .upload-section > h2 { margin-bottom: .85rem; }
 .section-heading { justify-content: space-between; gap: 1rem; margin-bottom: .65rem; }
 .section-heading h2 { margin: 0; }
 button, input, textarea { font: inherit; }
@@ -213,8 +208,7 @@ input:not([type=file]), textarea {
 }
 @media (max-width: 680px) {
     .combined-layout { grid-template-columns: minmax(0, 1fr); }
-    .room-header { margin-bottom: 1rem; }
-    .room-header nav { width: 100%; }
+    .room-header nav { flex: 1; }
     .room-header :is(.room-shortcut, #project-info-button) { flex: 1; min-width: 44px; padding-inline: .35rem; }
     .room-header #cert-download-link { flex-basis: 100%; }
     .container { padding-top: max(8px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
