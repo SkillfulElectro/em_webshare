@@ -69,6 +69,14 @@ def check_system_clipboard(expected, *, pattern=False):
     raise AssertionError("the clipboard probe did not get window focus")
 
 
+def tap_dock_after_copy(point):
+    # On Android 13+, SystemUI's clipboard preview sits over the bottom dock.
+    # Let it time out before tapping there so we don't launch Quick Share.
+    if int(adb("shell", "getprop", "ro.build.version.sdk").strip()) >= 33:
+        time.sleep(7)
+    adb("shell", "input", "tap", *map(str, point))
+
+
 def words(png=None, *, psm="11"):
     tsv = subprocess.run(
         ["tesseract", "stdin", "stdout", "--psm", psm, "tsv"],
@@ -542,11 +550,11 @@ def check_chat_keyboard(chat_tab, connect_tab):
     else:
         raise AssertionError("the first message's Copy tile was not visible")
     check_system_clipboard("Hello")
-    adb("shell", "input", "tap", *map(str, connect_tab))
+    tap_dock_after_copy(connect_tab)
 
 
 def check_copy_address(files_tab):
-    adb("shell", "input", "tap", *map(str, files_tab))
+    tap_dock_after_copy(files_tab)
     for _ in range(6):
         time.sleep(0.5)
         point = host_start_button(screenshot("host-before-start"), files_tab[1] - 36)
