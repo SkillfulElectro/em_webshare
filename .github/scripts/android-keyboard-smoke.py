@@ -230,10 +230,10 @@ def room_field_point(png, password_label, field):
     return None
 
 
-def tap_room_field(field, tries=10):
+def tap_room_field(field, tries=10, capture="screen"):
     """The password label anchors both fields as the form scrolls."""
     for _ in range(tries):
-        png = screenshot("screen")
+        png = screenshot(capture)
         for word in words(png):
             if word["text"].lower().rstrip(":.") != "password":
                 continue
@@ -585,8 +585,10 @@ def main(apk):
     time.sleep(0.5)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda s: shown(s, False), "Back closes the certificate keyboard")
-    # Stay inside the form and to the right of the PEM text box.
-    scroll_x = str(int(width * 0.92))
+    # Use the padding left of the PEM editor. The right edge is the floating
+    # scrollbar's hit area: dragging its thumb goes the opposite direction
+    # from swiping the content, and tapping its track can jump to the end.
+    scroll_x = str(round(width * .10))
 
     def scroll_to_connect():
         adb("shell", "input", "swipe", scroll_x, str(int(height * 0.72)),
@@ -629,19 +631,25 @@ def main(apk):
         if not approval_visible(after_scroll):
             raise AssertionError("scrolling the form should leave the approval toast visible")
         after = form_positions(after_scroll)
-        if any(abs(after[label] - before[label]) > 10 for label in before.keys() & after.keys()):
+        direction = 1 if end > start else -1
+        if any(direction * (after[label] - before[label]) > 10
+               for label in before.keys() & after.keys()):
             break
+        before = after
     else:
         raise AssertionError(f"form did not scroll while the toast was visible: {before} -> {after}")
     print("form scrolls while the approval toast is visible", flush=True)
-    for _ in range(5):
-        if tap_room_field("address", tries=1):
+    for attempt in range(5):
+        if tap_room_field("address", tries=1, capture=f"toast-return-{attempt}"):
             break
         adb("shell", "input", "swipe", scroll_x, str(round(height * .25)),
             scroll_x, str(round(height * .69)), "650")
         time.sleep(0.7)
     else:
         raise AssertionError("could not scroll back to the address field while the toast was visible")
+    with open(f"keyboard-smoke-toast-return-{attempt}.png", "rb") as frame:
+        if not approval_visible(frame.read()):
+            raise AssertionError("the approval toast should still be visible before tapping the address")
     wait_for(lambda s: editing_room_field(s, "address"),
              "keyboard opens while a notice is visible")
     print("Android 12 keyboard and focus checks passed", flush=True)
