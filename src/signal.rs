@@ -369,7 +369,7 @@ pub fn disclosure<R>(
             center + egui::vec2(0., 2. * direction),
             center + egui::vec2(4., -2. * direction),
         ],
-        Stroke::new(1.7, MUTED),
+        Stroke::new(1.7_f32, MUTED),
     ));
     widgets::focus_ring(ui, &response, 8.);
     response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -388,7 +388,7 @@ pub fn rule(ui: &mut egui::Ui) {
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.), egui::Sense::hover());
     ui.painter()
-        .hline(rect.x_range(), rect.center().y, Stroke::new(1., LINE));
+        .hline(rect.x_range(), rect.center().y, Stroke::new(1.0_f32, LINE));
 }
 
 pub fn action(
@@ -427,7 +427,7 @@ pub fn action(
         (
             if response.hovered() { SELECTED } else { RAISED },
             INK,
-            Stroke::new(1., widgets::OUTLINE),
+            Stroke::new(1.0_f32, widgets::OUTLINE),
         )
     };
     let painter = ui.painter().with_clip_rect(rect);
@@ -543,21 +543,21 @@ pub fn host_header(ui: &mut egui::Ui, label: &str, color: Color32, wide: bool) {
         art.circle_stroke(
             center,
             radius,
-            Stroke::new(1., Color32::from_rgb(54, 87, 73)),
+            Stroke::new(1.0_f32, Color32::from_rgb(54, 87, 73)),
         );
     }
     if !wide {
         art.line_segment(
             [center - egui::vec2(66., 0.), center + egui::vec2(66., 0.)],
-            Stroke::new(1., LINE),
+            Stroke::new(1.0_f32, LINE),
         );
         art.line_segment(
             [center - egui::vec2(0., 60.), center + egui::vec2(0., 60.)],
-            Stroke::new(1., LINE),
+            Stroke::new(1.0_f32, LINE),
         );
         art.line_segment(
             [center, center + egui::vec2(40., -40.)],
-            Stroke::new(1.3, MUTED),
+            Stroke::new(1.3_f32, MUTED),
         );
     }
     for (offset, radius) in [
@@ -593,7 +593,7 @@ pub fn host_header(ui: &mut egui::Ui, label: &str, color: Color32, wide: bool) {
         badge,
         if wide { 15 } else { 11 },
         SURFACE,
-        Stroke::new(1., LINE),
+        Stroke::new(1.0_f32, LINE),
         StrokeKind::Inside,
     );
     painter.circle_filled(badge.left_center() + egui::vec2(11., 0.), 3., color);
@@ -638,7 +638,7 @@ pub fn empty_files(ui: &mut egui::Ui, wide: bool) {
     } else {
         egui::Frame::new()
             .fill(SURFACE)
-            .stroke(Stroke::new(1., LINE))
+            .stroke(Stroke::new(1.0_f32, LINE))
             .corner_radius(19)
             .inner_margin(14)
             .show(ui, |ui| {

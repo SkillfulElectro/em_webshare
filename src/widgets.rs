@@ -1402,7 +1402,7 @@ fn chat_day(ui: &mut egui::Ui, label: &str) {
     let center = rect.center();
     let painter = ui.painter();
     if rect.width() > 120. {
-        let stroke = egui::Stroke::new(1., LINE);
+        let stroke = egui::Stroke::new(1.0_f32, LINE);
         painter.hline(rect.left()..=(center.x - 48.), center.y, stroke);
         painter.hline((center.x + 48.)..=rect.right(), center.y, stroke);
     }
@@ -1469,7 +1469,7 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) -> bool {
                 SURFACE
             })
             .stroke(egui::Stroke::new(
-                1.,
+                1.0_f32,
                 if outgoing {
                     Color32::from_rgb(66, 106, 86)
                 } else {
@@ -1885,7 +1885,6 @@ pub fn display_name(ui: &mut egui::Ui, username: &mut String) -> bool {
                 }
                 result.changed()
             })
-            .inner
         })
         .inner
 }
@@ -1990,7 +1989,7 @@ pub fn title_bar(ui: &mut egui::Ui) {
                 _ => MUTED,
             };
             let point = |x, y| rect.center() + egui::vec2(x, y);
-            let stroke = egui::Stroke::new(1.5, color);
+            let stroke = egui::Stroke::new(1.5_f32, color);
             let painter = ui.painter();
             match name {
                 "Minimize" => {
