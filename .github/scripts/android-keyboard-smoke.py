@@ -56,29 +56,29 @@ def word_center(word):
 
 
 def dock_buttons(png):
-    """Locate the centered capsule with all four icons, including About."""
+    """Locate the floating navigation card and all four tabs, including About."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width, height = image.size
-    raised = (38, 51, 55)  # RAISED in web/theme.css
+    surface = (25, 34, 38)  # SURFACE in web/theme.css
     selected = (37, 69, 55)
     rows = []
     for y in range(height - 1, int(height * 0.86), -1):
-        span = [x for x in range(width) if image.getpixel((x, y)) == raised]
+        span = [x for x in range(width) if image.getpixel((x, y)) == surface]
         if span and span[-1] - span[0] >= 128:
             rows.append((y, span[0], span[-1]))
         elif rows:
             break
     if len(rows) < 8:
-        raise AssertionError("floating tab capsule not found at the bottom of the screen")
+        raise AssertionError("floating tab card not found at the bottom of the screen")
     _, left, right = max(rows, key=lambda row: row[2] - row[1])
     if left < 4 or right > width - 5 or abs(left + right - width + 1) > 6:
-        raise AssertionError("expected a centered, inset capsule")
+        raise AssertionError("expected a centered, inset card")
     center_y = (rows[0][0] + rows[-1][0]) // 2
     tab_width = (right - left) / 4
     centers = [round(left + (index + 0.5) * tab_width) for index in range(4)]
     if sum(image.getpixel((x, center_y)) == selected
            for x in range(left, round(left + tab_width))) < 12:
-        raise AssertionError("Files is missing its selected pill")
+        raise AssertionError("Files is missing its selected highlight")
     for center_x in centers:
         # The icons are light strokes above the label baselines.
         if sum(min(image.getpixel((x, y))) >= 110

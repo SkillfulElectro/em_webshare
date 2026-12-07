@@ -779,7 +779,9 @@ pub fn extension_label(name: &str) -> String {
     ext.to_ascii_uppercase()
 }
 
-pub const BOTTOM_NAV_HEIGHT: f32 = 56.;
+const BOTTOM_NAV_HEIGHT: f32 = 56.;
+const BOTTOM_NAV_TOP_GAP: f32 = 8.;
+pub const BOTTOM_NAV_SPACE: f32 = BOTTOM_NAV_TOP_GAP + BOTTOM_NAV_HEIGHT + 10.;
 
 #[derive(Clone, Copy)]
 pub enum NavIcon {
@@ -868,6 +870,9 @@ impl NavIcon {
 
 pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Option<usize> {
     let height = BOTTOM_NAV_HEIGHT;
+    // Reserve space above the card so the chat composer, discovery and notices
+    // can sit above it without covering any of its hit targets.
+    ui.add_space(BOTTOM_NAV_TOP_GAP);
     let (slot, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
         egui::Sense::hover(),
@@ -881,25 +886,31 @@ pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Opti
     let bar_width = tab_width * tabs + 2. * inset;
     let bar = egui::Rect::from_center_size(slot.center(), egui::vec2(bar_width, height));
     let painter = ui.painter();
-    let radius = egui::CornerRadius::same(28);
+    let radius = egui::CornerRadius::same(12);
     let shadow = egui::epaint::Shadow {
-        offset: [0, 2],
-        blur: 8,
+        offset: [0, 4],
+        blur: 12,
         spread: 0,
-        color: Color32::from_black_alpha(96),
+        color: Color32::from_black_alpha(128),
     };
     painter.add(shadow.as_shape(bar, radius));
-    painter.rect(bar, radius, RAISED, (1., LINE), egui::StrokeKind::Inside);
+    painter.rect(
+        bar,
+        radius,
+        SURFACE,
+        (1., OUTLINE),
+        egui::StrokeKind::Inside,
+    );
 
-    let pill = painter.add(egui::Shape::Noop);
+    let highlight = painter.add(egui::Shape::Noop);
     let tab_rect = |index: f32| {
         egui::Rect::from_min_size(
             egui::pos2(bar.left() + inset + index * tab_width, bar.top()),
             egui::vec2(tab_width, height),
         )
     };
-    let pill_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(1., 4.));
-    let pill_radius = 24.;
+    let highlight_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(2., 4.));
+    let tab_radius = 8.;
     let widest_label = items.iter().fold(0_f32, |width, &(icon, _, _)| {
         let galley = painter.layout_no_wrap(
             icon.label().to_owned(),
@@ -914,22 +925,22 @@ pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Opti
     for (index, &(icon, active, badge)) in items.iter().enumerate() {
         let label = icon.label();
         let cell = tab_rect(index as f32);
-        let inner = pill_rect(cell);
+        let inner = highlight_rect(cell);
         let response = ui.interact(cell, ui.id().with(("tabs", index)), egui::Sense::click());
         nav_widget_info(&response, icon, active, badge);
         if !active && response.hovered() && !response.clicked() {
-            painter.rect_filled(inner, pill_radius, HOVER);
+            painter.rect_filled(inner, tab_radius, HOVER);
         }
         if response.has_focus() {
             painter.rect_stroke(
                 inner,
-                pill_radius,
+                tab_radius,
                 egui::Stroke::new(2.0_f32, FOCUS),
                 egui::StrokeKind::Inside,
             );
         }
         let icon_center = cell.center() - egui::vec2(0., 8.);
-        let color = if active { PRIMARY } else { INK };
+        let color = if active { PRIMARY } else { MUTED };
         let tab_painter = painter.with_clip_rect(cell);
         icon.paint(&tab_painter, icon_center, color);
         tab_painter.text(
@@ -948,20 +959,28 @@ pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Opti
         }
     }
     if let Some(selected) = clicked.or_else(|| items.iter().position(|&(_, active, _)| active)) {
-        // Interpolate the tab index, so resizing never moves the pill out of its dock.
+        // Interpolate the tab index so resizing keeps the highlight inside the card.
         let duration = if crate::motion::enabled() {
             crate::motion::SECONDS as f32
         } else {
             0.
         };
         let goal = selected as f32;
-        let current = ui
-            .ctx()
-            .animate_value_with_time(ui.id().with("dock-pill"), goal, duration);
+        let current =
+            ui.ctx()
+                .animate_value_with_time(ui.id().with("dock-highlight"), goal, duration);
         let position = if duration > 0. { current } else { goal };
+        let rect = highlight_rect(tab_rect(position));
+        let accent = egui::Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.top() + 3.),
+            egui::vec2(12., 2.),
+        );
         painter.set(
-            pill,
-            egui::Shape::rect_filled(pill_rect(tab_rect(position)), pill_radius, SELECTED),
+            highlight,
+            egui::Shape::Vec(vec![
+                egui::Shape::rect_filled(rect, tab_radius, SELECTED),
+                egui::Shape::rect_filled(accent, 1., PRIMARY),
+            ]),
         );
     }
     clicked

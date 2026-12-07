@@ -886,12 +886,9 @@ impl eframe::App for Dashboard {
                         .show_inside(ui, |ui| {
                             if narrow {
                                 egui::TopBottomPanel::bottom("navigation")
-                                    .exact_height(widgets::BOTTOM_NAV_HEIGHT + 8.)
+                                    .exact_height(widgets::BOTTOM_NAV_SPACE)
                                     .frame(egui::Frame::NONE)
-                                    .show_inside(ui, |ui| {
-                                        ui.add_space(4.);
-                                        navigation(ui, &mut self.tab, false);
-                                    });
+                                    .show_inside(ui, |ui| navigation(ui, &mut self.tab, false));
                             }
                             let current_tab = self.tab;
                             if current_tab == 2 {
