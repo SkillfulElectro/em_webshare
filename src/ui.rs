@@ -341,7 +341,7 @@ impl Dashboard {
             .position(|protocol| *protocol == self.settings.protocol)
             .unwrap_or(0)];
         ui.scope(|ui| {
-            widgets::field_corners(ui, 0);
+            widgets::field_corners(ui);
             egui::ComboBox::from_id_salt("http-version")
                 .selected_text(selected)
                 .width(ui.available_width())

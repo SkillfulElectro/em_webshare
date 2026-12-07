@@ -15,7 +15,7 @@ pub fn theme(ctx: &egui::Context) {
     visuals.error_fg_color = DANGER;
     visuals.selection.bg_fill = SELECTED;
     visuals.selection.stroke = egui::Stroke::new(2.0_f32, FOCUS);
-    // Keep buttons slightly rounded; text fields override this below.
+    // Keep buttons slightly rounded; form controls share the chat name field's corners.
     for (widget, fill, border, radius) in [
         (&mut visuals.widgets.noninteractive, SURFACE, LINE, 6),
         (&mut visuals.widgets.inactive, RAISED, OUTLINE, 6),
@@ -67,11 +67,11 @@ pub fn text_field(
         .margin(egui::Margin::symmetric(9, 5))
         .min_size(egui::vec2(0., height))
         .vertical_align(egui::Align::Center);
-    text_field_with_mode(ui, id, field, _password, false, 0)
+    text_field_with_mode(ui, id, field, _password, false)
 }
 
 pub fn multiline_field(ui: &mut egui::Ui, id: &str, field: egui::TextEdit<'_>) -> egui::Response {
-    text_field_with_mode(ui, id, field, false, true, 0)
+    text_field_with_mode(ui, id, field, false, true)
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -217,12 +217,11 @@ fn text_field_with_mode(
     field: egui::TextEdit<'_>,
     _password: bool,
     _multiline: bool,
-    radius: u8,
 ) -> egui::Response {
     let id = ui.make_persistent_id(id);
     ui.scope(|ui| {
         let field = field.id(id);
-        field_corners(ui, radius);
+        field_corners(ui);
         #[cfg(target_os = "android")]
         let menu_event = ui
             .ctx()
@@ -278,7 +277,7 @@ fn text_field_with_mode(
     .inner
 }
 
-pub fn field_corners(ui: &mut egui::Ui, radius: u8) {
+pub fn field_corners(ui: &mut egui::Ui) {
     let widgets = &mut ui.visuals_mut().widgets;
     for state in [
         &mut widgets.inactive,
@@ -287,7 +286,7 @@ pub fn field_corners(ui: &mut egui::Ui, radius: u8) {
         &mut widgets.open,
         &mut widgets.noninteractive,
     ] {
-        state.corner_radius = egui::CornerRadius::same(radius);
+        state.corner_radius = egui::CornerRadius::same(8);
     }
 }
 
@@ -886,7 +885,7 @@ pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Opti
     let bar_width = tab_width * tabs + 2. * inset;
     let bar = egui::Rect::from_center_size(slot.center(), egui::vec2(bar_width, height));
     let painter = ui.painter();
-    let radius = egui::CornerRadius::same(12);
+    let radius = egui::CornerRadius::same((BOTTOM_NAV_HEIGHT / 2.) as u8);
     let shadow = egui::epaint::Shadow {
         offset: [0, 4],
         blur: 12,
@@ -910,7 +909,7 @@ pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Opti
         )
     };
     let highlight_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(2., 4.));
-    let tab_radius = 8.;
+    let tab_radius = 24.;
     let widest_label = items.iter().fold(0_f32, |width, &(icon, _, _)| {
         let galley = painter.layout_no_wrap(
             icon.label().to_owned(),
@@ -970,17 +969,9 @@ pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Opti
             ui.ctx()
                 .animate_value_with_time(ui.id().with("dock-highlight"), goal, duration);
         let position = if duration > 0. { current } else { goal };
-        let rect = highlight_rect(tab_rect(position));
-        let accent = egui::Rect::from_center_size(
-            egui::pos2(rect.center().x, rect.top() + 3.),
-            egui::vec2(12., 2.),
-        );
         painter.set(
             highlight,
-            egui::Shape::Vec(vec![
-                egui::Shape::rect_filled(rect, tab_radius, SELECTED),
-                egui::Shape::rect_filled(accent, 1., PRIMARY),
-            ]),
+            egui::Shape::rect_filled(highlight_rect(tab_rect(position)), tab_radius, SELECTED),
         );
     }
     clicked
@@ -1600,7 +1591,6 @@ pub fn display_name(ui: &mut egui::Ui, username: &mut String) -> bool {
                 .desired_width(width - 16.),
             false,
             false,
-            8,
         );
         name.labelled_by(label.id).changed()
     })
