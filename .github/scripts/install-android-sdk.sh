@@ -12,7 +12,11 @@ fi
 # SDK downloads can be truncated in transit; retry before starting the build.
 for attempt in 1 2 3; do
     if sdkmanager "${packages[@]}"; then
+        # Point both names at the pinned NDK. The runner image predefines
+        # ANDROID_NDK_ROOT with a different version, and cargo-ndk warns when
+        # the two disagree.
         printf 'ANDROID_NDK_HOME=%s\n' "$ndk" >> "$GITHUB_ENV"
+        printf 'ANDROID_NDK_ROOT=%s\n' "$ndk" >> "$GITHUB_ENV"
         printf 'Using Android NDK %s\n' "$ndk_version"
         exit 0
     fi

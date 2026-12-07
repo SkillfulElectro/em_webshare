@@ -18,6 +18,7 @@ mod signal;
 mod sponsor;
 mod tls;
 mod toast;
+#[cfg(any(target_os = "android", test))]
 mod touch_input;
 mod ui;
 mod updates;

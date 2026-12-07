@@ -53,6 +53,9 @@ public final class SharingService extends Service {
         super.onDestroy();
     }
 
+    // The channel constructor needs Android 8 and the priority constructor is
+    // the fallback below it, so one of the two is always deprecated.
+    @SuppressWarnings("deprecation")
     private void promote() {
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {

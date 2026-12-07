@@ -30,6 +30,7 @@ pub const CHAT_FIELD: Color32 = Color32::from_rgb(14, 28, 23);
 pub const COPY_TILE: Color32 = Color32::from_rgb(35, 57, 48);
 pub const COPY_OUTLINE: Color32 = Color32::from_rgb(69, 97, 86);
 pub const SUBTLE: Color32 = Color32::from_rgb(16, 30, 26);
+#[cfg(not(target_os = "android"))]
 pub const TITLE_BAR: Color32 = Color32::from_rgb(21, 34, 30);
 pub const ROOM_PILL: Color32 = Color32::from_rgb(36, 63, 52);
 pub const ROOM_PILL_OUTLINE: Color32 = Color32::from_rgb(62, 101, 82);
@@ -123,6 +124,7 @@ pub enum Glyph {
     Wifi,
     Shield,
     Heart,
+    #[cfg(not(target_os = "android"))]
     Link,
     Globe,
     Edit,
@@ -232,6 +234,7 @@ impl Glyph {
                     .collect();
                 painter.add(egui::Shape::line(points, stroke));
             }
+            #[cfg(not(target_os = "android"))]
             Self::Link => {
                 line(&[
                     (10., 7.),

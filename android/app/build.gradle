@@ -24,3 +24,9 @@ android {
         }
     }
 }
+
+// Name deprecated calls instead of the default summary line. The ones that
+// remain are needed for Android 7/8 support and are annotated at the call site.
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs << '-Xlint:deprecation'
+}

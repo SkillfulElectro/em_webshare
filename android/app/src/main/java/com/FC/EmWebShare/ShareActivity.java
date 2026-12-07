@@ -520,6 +520,9 @@ public final class ShareActivity extends NativeActivity {
         if (insets != null) updateSafeInsets(decor, insets);
     }
 
+    // Pre-Android 11 devices have no Insets type; these accessors are the only
+    // way to read the system bars there, so the deprecation is intentional.
+    @SuppressWarnings("deprecation")
     private void updateSafeInsets(View decor, WindowInsets insets) {
         if (Build.VERSION.SDK_INT >= 30) {
             // The Back button and the keyboard's own close button hide the IME
@@ -610,6 +613,9 @@ public final class ShareActivity extends NativeActivity {
         return android.text.TextUtils.join("\n", addresses);
     }
 
+    // NativeActivity has no AndroidX, so the Activity Result callbacks are the
+    // only way to receive a document picker result.
+    @SuppressWarnings("deprecation")
     public void pickDocument(int kind, String name) {
         runOnUiThread(() -> {
             int request = FILES + kind;
@@ -627,6 +633,7 @@ public final class ShareActivity extends NativeActivity {
         });
     }
 
+    @SuppressWarnings("deprecation")
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request < FILES || request > SAVE) return;
