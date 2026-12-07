@@ -3,10 +3,13 @@ plugins { id 'com.android.application' version '8.7.3' }
 def selectedAbi = providers.gradleProperty('emwsAbi').orNull
 def buildNumber = providers.environmentVariable('EMWS_ANDROID_CODE').orElse('1').get().toInteger()
 def releaseVersion = providers.environmentVariable('EMWS_VERSION').orElse('1.0.2').get()
+def ndkHome = providers.environmentVariable('ANDROID_NDK_HOME').orNull
 
 android {
     namespace 'com.FC.EmWebShare'
     compileSdk 35
+    // Use the same NDK as cargo-ndk so Gradle can find llvm-strip.
+    if (ndkHome) ndkPath = ndkHome
     defaultConfig {
         applicationId 'com.FC.EmWebShare'
         minSdk 24
@@ -25,8 +28,8 @@ android {
     }
 }
 
-// Name deprecated calls instead of the default summary line. The ones that
-// remain are needed for Android 7/8 support and are annotated at the call site.
+// Report new deprecations individually; deliberate compatibility calls are
+// annotated where they are used.
 tasks.withType(JavaCompile).configureEach {
     options.compilerArgs << '-Xlint:deprecation'
 }

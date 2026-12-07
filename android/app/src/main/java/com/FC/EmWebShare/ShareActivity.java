@@ -133,7 +133,7 @@ public final class ShareActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT >= 30) {
             // egui already lays out around IME insets. Keep the native GL
             // surface at the window size when Android shows the keyboard.
-            getWindow().setDecorFitsSystemWindows(false);
+            if (Build.VERSION.SDK_INT < 35) enableLegacyEdgeToEdge();
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         }
         keyboard = new KeyboardView();
@@ -145,6 +145,13 @@ public final class ShareActivity extends NativeActivity {
             return view.onApplyWindowInsets(insets);
         });
         decor.requestApplyInsets();
+    }
+
+    // Android 15 enforces edge-to-edge for our target SDK. Android 11–14
+    // need an explicit opt-in so egui can apply the insets itself.
+    @SuppressWarnings("deprecation")
+    private void enableLegacyEdgeToEdge() {
+        getWindow().setDecorFitsSystemWindows(false);
     }
 
     // NativeActivity's surface has no text InputConnection. Keep the egui
@@ -286,6 +293,8 @@ public final class ShareActivity extends NativeActivity {
                     && !Character.isISOControl(codePoint);
         }
 
+        // Older input methods can send a string in ACTION_MULTIPLE.
+        @SuppressWarnings("deprecation")
         private boolean forwardKey(KeyEvent event) {
             if (activation == 0) return false;
             int key = event.getKeyCode();
@@ -329,9 +338,8 @@ public final class ShareActivity extends NativeActivity {
                     return true;
             }
             if (event.getAction() == KeyEvent.ACTION_MULTIPLE) {
-                if (event.getCharacters() != null) {
-                    keyboardEdit(activation, INSERT_TEXT, event.getCharacters(), 0, 0);
-                }
+                String text = event.getCharacters();
+                if (text != null) keyboardEdit(activation, INSERT_TEXT, text, 0, 0);
                 return true;
             }
             switch (key) {
@@ -481,6 +489,8 @@ public final class ShareActivity extends NativeActivity {
                     return super.performContextMenuAction(id);
                 }
 
+                // Accept legacy multi-character events alongside commitText.
+                @SuppressWarnings("deprecation")
                 @Override public boolean sendKeyEvent(KeyEvent event) {
                     int key = event.getKeyCode();
                     int action = clipboardAction(event);
@@ -488,8 +498,9 @@ public final class ShareActivity extends NativeActivity {
                         return event.getAction() != KeyEvent.ACTION_DOWN
                                 || performContextMenuAction(action);
                     }
-                    if (event.getAction() == KeyEvent.ACTION_MULTIPLE && event.getCharacters() != null) {
-                        return commitText(event.getCharacters(), 1);
+                    if (event.getAction() == KeyEvent.ACTION_MULTIPLE) {
+                        String text = event.getCharacters();
+                        if (text != null) return commitText(text, 1);
                     }
                     if (event.getAction() == KeyEvent.ACTION_DOWN) {
                         switch (key) {
@@ -520,8 +531,8 @@ public final class ShareActivity extends NativeActivity {
         if (insets != null) updateSafeInsets(decor, insets);
     }
 
-    // Pre-Android 11 devices have no Insets type; these accessors are the only
-    // way to read the system bars there, so the deprecation is intentional.
+    // Android 7–10 lack typed WindowInsets queries, so use the legacy
+    // system window accessors on those versions.
     @SuppressWarnings("deprecation")
     private void updateSafeInsets(View decor, WindowInsets insets) {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -592,6 +603,9 @@ public final class ShareActivity extends NativeActivity {
         }
     }
 
+    // Use a snapshot of all networks: the default route can be cellular
+    // or a VPN even when a Wi-Fi or Ethernet LAN is available for sharing.
+    @SuppressWarnings("deprecation")
     public String lanAddresses() {
         LinkedHashSet<String> addresses = new LinkedHashSet<>();
         ConnectivityManager manager = getSystemService(ConnectivityManager.class);

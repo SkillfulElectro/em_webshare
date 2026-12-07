@@ -93,8 +93,12 @@ def word_center(word):
 
 def phrase_point(png, phrase):
     labels = words(png)
+    # Tesseract can pick up a button border as punctuation next to its label.
+    def label_text(word):
+        return re.sub(r"^\W+|\W+$", "", word["text"].casefold())
+
     for left, right in zip(labels, labels[1:]):
-        if (left["text"].lower(), right["text"].lower()) == phrase and all(
+        if (label_text(left), label_text(right)) == phrase and all(
             left[key] == right[key] for key in ("block_num", "par_num", "line_num")
         ):
             return word_center(left)
