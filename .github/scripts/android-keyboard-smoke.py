@@ -295,10 +295,19 @@ def tap_room_field(field, tries=10, capture="screen"):
     """The password label anchors both fields as the form scrolls."""
     for _ in range(tries):
         png = screenshot(capture)
-        for word in words(png):
+        labels = words(png)
+        for index, word in enumerate(labels):
             if word["text"].lower().rstrip(":.") != "password":
                 continue
-            point = room_field_point(png, word, field)
+            # With a tall IME, the label and the top edge can scroll out
+            # while the empty field's placeholder is still tappable.
+            hint = labels[max(0, index - 2):index]
+            if ([part["text"].lower() for part in hint] == ["enter", "room"]
+                    and all(part[key] == word[key] for part in hint
+                            for key in ("block_num", "par_num", "line_num"))):
+                point = word_center(word) if field == "password" else None
+            else:
+                point = room_field_point(png, word, field)
             if point is None:
                 continue
             x, y = point
