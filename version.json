@@ -1,5 +1,5 @@
 {
   "release": "1.0.6",
   "prerelease": null,
-  "release_notes": "- Redesigned the native Files, Chat, Connect, and About screens for desktop and Android.\n- Chat shows sent times and lets you copy messages without closing the Android keyboard. Editable fields support selection and clipboard actions.\n- Browser links use the host’s selected HTTP or HTTPS mode on the same port, keeping the path and query.\n- The browser sponsor sound button shows when a clip is loading or playing, and tells you if no clip is available or playback is blocked.\n- macOS downloads are compressed DMG installers; Windows, Linux, and Android downloads are ZIPs."
+  "release_notes": "Android clipboard actions now confirm successful system clipboard writes and show a retry message on a failed toast copy. Chat Copy keeps the keyboard open. Removed the clipped Local room badge. Browser notices now give copy feedback."
 }
