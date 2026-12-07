@@ -863,10 +863,13 @@ impl Dashboard {
                         } else {
                             status
                         };
-                        ui.add(
+                        let status_label = ui.add(
                             egui::Label::new(RichText::new(title).font(signal::semibold(15.)))
                                 .wrap(),
                         );
+                        if let Some(details) = &self.updates.error_details {
+                            status_label.on_hover_text(details);
+                        }
                         if status == "You’re up to date" {
                             ui.label(
                                 RichText::new("No newer version available")

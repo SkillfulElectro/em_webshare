@@ -90,7 +90,7 @@ jobs:
       - name: Build native library
         if: matrix.android
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          bash .github/scripts/install-android-sdk.sh
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           cargo install cargo-ndk --locked --version 4.1.2
           cargo ndk --platform 24 --link-libcxx-shared -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 \

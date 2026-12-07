@@ -95,16 +95,26 @@ def dock_buttons(png, active=0, *, keyboard=False):
     return [(x, center_y) for x in centers]
 
 
-def about_page_visible(png):
-    """Read the project links and update section above the floating bar."""
-    image = Image.open(io.BytesIO(png)).convert("L")
-    width, height = image.size
-    crop = image.crop((0, 0, width, int(height * 0.84)))
-    enlarged = crop.resize((width * 2, crop.height * 2), Image.Resampling.BICUBIC)
-    buffer = io.BytesIO()
-    enlarged.point(lambda level: 0 if level >= 130 else 255).save(buffer, format="PNG")
-    labels = {word["text"].lower().strip(".,:;|") for word in words(buffer.getvalue())}
-    return {"project", "license", "check", "updates"} <= labels
+def check_about(width, height, about_button):
+    """Check updates, then scroll to the project links on compact screens."""
+    adb("shell", "input", "tap", *map(str, about_button))
+    for _ in range(5):
+        time.sleep(0.5)
+        labels = screen_labels(screenshot("about"), 0, int(height * 0.84))
+        if "check" in labels and "updates" in labels:
+            break
+    else:
+        raise AssertionError("About tab did not show its update controls")
+
+    for _ in range(4):
+        labels = screen_labels(screenshot("about-links"), 0, int(height * 0.86))
+        if {"project", "source", "license"} <= set(labels):
+            return
+        x = str(int(width * 0.90))
+        adb("shell", "input", "swipe", x, str(int(height * 0.78)),
+            x, str(int(height * 0.44)), "450")
+        time.sleep(0.7)
+    raise AssertionError("About tab did not show its project links after scrolling")
 
 
 def connect_button(png):
@@ -291,7 +301,7 @@ def chat_copy_button(png, send_y):
     return None
 
 
-def chat_words(png, top, bottom):
+def screen_labels(png, top, bottom):
     image = Image.open(io.BytesIO(png)).convert("L")
     crop = image.crop((0, top, image.width, bottom))
     enlarged = crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.BICUBIC)
@@ -339,7 +349,7 @@ def check_chat_keyboard(chat_tab, connect_tab):
         if send is None:
             continue
         composer_top = send[1] - round(Image.open(io.BytesIO(png)).width * .085)
-        labels = chat_words(png, 0, composer_top)
+        labels = screen_labels(png, 0, composer_top)
         copy = chat_copy_button(png, send[1])
         if "again" in labels and "sent" in labels and copy is not None:
             adb("shell", "input", "tap", *map(str, copy))
@@ -355,7 +365,7 @@ def check_chat_keyboard(chat_tab, connect_tab):
         png = screenshot("chat-pasted")
         # Copy feedback on Android 12 can briefly cover the conversation,
         # but should never overlap the composer.
-        if "again" in chat_words(png, composer_top, active_tab[1]):
+        if "again" in screen_labels(png, composer_top, active_tab[1]):
             break
     else:
         raise AssertionError("Copy did not put the latest message on the clipboard")
@@ -368,7 +378,7 @@ def check_chat_keyboard(chat_tab, connect_tab):
         send = chat_send_button(png, active_tab[1])
         if send is not None:
             composer_top = send[1] - round(Image.open(io.BytesIO(png)).width * .085)
-            labels = chat_words(png, 0, composer_top)
+            labels = screen_labels(png, 0, composer_top)
             if {"hello", "again"} <= set(labels) and labels.count("sent") >= 2:
                 break
     else:
@@ -397,14 +407,7 @@ def main(apk):
     print(f"screen {width}x{height}", flush=True)
 
     _, chat_tab, connect_tab, about_button = dock_buttons(png)
-    adb("shell", "input", "tap", *map(str, about_button))
-    for _ in range(5):
-        time.sleep(0.5)
-        if about_page_visible(screenshot("about")):
-            break
-    else:
-        raise AssertionError("About tab did not show its project links and update controls")
-
+    check_about(width, height, about_button)
     check_chat_keyboard(chat_tab, connect_tab)
     time.sleep(1.5)
     screenshot("connect")

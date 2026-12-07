@@ -61,6 +61,7 @@ pub struct Updates {
     pending: Option<oneshot::Receiver<Result<Option<Release>>>>,
     prompted: HashSet<Version>,
     pub status: String,
+    pub error_details: Option<String>,
     pub available: Option<Release>,
 }
 
@@ -79,6 +80,7 @@ impl Updates {
             path,
             pending: None,
             prompted: HashSet::new(),
+            error_details: None,
             available: None,
             status: if REPOSITORY.is_some() {
                 ""
@@ -105,6 +107,7 @@ impl Updates {
         self.pending = Some(rx);
         self.available = None;
         self.status = "Checking releases…".into();
+        self.error_details = None;
         let ctx = ctx.clone();
         runtime.spawn(async move {
             if tx.send(fetch(repo, previews).await).is_ok() {
@@ -136,7 +139,10 @@ impl Updates {
                 self.available = Some(release);
             }
             Ok(None) => self.status = "You’re up to date".into(),
-            Err(e) => self.status = format!("Update check failed: {e}"),
+            Err(e) => {
+                self.status = "Couldn’t check for updates".into();
+                self.error_details = Some(format!("{e:#}"));
+            }
         }
     }
 }
@@ -203,6 +209,24 @@ mod tests {
             .newest("owner/project", false, &"1.0.2".parse().unwrap())
             .unwrap();
         assert!(release.notes.is_none());
+    }
+
+    #[test]
+    fn failed_check_keeps_network_details_out_of_the_status_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut updates = Updates::new(dir.path());
+        let (tx, rx) = oneshot::channel();
+        updates.pending = Some(rx);
+        assert!(tx.send(Err(anyhow::anyhow!("Network unreachable"))).is_ok());
+
+        updates.poll();
+
+        assert_eq!(updates.status, "Couldn’t check for updates");
+        assert_eq!(
+            updates.error_details.as_deref(),
+            Some("Network unreachable")
+        );
+        assert!(!updates.checking());
     }
 
     #[test]
