@@ -1,5 +1,5 @@
 {
   "release": "1.0.6",
   "prerelease": null,
-  "release_notes": "Android uses the regular keyboard for chat and other non-password fields. Copy actions use the system clipboard and display an inline checkmark. The clipped Local room badge has been removed."
+  "release_notes": "Builds without compiler warnings. Android uses the regular keyboard for chat and other non-password fields, and Copy actions show an inline checkmark."
 }
