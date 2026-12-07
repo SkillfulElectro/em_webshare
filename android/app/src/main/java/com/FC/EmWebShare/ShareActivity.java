@@ -229,6 +229,21 @@ public final class ShareActivity extends NativeActivity {
             if (showPending && hasWindowFocus()) scheduleShow();
         }
 
+        @Override public boolean onKeyPreIme(int keyCode, KeyEvent event) {
+            // NativeActivity can consume paste shortcuts in its native input
+            // queue before onKeyDown. Use Android's clipboard while this editor
+            // owns focus, before either the IME or the native queue handles it.
+            if (activation != 0 && isPasteShortcut(event)) return forwardKey(event);
+            return super.onKeyPreIme(keyCode, event);
+        }
+
+        private boolean isPasteShortcut(KeyEvent event) {
+            int key = event.getKeyCode();
+            return key == KeyEvent.KEYCODE_PASTE
+                    || (key == KeyEvent.KEYCODE_V && event.isCtrlPressed())
+                    || (key == KeyEvent.KEYCODE_INSERT && event.isShiftPressed());
+        }
+
         /**
          * Hardware key events (a Bluetooth keyboard, `adb input text`, or a
          * keyboard that only emits key events) go to the focused view, not
@@ -250,9 +265,7 @@ public final class ShareActivity extends NativeActivity {
         /** Does this key produce or remove text in the egui field? */
         private boolean keyEditsText(KeyEvent event) {
             int key = event.getKeyCode();
-            if (key == KeyEvent.KEYCODE_PASTE
-                    || (key == KeyEvent.KEYCODE_V && event.isCtrlPressed())
-                    || (key == KeyEvent.KEYCODE_INSERT && event.isShiftPressed())
+            if (isPasteShortcut(event)
                     || key == KeyEvent.KEYCODE_DEL
                     || key == KeyEvent.KEYCODE_FORWARD_DEL
                     || key == KeyEvent.KEYCODE_ENTER
@@ -273,10 +286,7 @@ public final class ShareActivity extends NativeActivity {
         private boolean forwardKey(KeyEvent event) {
             if (activation == 0) return false;
             int key = event.getKeyCode();
-            boolean paste = key == KeyEvent.KEYCODE_PASTE
-                    || (key == KeyEvent.KEYCODE_V && event.isCtrlPressed())
-                    || (key == KeyEvent.KEYCODE_INSERT && event.isShiftPressed());
-            if (paste) {
+            if (isPasteShortcut(event)) {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
                 String text = pasteShareText();
                 if (text != null && !text.isEmpty()) {
@@ -458,10 +468,7 @@ public final class ShareActivity extends NativeActivity {
 
                 @Override public boolean sendKeyEvent(KeyEvent event) {
                     int key = event.getKeyCode();
-                    boolean paste = key == KeyEvent.KEYCODE_PASTE
-                            || (key == KeyEvent.KEYCODE_V && event.isCtrlPressed())
-                            || (key == KeyEvent.KEYCODE_INSERT && event.isShiftPressed());
-                    if (paste) {
+                    if (isPasteShortcut(event)) {
                         return event.getAction() != KeyEvent.ACTION_DOWN
                                 || performContextMenuAction(android.R.id.paste);
                     }

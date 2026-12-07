@@ -35,7 +35,7 @@ jobs:
             os: windows-latest
             target: x86_64-pc-windows-msvc
           - label: Android 12 keyboard and focus
-            os: ubuntu-latest
+            os: ubuntu-24.04
             target: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
             android: true
     steps:
@@ -84,14 +84,15 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
+      - name: Set up pinned Android build tools
+        if: matrix.android
+        run: bash .github/scripts/install-android-sdk.sh
       - name: Match the smoke APK to the stable feed version
         if: matrix.android
         run: python3 -c 'import json; print("EMWS_VERSION=" + json.load(open("version.json"))["release"])' >> "$GITHUB_ENV"
       - name: Build native library
         if: matrix.android
         run: |
-          bash .github/scripts/install-android-sdk.sh
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           cargo install cargo-ndk --locked --version 4.1.2
           cargo ndk --platform 24 --link-libcxx-shared -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 \
             -o android/app/src/main/jniLibs build --locked --release --lib

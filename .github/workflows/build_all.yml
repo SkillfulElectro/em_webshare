@@ -228,11 +228,12 @@ jobs:
         if: matrix.abi != ''
         with:
           packages: platform-tools
+      - name: Set up pinned Android build tools
+        if: matrix.abi != ''
+        run: bash .github/scripts/install-android-sdk.sh
       - name: Build Android native library
         if: matrix.abi != ''
         run: |
-          bash .github/scripts/install-android-sdk.sh
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           cargo install cargo-ndk --locked --version 4.1.2
           targets=(-t "$ABI")
           if [[ "$ABI" == universal ]]; then

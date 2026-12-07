@@ -380,11 +380,13 @@ def check_chat_keyboard(chat_tab, connect_tab):
         labels = screen_labels(png, 0, composer_top)
         copy = chat_copy_button(png, send[1])
         if "again" in labels and "sent" in labels and copy is not None:
+            print(f"tap Copy at {copy[0]},{copy[1]}", flush=True)
             adb("shell", "input", "tap", *map(str, copy))
             break
     else:
         raise AssertionError("the latest message, timestamp, and Copy should be visible with the keyboard open")
     time.sleep(0.8)
+    screenshot("chat-copied")
     if not editing_room_field(input_state(), "multiline"):
         raise AssertionError("Copy closed or switched the chat keyboard")
     adb("shell", "input", "keyevent", "KEYCODE_PASTE")
@@ -396,7 +398,9 @@ def check_chat_keyboard(chat_tab, connect_tab):
         if "again" in screen_labels(png, composer_top, active_tab[1]):
             break
     else:
-        raise AssertionError("Copy did not put the latest message on the clipboard")
+        raise AssertionError("Copy and Paste did not put the latest message in the composer")
+    if not editing_room_field(input_state(), "multiline"):
+        raise AssertionError("Paste closed or switched the chat keyboard")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     wait_for(lambda s: shown(s, False), "Back closes the chat keyboard")
     for _ in range(8):
