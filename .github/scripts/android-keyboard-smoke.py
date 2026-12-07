@@ -1,4 +1,4 @@
-"""Drive the signed APK on Android 12 and check the IME editor handshake.
+"""Drive the signed APK and check the Android keyboard and system clipboard.
 
 OCR locates egui controls that aren't exposed in Android's view hierarchy
 and confirms a persistent notice is visible during an input-method check.
@@ -47,11 +47,12 @@ def screenshot(name):
     return data
 
 
-def check_system_clipboard(expected):
+def check_system_clipboard(expected, *, pattern=False):
     """Read Android's primary clip from a different foreground app."""
     token = uuid.uuid4().hex
     command = ["am", "start", "-W", "-n", CLIPBOARD_PROBE,
-               "--es", "expected", expected, "--es", "token", token]
+               "--es", "expected", expected, "--ez", "pattern", str(pattern).lower(),
+               "--es", "token", token]
     launch = adb("shell", shlex.join(command))
     if b"Status: ok" not in launch:
         raise AssertionError(launch.decode(errors="replace"))
@@ -80,6 +81,16 @@ def words(png=None, *, psm="11"):
 def word_center(word):
     return (int(word["left"]) + int(word["width"]) // 2,
             int(word["top"]) + int(word["height"]) // 2)
+
+
+def phrase_point(png, phrase):
+    labels = words(png)
+    for left, right in zip(labels, labels[1:]):
+        if (left["text"].lower(), right["text"].lower()) == phrase and all(
+            left[key] == right[key] for key in ("block_num", "par_num", "line_num")
+        ):
+            return word_center(left)
+    return None
 
 
 def dock_buttons(png, active=0, *, keyboard=False):
@@ -325,12 +336,7 @@ def wait_for(predicate, description, seconds=12):
 
 
 def serving_our_editor(state):
-    # Android 12 prints the served view on the client, and the text-box
-    # attribute as a section header ("mCurrentTextBoxAttribute:") or as
-    # "mCurrentTextBoxAttribute: null" when no editor is active.
-    return bool(re.search(r"mServedView=\S*ShareActivity", state)) and \
-        "mCurrentTextBoxAttribute: null" not in state and \
-        "mCurrentTextBoxAttribute:" in state
+    return bool(re.search(r"mServedView=\S*ShareActivity", state))
 
 
 def shown(state, visible):
@@ -340,12 +346,16 @@ def shown(state, visible):
 def editing_room_field(state, field):
     if not shown(state, True) or not serving_our_editor(state):
         return False
-    match = re.search(r"mCurrentTextBoxAttribute:\s*inputType=0x([0-9a-f]+)", state, re.I)
+    match = re.search(r"(?:mCurrentTextBoxAttribute|mCurrentEditorInfo):\s*"
+                      r"inputType=0x([0-9a-f]+) imeOptions=0x([0-9a-f]+)", state, re.I)
     if match is None:
         return False
     input_type = int(match[1], 16)
+    private = bool(int(match[2], 16) & 0x1000000)
+    if private != (field == "password"):
+        return False
     if field == "multiline":
-        return (input_type & 0x2000f) == 0x20001  # Multiline text.
+        return (input_type & 0x2000f) == 0x20001 and not (input_type & 0x80000)
     return (input_type & 0xfff) == (0x81 if field == "password" else 0x01)
 
 
@@ -520,6 +530,28 @@ def check_chat_keyboard(chat_tab, connect_tab):
     adb("shell", "input", "tap", *map(str, connect_tab))
 
 
+def check_copy_address(files_tab):
+    adb("shell", "input", "tap", *map(str, files_tab))
+    for _ in range(6):
+        time.sleep(0.5)
+        point = phrase_point(screenshot("host-before-start"), ("start", "sharing"))
+        if point:
+            adb("shell", "input", "tap", *map(str, point))
+            break
+    else:
+        raise AssertionError("could not find Start sharing")
+    for _ in range(10):
+        time.sleep(0.5)
+        png = screenshot("host-address")
+        point = phrase_point(png, ("copy", "address"))
+        if point:
+            adb("shell", "input", "tap", *map(str, point))
+            break
+    else:
+        raise AssertionError("could not find the host's Copy address button")
+    check_system_clipboard(r"https://(?:[0-9]{1,3}\.){3}[0-9]{1,3}:8000/?", pattern=True)
+
+
 def main(apk, clipboard_probe):
     adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
     # Also exercise launching and changing tabs with Android's Remove animations setting.
@@ -528,6 +560,8 @@ def main(apk, clipboard_probe):
     adb("shell", "wm", "dismiss-keyguard")
     adb("install", "-r", apk)
     adb("install", "-r", clipboard_probe)
+    if int(adb("shell", "getprop", "ro.build.version.sdk").strip()) >= 33:
+        adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     launch = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.ShareActivity", check=False)
     if b"Status: ok" not in launch:
         raise AssertionError(launch.decode(errors="replace"))
@@ -540,7 +574,7 @@ def main(apk, clipboard_probe):
     width, height = max(width, physical[0]), max(height, physical[1])
     print(f"screen {width}x{height}", flush=True)
 
-    _, chat_tab, connect_tab, about_button = dock_buttons(png)
+    files_tab, chat_tab, connect_tab, about_button = dock_buttons(png)
     check_about(width, height, about_button)
     check_chat_keyboard(chat_tab, connect_tab)
     time.sleep(1.5)
@@ -709,7 +743,8 @@ def main(apk, clipboard_probe):
     else:
         raise AssertionError("the approval toast was not visible for copying")
     check_system_clipboard("Plain HTTP requires explicit approval")
-    print("Android 12 keyboard and focus checks passed", flush=True)
+    check_copy_address(files_tab)
+    print("Android keyboard, focus, and clipboard checks passed", flush=True)
 
 
 if __name__ == "__main__":

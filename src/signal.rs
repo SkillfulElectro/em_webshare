@@ -127,6 +127,7 @@ pub enum Glyph {
     Globe,
     Edit,
     Copy,
+    Check,
 }
 
 impl Glyph {
@@ -148,6 +149,7 @@ impl Glyph {
             ));
         };
         match self {
+            Self::Check => line(&[(4., 12.), (9., 17.), (20., 6.)]),
             Self::Arrow => {
                 line(&[(4., 12.), (20., 12.)]);
                 line(&[(14., 6.), (20., 12.), (14., 18.)]);

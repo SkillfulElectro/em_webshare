@@ -378,7 +378,7 @@ pub fn copy_text(text: &str) -> Result<()> {
                 &[JValue::Object(&text)],
             )?
             .z()?;
-        anyhow::ensure!(copied, "Android did not confirm the clipboard write");
+        anyhow::ensure!(copied, "Android's clipboard service is unavailable");
         Ok(())
     })
 }

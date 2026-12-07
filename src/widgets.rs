@@ -1589,7 +1589,7 @@ fn sent_time(msg: &Message) -> String {
     }
 }
 
-fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) -> bool {
+fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) {
     use crate::signal::Glyph;
     let font = egui::FontId::proportional(14.);
     let compact = ui.available_width() < 500.;
@@ -1746,15 +1746,7 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) -> bool {
                             egui::StrokeKind::Inside,
                         );
                         if show_feedback {
-                            let center = tile.center();
-                            ui.painter().add(egui::Shape::line(
-                                vec![
-                                    center + egui::vec2(-5., 0.),
-                                    center + egui::vec2(-1., 4.),
-                                    center + egui::vec2(6., -4.),
-                                ],
-                                (1.8, PRIMARY),
-                            ));
+                            Glyph::Check.paint(ui.painter(), tile.center(), 19., PRIMARY);
                             if copied {
                                 ui.ctx()
                                     .request_repaint_after(std::time::Duration::from_secs(1));
@@ -1763,15 +1755,10 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) -> bool {
                             Glyph::Copy.paint(ui.painter(), tile.center(), 17., PRIMARY);
                         }
                         focus_ring(ui, &response, 8.);
-                        copied
-                    })
-                    .inner
-                })
-                .inner
-            })
-            .inner
-    })
-    .inner
+                    });
+                });
+            });
+    });
 }
 
 pub fn conversation(
@@ -1780,9 +1767,9 @@ pub fn conversation(
     outgoing: &std::collections::BTreeSet<u64>,
     max_height: f32,
     show_dates: bool,
-) -> bool {
+) {
     if max_height < 1. {
-        return false;
+        return;
     }
     egui::ScrollArea::vertical()
         .id_salt("conversation")
@@ -1794,7 +1781,6 @@ pub fn conversation(
             if messages.is_empty() {
                 ui.weak("No messages yet.");
             }
-            let mut copied = false;
             ui.set_min_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = if ui.available_width() < 500. {
                 12.
@@ -1823,15 +1809,11 @@ pub fn conversation(
                     }
                     previous = date;
                 }
-                copied |= ui
-                    .push_id(message.id, |ui| {
-                        bubble(ui, message, outgoing.contains(&message.id))
-                    })
-                    .inner;
+                ui.push_id(message.id, |ui| {
+                    bubble(ui, message, outgoing.contains(&message.id));
+                });
             }
-            copied
-        })
-        .inner
+        });
 }
 
 /// A paint-only focus cue for controls drawn without egui's button widget.

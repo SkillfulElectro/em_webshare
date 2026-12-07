@@ -36,6 +36,8 @@ async function copyText(text) {
     } catch (_) {}
 
     var active = document.activeElement;
+    var fieldSelection = active && typeof active.selectionStart === 'number'
+        ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
     var selection = window.getSelection();
     var ranges = [];
     for (var i = 0; selection && i < selection.rangeCount; i++) {
@@ -44,17 +46,24 @@ async function copyText(text) {
     var field = document.createElement('textarea');
     field.value = text;
     field.readOnly = true;
+    field.inputMode = 'none';
+    field.tabIndex = -1;
     field.style.cssText = 'position:fixed;opacity:0;pointer-events:none;inset:0 auto auto 0';
     document.body.appendChild(field);
     try {
+        field.focus({ preventScroll: true });
         field.select();
+        field.setSelectionRange(0, field.value.length);
         return document.execCommand('copy');
     } catch (_) {
         return false;
     } finally {
         field.remove();
-        if (active && active.isConnected) active.focus({ preventScroll: true });
-        if (selection) {
+        if (active && active.isConnected) {
+            active.focus({ preventScroll: true });
+            if (fieldSelection) active.setSelectionRange(...fieldSelection);
+        }
+        if (selection && !fieldSelection) {
             selection.removeAllRanges();
             ranges.forEach(function (range) { selection.addRange(range); });
         }
@@ -63,27 +72,34 @@ async function copyText(text) {
 
 var noticeTimer;
 
-function showNotification(msg, isError, confirmation) {
+function showNotification(msg, isError) {
     var c = document.getElementById('notification-container');
     clearTimeout(noticeTimer);
     var d = document.createElement('div');
     d.className = 'notification' + (isError ? ' error' : '');
     var text = document.createElement('button');
     text.type = 'button'; text.className = 'notification-copy'; text.textContent = msg;
-    text.setAttribute('aria-label', msg + (confirmation ? '. Dismiss.' : '. Copy notice.'));
-    text.title = confirmation ? 'Dismiss' : 'Copy notice';
+    text.setAttribute('aria-label', msg + '. Copy notice.');
+    text.title = 'Copy notice';
     var close = document.createElement('button');
     close.type = 'button'; close.className = 'notification-close';
     close.setAttribute('aria-label', 'Dismiss notification'); close.textContent = '×';
     d.append(text, close); c.replaceChildren(d);
     function remove() { clearTimeout(noticeTimer); d.remove(); }
+    var confirmed = false;
     text.addEventListener('click', async function () {
-        if (confirmation) { remove(); return; }
+        if (confirmed) { remove(); return; }
         var copied = await copyText(msg);
         // A pending write must not replace a newer notice or undo a dismissal.
         if (c.firstElementChild !== d) return;
         if (copied) {
-            showNotification('Copied to clipboard', false, true);
+            confirmed = true;
+            d.classList.add('copied');
+            text.textContent = msg;
+            text.setAttribute('aria-label', msg + '. Copied. Dismiss notice.');
+            text.title = 'Dismiss';
+            clearTimeout(noticeTimer);
+            noticeTimer = setTimeout(remove, 1200);
         } else {
             text.textContent = 'Copy failed. Tap to retry.';
             text.setAttribute('aria-label', 'Copy failed. Retry copying: ' + msg);

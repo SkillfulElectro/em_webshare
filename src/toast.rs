@@ -2,6 +2,7 @@ use eframe::egui;
 use std::time::{Duration, Instant};
 
 const LIFETIME: Duration = Duration::from_millis(2600);
+const COPY_FEEDBACK: Duration = Duration::from_millis(1200);
 const MAX_CHARS: usize = 240;
 const DISMISS_WIDTH: f32 = 48.;
 const CARD_ID: &str = "toast-card";
@@ -87,11 +88,11 @@ impl Toasts {
             return;
         }
         let now = Instant::now();
-        if self
-            .live
-            .as_ref()
-            .is_some_and(|live| !live.hovered && !live.sticky() && now >= live.deadline)
-        {
+        if self.live.as_ref().is_some_and(|live| {
+            (!live.hovered || live.copy_status == Some(true))
+                && !live.sticky()
+                && now >= live.deadline
+        }) {
             self.live = None;
         }
         if self.live.is_none() {
@@ -109,9 +110,8 @@ impl Toasts {
 
         let live = self.live.as_mut().unwrap();
         let displayed = match live.copy_status {
-            Some(true) => "Copied to clipboard".into(),
             Some(false) => "Could not copy. Tap to retry.".into(),
-            None => abbreviated(&live.toast.text),
+            _ => abbreviated(&live.toast.text),
         };
         let text_inset = 32.;
         let chrome = text_inset + 12. + DISMISS_WIDTH;
@@ -163,14 +163,21 @@ impl Toasts {
                     Some(false) => displayed.clone(),
                     None => format!("Copy notice: {displayed}"),
                 };
-                Self::paint_card(ui, card, galley, text_inset, tone, copy_label)
+                Self::paint_card(
+                    ui,
+                    card,
+                    galley,
+                    text_inset,
+                    tone,
+                    (copy_label, live.copy_status == Some(true)),
+                )
             })
             .inner;
 
         let hovering = copy.has_focus()
             || close.has_focus()
             || (!cfg!(target_os = "android") && (copy.hovered() || close.hovered()));
-        if live.hovered && !hovering {
+        if live.hovered && !hovering && live.copy_status != Some(true) {
             live.deadline = now + LIFETIME;
         }
         live.hovered = hovering;
@@ -179,11 +186,10 @@ impl Toasts {
             ctx.request_repaint();
         } else if copy.clicked() {
             match crate::widgets::copy_text(ctx, &live.toast.text) {
-                Ok(()) if cfg!(target_os = "android") => {
+                Ok(()) => {
                     live.copy_status = Some(true);
-                    live.deadline = now + LIFETIME;
+                    live.deadline = now + COPY_FEEDBACK;
                 }
-                Ok(()) => self.live = None,
                 Err(error) => {
                     eprintln!("Could not copy notice: {error}");
                     live.copy_status = Some(false);
@@ -191,7 +197,7 @@ impl Toasts {
                 }
             }
             ctx.request_repaint();
-        } else if !hovering && !live.sticky() {
+        } else if (!hovering || live.copy_status == Some(true)) && !live.sticky() {
             ctx.request_repaint_after(live.deadline.saturating_duration_since(now));
         }
     }
@@ -202,7 +208,7 @@ impl Toasts {
         galley: std::sync::Arc<egui::Galley>,
         text_inset: f32,
         tone: Tone,
-        copy_label: String,
+        (copy_label, copied): (String, bool),
     ) -> (egui::Response, egui::Response) {
         let divider = card.right() - DISMISS_WIDTH;
         let copy_rect = egui::Rect::from_min_max(card.min, egui::pos2(divider, card.bottom()));
@@ -213,7 +219,7 @@ impl Toasts {
         close.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Dismiss notice")
         });
-        if copy.hovered() {
+        if copy.hovered() && !copied {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
         }
 
@@ -231,7 +237,12 @@ impl Toasts {
             (1., crate::widgets::OUTLINE),
             egui::StrokeKind::Inside,
         );
-        painter.circle_filled(egui::pos2(card.left() + 18., card.center().y), 5., accent);
+        let leading = egui::pos2(card.left() + 18., card.center().y);
+        if copied {
+            crate::signal::Glyph::Check.paint(painter, leading, 19., accent);
+        } else {
+            painter.circle_filled(leading, 5., accent);
+        }
         ui.painter_at(copy_rect).galley(
             egui::pos2(
                 card.left() + text_inset,
@@ -405,7 +416,7 @@ mod tests {
 
     #[cfg(not(target_os = "android"))]
     #[test]
-    fn tapping_the_toast_copies_the_message_and_clears_it() {
+    fn tapping_the_toast_copies_the_message_and_temporarily_marks_it() {
         let ctx = egui::Context::default();
         let mut toasts = Toasts::default();
         let message = "Could not start sharing";
@@ -417,6 +428,11 @@ mod tests {
         assert!(commands
             .iter()
             .any(|c| matches!(c, egui::output::OutputCommand::CopyText(text) if text == message)));
+        let live = toasts.live.as_mut().unwrap();
+        assert_eq!(live.toast.text, message);
+        assert_eq!(live.copy_status, Some(true));
+        live.deadline = Instant::now() - Duration::from_secs(1);
+        frame(&ctx, &mut toasts, 600., vec![]);
         assert!(toasts.live.is_none());
     }
 

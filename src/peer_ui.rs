@@ -952,9 +952,7 @@ impl Connection {
         widgets::display_name(ui, &mut self.username);
         // This page already has kinetic outer scrolling. A bounded message
         // viewport avoids an unbounded nested scroller burying the composer.
-        if widgets::conversation(ui, &self.messages, &self.outgoing, 240., false) {
-            self.notice = "Message copied".into();
-        }
+        widgets::conversation(ui, &self.messages, &self.outgoing, 240., false);
         if widgets::composer(ui, &mut self.draft, self.pending.is_none(), 72.) {
             let (p, name, msg) = (peer.clone(), self.username.clone(), self.draft.clone());
             self.run(ui.ctx(), rt, async move {

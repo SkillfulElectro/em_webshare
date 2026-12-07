@@ -980,7 +980,7 @@ impl Dashboard {
             let height = ui.available_height().max(0.);
             widgets::conversation(ui, &self.history, &self.outgoing, height, height >= 280.)
         };
-        let copied = if wide {
+        if wide {
             card()
                 .fill(signal::SUBTLE)
                 .inner_margin(egui::Margin::symmetric(23, 9))
@@ -988,13 +988,9 @@ impl Dashboard {
                     ui.set_min_size(ui.available_size());
                     ui.add_space(2.);
                     history(ui)
-                })
-                .inner
+                });
         } else {
-            history(ui)
-        };
-        if copied {
-            self.notice = "Message copied".into();
+            history(ui);
         }
     }
 
@@ -1334,7 +1330,9 @@ impl eframe::App for Dashboard {
                 copies
             });
             for text in copies {
-                self.notice = copy_text(ctx, &text);
+                if let Err(error) = widgets::copy_text(ctx, &text) {
+                    self.notice = format!("Could not copy to clipboard: {error}");
+                }
             }
         }
         if std::mem::take(&mut self.settings_dirty) {

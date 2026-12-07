@@ -202,6 +202,7 @@ input:not([type=file]), textarea {
 .notification::before { content: ''; flex: 0 0 10px; height: 10px; margin-left: 6px; border-radius: 50%; background: var(--primary); }
 .notification.error { border-color: var(--danger); }
 .notification.error::before { background: var(--danger); }
+.notification.copied::before { content: '✓'; height: auto; background: transparent; color: var(--primary); }
 .notification button { border: 0; background: transparent; box-shadow: none; transition: none; }
 .notification .notification-copy { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; min-width: 0; padding: 0 .5rem; overflow-wrap: anywhere; text-align: left; font-weight: 400; }
 .notification .notification-close { flex: 0 0 40px; width: 40px; min-width: 40px; min-height: 40px; padding: 0; color: var(--muted); font-size: 1.4rem; }

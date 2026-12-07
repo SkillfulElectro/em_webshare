@@ -36,8 +36,14 @@ jobs:
             target: x86_64-pc-windows-msvc
           - label: Android 12 keyboard and focus
             os: ubuntu-24.04
-            target: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+            target: x86_64-linux-android
             android: true
+            api: 31
+          - label: Android 15 keyboard and clipboard
+            os: ubuntu-24.04
+            target: x86_64-linux-android
+            android: true
+            api: 35
     steps:
       - name: Check out source
         uses: actions/checkout@v6
@@ -94,7 +100,7 @@ jobs:
         if: matrix.android
         run: |
           cargo install cargo-ndk --locked --version 4.1.2
-          cargo ndk --platform 24 --link-libcxx-shared -t arm64-v8a -t armeabi-v7a -t x86 -t x86_64 \
+          cargo ndk --platform 24 --link-libcxx-shared -t x86_64 \
             -o android/app/src/main/jniLibs build --locked --release --lib
       - name: Assemble and sign universal APK
         if: matrix.android
@@ -139,11 +145,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y tesseract-ocr python3-pil
-      - name: Drive the keyboard on Android 12
+      - name: Drive the keyboard and clipboard
         if: matrix.android
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 31
+          api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
           disable-animations: false
@@ -156,7 +162,7 @@ jobs:
         if: ${{ matrix.android && !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: keyboard-smoke-logs
+          name: keyboard-smoke-logs-api-${{ matrix.api }}
           path: |
             keyboard-smoke-*.png
             keyboard-smoke.log

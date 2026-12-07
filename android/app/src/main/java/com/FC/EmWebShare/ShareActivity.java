@@ -398,10 +398,13 @@ public final class ShareActivity extends NativeActivity {
             if (activation == 0) return null;
             restartPending = false;
             boolean passwordField = password;
-            info.inputType = InputType.TYPE_CLASS_TEXT | (password
-                    ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            info.inputType = InputType.TYPE_CLASS_TEXT;
+            info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+            if (passwordField) {
+                info.inputType |= InputType.TYPE_TEXT_VARIATION_PASSWORD;
+                info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+            }
             if (multiline) info.inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
-            info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
             info.initialSelStart = info.initialSelEnd = 0;
             return new BaseInputConnection(this, true) {
                 private String preedit;
@@ -556,13 +559,13 @@ public final class ShareActivity extends NativeActivity {
     }
 
     public boolean copyShareText(String text) {
-        // ClipboardManager talks directly to the system service; it doesn't
-        // need the UI thread or a focus change. Confirm the write before egui
-        // acknowledges it, including when Android drops it without throwing.
+        // Write to the clipboard for this activity's display. Android can deny
+        // reading the clipboard during a window-focus transition even though
+        // it accepts writes. Don't gate a write or its feedback on a paste read.
         ClipboardManager clipboard = getSystemService(ClipboardManager.class);
         if (clipboard == null) return false;
         clipboard.setPrimaryClip(ClipData.newPlainText("EMWebShare", text));
-        return text.equals(primaryClipText(clipboard));
+        return true;
     }
 
     public String pasteShareText() {

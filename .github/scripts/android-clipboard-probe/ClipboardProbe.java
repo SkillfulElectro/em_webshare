@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.util.Log;
+import java.util.regex.Pattern;
 
 /** CI-only second app: Android grants clipboard reads when its window gains focus. */
 public final class ClipboardProbe extends Activity {
@@ -17,7 +18,9 @@ public final class ClipboardProbe extends Activity {
         ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
         String expected = getIntent().getStringExtra("expected");
         CharSequence actual = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
-        boolean matches = expected != null && actual != null && expected.contentEquals(actual);
+        boolean matches = expected != null && actual != null
+                && (getIntent().getBooleanExtra("pattern", false)
+                    ? Pattern.matches(expected, actual) : expected.contentEquals(actual));
         Log.i("EMWSClipboardSmoke", getIntent().getStringExtra("token") + ": " + matches);
         finish();
     }

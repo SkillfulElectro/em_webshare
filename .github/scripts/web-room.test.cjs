@@ -25,6 +25,7 @@ function room({ renderChat = false } = {}) {
             children: [],
             get firstElementChild() { return this.children.find(child => !child.removed); },
             style: {},
+            classList: new Set(),
             attributes: new Map(),
             append(...children) { this.children.push(...children); },
             appendChild(child) { this.children.push(child); },
@@ -255,7 +256,8 @@ test('a toast can retry a failed write and only confirms a successful copy', asy
     assert.equal(timers.size, 0);
     await container.firstElementChild.children[0].click();
     assert.deepEqual(attempts, ['Copy this notice', 'Copy this notice']);
-    assert.equal(container.firstElementChild.children[0].textContent, 'Copied to clipboard');
+    assert.equal(container.firstElementChild.children[0].textContent, 'Copy this notice');
+    assert.equal(container.firstElementChild.classList.has('copied'), true);
     await container.firstElementChild.children[0].click();
     assert.equal(container.firstElementChild, undefined);
 });
