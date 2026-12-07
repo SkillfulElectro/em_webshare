@@ -291,7 +291,7 @@ def room_field_point(png, password_label, field):
     return None
 
 
-def tap_room_field(field, tries=10, capture="screen"):
+def find_room_field(field, tries=10, capture="screen"):
     """The password label anchors both fields as the form scrolls."""
     for _ in range(tries):
         png = screenshot(capture)
@@ -310,17 +310,39 @@ def tap_room_field(field, tries=10, capture="screen"):
                 point = room_field_point(png, word, field)
             if point is None:
                 continue
-            x, y = point
-            print(f"tap {field} field at {x},{y}", flush=True)
-            adb("shell", "input", "tap", str(x), str(y))
-            return True
+            return point
         time.sleep(0.5)
-    return False
+    return None
 
 
-def tap_address():
-    if not tap_room_field("address"):
-        raise AssertionError("no address field on the Connect page")
+def tap_room_field(field, tries=10, capture="screen"):
+    point = find_room_field(field, tries, capture)
+    if point is None:
+        return False
+    x, y = point
+    print(f"tap {field} field at {x},{y}", flush=True)
+    adb("shell", "input", "tap", str(x), str(y))
+    return True
+
+
+def reveal_address(width, height):
+    # Focusing the password can leave the Connect form scrolled after Back.
+    # Drag down on the form padding to bring the address back into view.
+    x = str(round(width * .10))
+    for _ in range(5):
+        point = find_room_field("address", tries=1)
+        if point is not None:
+            return point
+        adb("shell", "input", "swipe", x, str(round(height * .22)),
+            x, str(round(height * .69)), "450")
+        time.sleep(0.7)
+    raise AssertionError("could not scroll back to the room address")
+
+
+def tap_address(width, height):
+    point = reveal_address(width, height)
+    print(f"tap address field at {point[0]},{point[1]}", flush=True)
+    adb("shell", "input", "tap", *map(str, point))
 
 
 def tap_password(width, height):
@@ -614,7 +636,7 @@ def main(apk, clipboard_probe):
 
     # Find fields from their visible labels rather than stale screen
     # percentages; discovery and saved rooms change the form's vertical offset.
-    tap_address()
+    tap_address(width, height)
     wait_for(lambda s: editing_room_field(s, "address"), "keyboard opens on first address tap")
     time.sleep(0.5)
     adb("shell", "input", "text", "host.example")
@@ -644,7 +666,7 @@ def main(apk, clipboard_probe):
     wait_for(lambda s: shown(s, False), "Back closes the keyboard")
 
     # The reported regression: tapping again must reopen the keyboard.
-    tap_address()
+    tap_address(width, height)
     wait_for(lambda s: editing_room_field(s, "address"), "keyboard reopens on the address field")
 
     # Tap the gutter outside the form card. The content scrolls when the IME
@@ -653,7 +675,7 @@ def main(apk, clipboard_probe):
     wait_for(lambda s: shown(s, False), "tapping outside closes the keyboard")
 
     # And the field must still work afterwards.
-    tap_address()
+    tap_address(width, height)
     wait_for(lambda s: editing_room_field(s, "address"), "keyboard opens after an outside tap")
     # The reported case: type in one field, close the keyboard, then type in
     # the next field. The address must still hold what was typed earlier.
@@ -664,7 +686,8 @@ def main(apk, clipboard_probe):
     adb("shell", "input", "text", "secret123")
     time.sleep(1.5)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    time.sleep(1.5)
+    wait_for(lambda s: shown(s, False), "Back closes the password keyboard")
+    reveal_address(width, height)
     final_png = screenshot("second")
     final_words = words(final_png)
     text = " ".join(row["text"] for row in final_words).lower()
