@@ -276,13 +276,14 @@ jobs:
           "$tools/zipalign" -P 16 -f 4 "$source" "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/signing.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$RUNNER_TEMP/emwebshare.apk" "$RUNNER_TEMP/aligned.apk"
           "$tools/apksigner" verify "$RUNNER_TEMP/emwebshare.apk"
-      - name: Package release ZIP (Deflate 9)
+      - name: Package release artifact
+        id: package
         run: python3 .github/scripts/package.py
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
           archive: false
-          path: dist/*.zip
+          path: ${{ steps.package.outputs.path }}
           if-no-files-found: error
 
   publish:

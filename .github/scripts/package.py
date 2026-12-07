@@ -16,6 +16,7 @@ def mac_bundle(root, executable, version):
     (contents / 'Resources').mkdir()
     shutil.copy2(executable, contents / 'MacOS/emwebshare')
     shutil.copy2('branding/emwebshare.icns', contents / 'Resources/emwebshare.icns')
+    shutil.copy2('branding/Inter-OFL.txt', contents / 'Resources/Inter-OFL.txt')
     with (contents / 'Info.plist').open('wb') as info:
         plistlib.dump({
             'CFBundleIdentifier': 'com.FC.EmWebShare',
@@ -81,29 +82,42 @@ def mac_bundle(root, executable, version):
           else 'Verified macOS signature (ad hoc).')
 
 
+def mac_dmg(output, executable, version):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        mac_bundle(root, executable, version)
+        (root / 'Applications').symlink_to('/Applications')
+        subprocess.run([
+            'hdiutil', 'create', '-ov', '-srcfolder', str(root), '-volname', 'EMWebShare',
+            '-fs', 'HFS+', '-format', 'UDZO', '-imagekey', 'zlib-level=9', str(output),
+        ], check=True)
+        subprocess.run(['hdiutil', 'verify', str(output)], check=True)
+
+
 def main():
     version = os.environ['EMWS_VERSION']
     stem = f"EMWebShare-{os.environ['PACKAGE']}-v{version}"
     target = os.environ['TARGET']
     binary = Path('target', target, 'release', 'emwebshare')
-    output = Path('dist', stem + '.zip')
+    macos = target.endswith('apple-darwin')
+    output = Path('dist', stem + ('.dmg' if macos else '.zip'))
     output.parent.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp, ZipFile(output, 'w', ZIP_DEFLATED, compresslevel=9) as archive:
-        archive.write('branding/Inter-OFL.txt', 'Inter-OFL.txt')
-        if os.environ.get('ABI'):
-            archive.write(Path(os.environ['RUNNER_TEMP'], 'emwebshare.apk'), stem + '.apk')
-        elif target.endswith('apple-darwin'):
-            root = Path(tmp)
-            mac_bundle(root, binary, version)
-            for path in sorted(root.rglob('*')):
-                if path.is_file():
-                    archive.write(path, path.relative_to(root))
-        elif target.endswith('windows-gnu'):
-            archive.write(binary.with_suffix('.exe'), 'EMWebShare.exe')
-        else:
-            archive.write(binary, 'emwebshare')
-            archive.write('branding/emwebshare.png', 'emwebshare.png')
+    if macos:
+        mac_dmg(output, binary, version)
+    else:
+        with ZipFile(output, 'w', ZIP_DEFLATED, compresslevel=9) as archive:
+            archive.write('branding/Inter-OFL.txt', 'Inter-OFL.txt')
+            if os.environ.get('ABI'):
+                archive.write(Path(os.environ['RUNNER_TEMP'], 'emwebshare.apk'), stem + '.apk')
+            elif target.endswith('windows-gnu'):
+                archive.write(binary.with_suffix('.exe'), 'EMWebShare.exe')
+            else:
+                archive.write(binary, 'emwebshare')
+                archive.write('branding/emwebshare.png', 'emwebshare.png')
     print(output)
+    if github_output := os.environ.get('GITHUB_OUTPUT'):
+        with open(github_output, 'a', encoding='utf-8') as outputs:
+            print(f'path={output}', file=outputs)
 
 
 if __name__ == '__main__':

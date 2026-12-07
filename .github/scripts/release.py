@@ -9,10 +9,17 @@ from pathlib import Path
 from zipfile import ZipFile
 
 
-PACKAGES = (
-    'Linux-x64', 'Windows-x64', 'macOS-arm64', 'macOS-x64',
-    'Android-arm64-v8a', 'Android-armeabi-v7a', 'Android-x86', 'Android-x86_64', 'Android-universal',
-)
+PACKAGES = {
+    'Linux-x64': '.zip',
+    'Windows-x64': '.zip',
+    'macOS-arm64': '.dmg',
+    'macOS-x64': '.dmg',
+    'Android-arm64-v8a': '.zip',
+    'Android-armeabi-v7a': '.zip',
+    'Android-x86': '.zip',
+    'Android-x86_64': '.zip',
+    'Android-universal': '.zip',
+}
 
 
 def version_key(value):
@@ -50,24 +57,42 @@ def matching_asset(asset, expected):
                 and (asset['size'], asset.get('digest')) == expected)
 
 
+def load_packages(tag):
+    packages = {path.name: path for path in Path('dist').iterdir()
+                if path.is_file() and path.suffix in {'.zip', '.dmg'}}
+    required = {f'EMWebShare-{package}-{tag}{suffix}' for package, suffix in PACKAGES.items()}
+    if packages.keys() != required:
+        raise ValueError(f'Unexpected release assets: missing {sorted(required - packages.keys())}, '
+                         f'extra {sorted(packages.keys() - required)}')
+
+    expected = {}
+    for name, path in sorted(packages.items()):
+        with path.open('rb') as file:
+            if path.suffix == '.zip':
+                with ZipFile(file) as archive:
+                    bad = archive.testzip()
+                    if bad is not None:
+                        raise ValueError(f'{name}: ZIP integrity check failed for {bad}')
+            else:
+                # The macOS build verifies the image with hdiutil. On Linux,
+                # check the UDIF trailer before hashing the downloaded image.
+                if path.stat().st_size <= 512:
+                    raise ValueError(f'{name}: truncated DMG')
+                file.seek(-512, os.SEEK_END)
+                if file.read(4) != b'koly':
+                    raise ValueError(f'{name}: missing DMG trailer')
+            file.seek(0)
+            digest = hashlib.file_digest(file, 'sha256').hexdigest()
+        expected[name] = (path.stat().st_size, f'sha256:{digest}')
+    return packages, expected
+
+
 def publish(version, preview, notes):
     repo = os.environ['GITHUB_REPOSITORY']
     revision = os.environ['GITHUB_SHA']
     tag = f'v{version}'
     release_api = f'repos/{repo}/releases'
-    archives = {path.name: path for path in Path('dist').glob('*.zip')}
-    if archives.keys() != {f'EMWebShare-{package}-{tag}.zip' for package in PACKAGES}:
-        raise ValueError('Expected exactly nine app ZIPs')
-
-    expected = {}
-    for name, path in sorted(archives.items()):
-        with ZipFile(path) as archive:
-            bad = archive.testzip()
-            if bad is not None:
-                raise ValueError(f'{name}: ZIP integrity check failed for {bad}')
-        with path.open('rb') as file:
-            digest = hashlib.file_digest(file, 'sha256').hexdigest()
-        expected[name] = (path.stat().st_size, f'sha256:{digest}')
+    packages, expected = load_packages(tag)
 
     matches = api(f'{release_api}?per_page=100', 'GET', '--paginate', '--jq',
                   f'.[] | select(.tag_name == "{tag}")').strip()
@@ -81,7 +106,7 @@ def publish(version, preview, notes):
         if preview or (stable and version_key(version) < version_key(stable)):
             flags.append('--latest=false')
         body = '\n\n'.join(filter(None, (notes, source)))
-        subprocess.run(['gh', 'release', 'create', tag, *map(str, archives.values()),
+        subprocess.run(['gh', 'release', 'create', tag, *map(str, packages.values()),
                         *release_args, '--target', revision, '--title', f'EMWebShare {tag}',
                         '--generate-notes', '--notes', body, *flags], check=True)
         release = json.loads(api(f'{release_api}/tags/{tag}'))
@@ -90,7 +115,7 @@ def publish(version, preview, notes):
         if existing['draft'] or existing['prerelease'] != preview or existing.get('immutable'):
             raise ValueError(f'{tag} is a draft, immutable, or on a different release channel')
         release_id = existing['id']
-        refresh_assets(tag, revision, release_api, release_id, release_args, archives, expected)
+        refresh_assets(tag, revision, release_api, release_id, release_args, packages, expected)
 
         old_body = existing.get('body') or ''
         marker = re.search(r'^\[Source code for this release\]\([^\n]*\)$', old_body, re.MULTILINE)
@@ -106,8 +131,8 @@ def publish(version, preview, notes):
     assets = release_assets(release_api, release_id)
     if assets.keys() != expected.keys() or not all(
             matching_asset(assets[name], value) for name, value in expected.items()):
-        raise ValueError(f'{tag}: GitHub does not have the expected nine ZIPs and checksums')
-    print(f'Published {tag}: verified nine app ZIPs against GitHub asset metadata.')
+        raise ValueError(f'{tag}: GitHub does not have the expected assets and checksums')
+    print(f'Published {tag}: verified all nine build assets against GitHub asset metadata.')
 
 
 def release_assets(release_api, release_id):
@@ -116,23 +141,25 @@ def release_assets(release_api, release_id):
     return {asset['name']: asset for asset in assets}
 
 
-def refresh_assets(tag, revision, release_api, release_id, release_args, archives, expected):
+def refresh_assets(tag, revision, release_api, release_id, release_args, packages, expected):
     assets = release_assets(release_api, release_id)
     staged = {}
     pending_uploads = []
-    # Keep the current ZIPs available until every replacement has been uploaded and checked.
+    # Keep the current assets available until every replacement has been uploaded and checked.
     with tempfile.TemporaryDirectory(dir='dist') as directory:
         for name, value in expected.items():
             if matching_asset(assets.get(name), value):
                 continue
-            staging_name = f'{Path(name).stem}-staged-{value[1].removeprefix("sha256:")}.zip'
+            package = packages[name]
+            digest = value[1].removeprefix('sha256:')
+            staging_name = f'{package.stem}-staged-{digest}{package.suffix}'
             staged[name] = staging_name
             if matching_asset(assets.get(staging_name), value):
                 continue
             if staging_name in assets:
                 api(f'{release_api}/assets/{assets[staging_name]["id"]}', 'DELETE')
             path = Path(directory, staging_name)
-            os.link(archives[name], path)
+            os.link(package, path)
             pending_uploads.append(str(path))
         if pending_uploads:
             subprocess.run(['gh', 'release', 'upload', tag, *pending_uploads, *release_args], check=True)
@@ -151,7 +178,8 @@ def refresh_assets(tag, revision, release_api, release_id, release_args, archive
             if name in assets:
                 # Keep earlier assets available for rollback until the new set verifies.
                 asset_id = assets[name]['id']
-                rename(asset_id, f'{Path(name).stem}-replaced-{asset_id}.zip')
+                package = packages[name]
+                rename(asset_id, f'{package.stem}-replaced-{asset_id}{package.suffix}')
                 undo.append((asset_id, name))
             asset_id = assets[staging_name]['id']
             rename(asset_id, name)
@@ -159,7 +187,7 @@ def refresh_assets(tag, revision, release_api, release_id, release_args, archive
 
         assets = release_assets(release_api, release_id)
         if not all(matching_asset(assets.get(name), value) for name, value in expected.items()):
-            raise ValueError(f'{tag}: replacement ZIPs did not verify')
+            raise ValueError(f'{tag}: replacement assets did not verify')
         point_tag_at_build(tag, revision)
     except (subprocess.CalledProcessError, ValueError):
         for asset_id, previous in reversed(undo):

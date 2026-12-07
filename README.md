@@ -17,9 +17,9 @@
 
 ## Downloads
 
-Choose a ZIP from the [latest release](https://github.com/SkillfulElectro/em_webshare/releases/latest), then extract it before opening the app or installing the APK.
+Choose the download for your platform from the [latest release](https://github.com/SkillfulElectro/em_webshare/releases/latest). On macOS, open the DMG and drag **EMWebShare** into **Applications**. For a ZIP (including older macOS releases), extract it before opening the app or installing the APK.
 
-| Platform | Which ZIP to choose |
+| Platform | Which download to choose |
 | --- | --- |
 | Android | **Universal** if you’re unsure; smaller builds are available for `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`. |
 | Windows | **Windows x64** |
@@ -59,9 +59,9 @@ Use a development machine with JDK 17, Gradle 8.9, Android SDK Platform 35, NDK 
 
 In [Build all platforms](https://github.com/SkillfulElectro/em_webshare/actions/workflows/build_all.yml), select **Run workflow** and choose a version. Leave **Publish** unchecked to get downloadable build artifacts. For a preview, check **Prerelease**: `2.0.0` becomes `v2.0.0-rc.<run number>`, or enter an explicit version such as `2.0.0-beta.3`. To publish to GitHub Releases, check **Publish** and optionally fill in **Release notes** (`release_notes`). Your notes appear above the source link and GitHub's generated changelog.
 
-Every target produces a release build in a level-9 Deflate ZIP named `EMWebShare-<platform>-<architecture>-v<version>.zip`. Extract the executable, macOS app or APK before opening it. Android, macOS, and Windows use their platform signing steps; ZIPs do not include `.asc` files or separate signing keys.
+macOS builds are compressed `EMWebShare-macOS-<architecture>-v<version>.dmg` disk images containing the signed app and an Applications shortcut. The other targets produce level-9 Deflate ZIPs named `EMWebShare-<platform>-<architecture>-v<version>.zip`.
 
-After all nine builds pass, the Publish job creates the tagged release. Publishing an existing version stages and verifies the replacement ZIPs before swapping them into the same release and pointing its tag at the new build. Use a new version if the app needs to notify existing installs. The job verifies uploads from GitHub's asset checksums and then updates the root [`version.json`](version.json) on the default branch. The feed tracks the highest stable and prerelease versions independently; an empty channel is `null`. The Publish job needs `contents: write` and repository rules that allow tag and feed updates.
+After all nine builds pass, the Publish job creates the tagged release. Publishing an existing version stages and verifies the replacement assets before swapping them into the same release and pointing its tag at the new build. Use a new version if the app needs to notify existing installs. The job verifies uploads from GitHub's asset checksums and then updates the root [`version.json`](version.json) on the default branch. The feed tracks the highest stable and prerelease versions independently; an empty channel is `null`. The Publish job needs `contents: write` and repository rules that allow tag and feed updates.
 
 The workflow reads these repository secrets:
 
