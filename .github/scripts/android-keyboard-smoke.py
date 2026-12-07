@@ -166,6 +166,26 @@ def connect_button(png):
     return x, (candidates[0] + candidates[-1]) // 2
 
 
+def host_certificate_button(png):
+    """Read the centered label without the shield or trailing chevron."""
+    image = Image.open(io.BytesIO(png))
+    left, top = round(image.width * .25), round(image.height * .23)
+    crop = image.crop((left, top, round(image.width * .75), round(image.height * .84)))
+    scale = 3
+    enlarged = crop.resize((crop.width * scale, crop.height * scale), Image.Resampling.BICUBIC)
+    buffer = io.BytesIO()
+    enlarged.save(buffer, format="PNG")
+    labels = words(buffer.getvalue())
+    for host, certificate in zip(labels, labels[1:]):
+        if (host["text"].lower(), certificate["text"].lower()) != ("host", "certificate"):
+            continue
+        if any(host[key] != certificate[key] for key in ("block_num", "par_num", "line_num")):
+            continue
+        x, y = word_center(certificate)
+        return left + round(x / scale), top + round(y / scale)
+    return None
+
+
 def approval_visible(png):
     """Read the persistent toast above the dock."""
     image = Image.open(io.BytesIO(png))
@@ -533,7 +553,8 @@ def main(apk):
     time.sleep(1.5)
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     time.sleep(1.5)
-    final_words = words(screenshot("second"))
+    final_png = screenshot("second")
+    final_words = words(final_png)
     text = " ".join(row["text"] for row in final_words).lower()
     if "host" not in text or "example" not in text:
         raise AssertionError(f"first field lost its text: {text!r}")
@@ -545,12 +566,10 @@ def main(apk):
     # notice without sending a network request. The form must remain usable.
     # Give the certificate editor a long draft so the scroll check has room
     # to move even when the compact form fits almost entirely on screen.
-    certificate = next((word for word in final_words
-                        if word["text"].lower() == "certificate"), None)
+    certificate = host_certificate_button(final_png)
     if certificate is None:
         raise AssertionError("host certificate section not found")
-    x, y = word_center(certificate)
-    adb("shell", "input", "tap", str(x), str(y))
+    adb("shell", "input", "tap", *map(str, certificate))
     for _ in range(5):
         time.sleep(0.5)
         pem = next((word for word in words(screenshot("find-certificate-editor"))
