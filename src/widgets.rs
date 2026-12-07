@@ -779,8 +779,8 @@ pub fn extension_label(name: &str) -> String {
 }
 
 const BOTTOM_NAV_HEIGHT: f32 = 56.;
-const BOTTOM_NAV_TOP_GAP: f32 = 8.;
-pub const BOTTOM_NAV_SPACE: f32 = BOTTOM_NAV_TOP_GAP + BOTTOM_NAV_HEIGHT + 10.;
+const BOTTOM_NAV_INSET: f32 = 10.;
+pub const BOTTOM_NAV_CLEARANCE: f32 = BOTTOM_NAV_HEIGHT + BOTTOM_NAV_INSET + 8.;
 
 #[derive(Clone, Copy)]
 pub enum NavIcon {
@@ -867,49 +867,61 @@ impl NavIcon {
     }
 }
 
-pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Option<usize> {
-    let height = BOTTOM_NAV_HEIGHT;
-    // Reserve space above the card so the chat composer, discovery and notices
-    // can sit above it without covering any of its hit targets.
-    ui.add_space(BOTTOM_NAV_TOP_GAP);
-    let (slot, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), height),
-        egui::Sense::hover(),
+pub fn bottom_nav(
+    ctx: &egui::Context,
+    safe: egui::Rect,
+    items: &[(NavIcon, bool, bool); 4],
+) -> Option<usize> {
+    let height = BOTTOM_NAV_HEIGHT.min(safe.height() - BOTTOM_NAV_INSET);
+    if height <= 0. || safe.width() <= 0. {
+        return None;
+    }
+    let min_width = 48. * items.len() as f32;
+    let max_width = 70. * items.len() as f32;
+    let width = (safe.width() - 24.)
+        .clamp(min_width, max_width)
+        .min(safe.width());
+    let size = egui::vec2(width, height);
+    let bar = egui::Rect::from_min_size(
+        egui::pos2(
+            safe.center().x - size.x / 2.,
+            safe.bottom() - BOTTOM_NAV_INSET - height,
+        ),
+        size,
     );
+    egui::Area::new(egui::Id::new("floating-navigation"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(bar.min)
+        .default_size(size)
+        // Clip the hit region too, even during an IME or window resize.
+        .constrain_to(bar)
+        .constrain(false)
+        .sense(egui::Sense::hover())
+        .fade_in(false)
+        .show(ctx, |ui| {
+            ui.set_clip_rect(bar);
+            ui.set_min_size(size);
+            paint_bottom_nav(ui, bar, items)
+        })
+        .inner
+}
 
-    let tabs = items.len() as f32;
-    let minimum = 48. * tabs;
-    let available = (slot.width() - 16.).max(minimum).min(slot.width());
-    let inset = ((available - minimum) / 2.).clamp(0., 4.);
-    let tab_width = ((available - 2. * inset) / tabs).min(70.);
-    let bar_width = tab_width * tabs + 2. * inset;
-    let bar = egui::Rect::from_center_size(slot.center(), egui::vec2(bar_width, height));
+fn paint_bottom_nav(
+    ui: &mut egui::Ui,
+    bar: egui::Rect,
+    items: &[(NavIcon, bool, bool); 4],
+) -> Option<usize> {
+    let tab_width = bar.width() / items.len() as f32;
     let painter = ui.painter();
-    let radius = egui::CornerRadius::same((BOTTOM_NAV_HEIGHT / 2.) as u8);
-    let shadow = egui::epaint::Shadow {
-        offset: [0, 4],
-        blur: 12,
-        spread: 0,
-        color: Color32::from_black_alpha(128),
-    };
-    painter.add(shadow.as_shape(bar, radius));
-    painter.rect(
-        bar,
-        radius,
-        SURFACE,
-        (1., OUTLINE),
-        egui::StrokeKind::Inside,
-    );
-
     let highlight = painter.add(egui::Shape::Noop);
     let tab_rect = |index: f32| {
         egui::Rect::from_min_size(
-            egui::pos2(bar.left() + inset + index * tab_width, bar.top()),
-            egui::vec2(tab_width, height),
+            egui::pos2(bar.left() + index * tab_width, bar.top()),
+            egui::vec2(tab_width, bar.height()),
         )
     };
     let highlight_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(2., 4.));
-    let tab_radius = 24.;
+    let tab_radius = (bar.height() / 2. - 4.).max(0.) as u8;
     let widest_label = items.iter().fold(0_f32, |width, &(icon, _, _)| {
         let galley = painter.layout_no_wrap(
             icon.label().to_owned(),
@@ -927,7 +939,7 @@ pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Opti
         let inner = highlight_rect(cell);
         let response = ui.interact(cell, ui.id().with(("tabs", index)), egui::Sense::click());
         nav_widget_info(&response, icon, active, badge);
-        if !active && response.hovered() && !response.clicked() {
+        if !cfg!(target_os = "android") && !active && response.hovered() && !response.clicked() {
             painter.rect_filled(inner, tab_radius, HOVER);
         }
         if response.has_focus() {
@@ -958,7 +970,7 @@ pub fn bottom_nav(ui: &mut egui::Ui, items: &[(NavIcon, bool, bool); 4]) -> Opti
         }
     }
     if let Some(selected) = clicked.or_else(|| items.iter().position(|&(_, active, _)| active)) {
-        // Interpolate the tab index so resizing keeps the highlight inside the card.
+        // Animate in tab units so the highlight stays aligned when the viewport resizes.
         let duration = if crate::motion::enabled() {
             crate::motion::SECONDS as f32
         } else {

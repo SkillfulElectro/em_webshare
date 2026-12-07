@@ -55,36 +55,43 @@ def word_center(word):
             int(word["top"]) + int(word["height"]) // 2)
 
 
-def dock_buttons(png):
-    """Locate the floating navigation card and all four tabs, including About."""
+def dock_buttons(png, active=0, *, keyboard=False):
+    """Locate the four floating tabs from the single selected pill."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width, height = image.size
-    surface = (25, 34, 38)  # SURFACE in web/theme.css
+    pixels = image.load()
     selected = (37, 69, 55)
     rows = []
-    for y in range(height - 1, int(height * 0.86), -1):
-        span = [x for x in range(width) if image.getpixel((x, y)) == surface]
-        if span and span[-1] - span[0] >= 128:
+    cutoff = int(height * (0.36 if keyboard else 0.84))
+    for y in range(height - 1, cutoff, -1):
+        span = [x for x in range(width) if pixels[x, y] == selected]
+        if len(span) >= 10:
             rows.append((y, span[0], span[-1]))
         elif rows:
             break
     if len(rows) < 8:
-        raise AssertionError("floating tab card not found at the bottom of the screen")
+        raise AssertionError("selected floating tab not found")
     _, left, right = max(rows, key=lambda row: row[2] - row[1])
-    if left < 4 or right > width - 5 or abs(left + right - width + 1) > 6:
-        raise AssertionError("expected a centered, inset card")
     center_y = (rows[0][0] + rows[-1][0]) // 2
-    tab_width = (right - left) / 4
-    centers = [round(left + (index + 0.5) * tab_width) for index in range(4)]
-    if sum(image.getpixel((x, center_y)) == selected
-           for x in range(left, round(left + tab_width))) < 12:
-        raise AssertionError("Files is missing its selected highlight")
+    scale = (rows[0][0] - rows[-1][0] + 1) / 48  # 56pt cell with 4pt vertical insets
+    tab_width = right - left + 1 + 4 * scale  # 2pt inset at each edge of the pill
+    active_x = (left + right) / 2
+    if abs(active_x + (1.5 - active) * tab_width - (width - 1) / 2) > 6 * scale:
+        raise AssertionError("expected a centered row with only the active tab highlighted")
+    centers = [round(active_x + (index - active) * tab_width) for index in range(4)]
+    icon_radius = round(11 * scale)
     for center_x in centers:
         # The icons are light strokes above the label baselines.
-        if sum(min(image.getpixel((x, y))) >= 110
-               for x in range(center_x - 12, center_x + 13)
-               for y in range(center_y - 17, center_y - 3)) < 8:
+        if sum(min(pixels[x, y]) >= 110
+               for x in range(max(0, center_x - icon_radius), min(width, center_x + icon_radius + 1))
+               for y in range(center_y - round(17 * scale), center_y - round(3 * scale))) < 8:
             raise AssertionError(f"missing tab icon near x={center_x}")
+    if active == 1:
+        # On Chat this strip is clear of the separately pinned composer. The
+        # gaps between tabs must show the canvas, without a tray or shadow.
+        canvas = (16, 22, 25)
+        if any(pixels[(a + b) // 2, center_y] != canvas for a, b in zip(centers, centers[1:])):
+            raise AssertionError("a navigation background is visible between the floating tabs")
     return [(x, center_y) for x in centers]
 
 
@@ -289,8 +296,12 @@ def check_chat_keyboard(chat_tab, connect_tab):
         adb("shell", "input", "text", message)
         for _ in range(5):
             time.sleep(0.5)
-            point = chat_send_button(screenshot("chat-draft"))
+            png = screenshot("chat-draft")
+            point = chat_send_button(png)
             if point is not None:
+                _, chat_with_keyboard, _, _ = dock_buttons(png, active=1, keyboard=True)
+                if not point[1] < chat_with_keyboard[1] < chat_tab[1]:
+                    raise AssertionError("tabs must move above the keyboard and below the composer")
                 adb("shell", "input", "tap", *map(str, point))
                 break
         else:
@@ -310,6 +321,7 @@ def check_chat_keyboard(chat_tab, connect_tab):
         crop.save(buffer, format="PNG")
         labels = {word["text"].lower() for word in words(buffer.getvalue())}
         if {"hello", "again"} <= labels:
+            dock_buttons(png, active=1)
             break
     else:
         raise AssertionError("both messages should arrive without reopening the keyboard")

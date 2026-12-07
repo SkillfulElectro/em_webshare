@@ -717,7 +717,7 @@ impl Dashboard {
         }
     }
 
-    fn page(&mut self, ui: &mut egui::Ui, tab: usize, narrow: bool) {
+    fn page(&mut self, ui: &mut egui::Ui, tab: usize, narrow: bool, bottom_padding: f32) {
         // Fade paint only; widgets and artwork start in place.
         let now = ui.input(|input| input.time);
         if tab != self.tab_seen {
@@ -745,11 +745,14 @@ impl Dashboard {
         }
         widgets::form_scroll_area()
             .id_salt(("page", tab))
-            .show(ui, |ui| match tab {
-                0 => self.files_workspace(ui),
-                2 => self.peer.show(ui, &self.runtime, &self.docs.room),
-                3 => self.about_workspace(ui),
-                _ => (),
+            .show(ui, |ui| {
+                match tab {
+                    0 => self.files_workspace(ui),
+                    2 => self.peer.show(ui, &self.runtime, &self.docs.room),
+                    3 => self.about_workspace(ui),
+                    _ => (),
+                }
+                ui.add_space(bottom_padding);
             });
     }
 }
@@ -830,30 +833,14 @@ impl eframe::App for Dashboard {
         let update_was_open = self.update_open;
         let mut content_bottom = safe.bottom();
         let update_available = self.updates.available.is_some();
-        let navigation = |ui: &mut egui::Ui, tab: &mut usize, vertical: bool| {
+        let nav_items = |tab: usize| {
             use widgets::NavIcon;
-            let items = [
-                (NavIcon::Files, *tab == 0, false),
-                (NavIcon::Chat, *tab == 1, false),
-                (NavIcon::Connect, *tab == 2, false),
-                (NavIcon::About, *tab == 3, update_available),
-            ];
-            let clicked = if vertical {
-                ui.spacing_mut().item_spacing.y = 4.;
-                let mut clicked = None;
-                let width = ui.available_width();
-                for (index, &(icon, selected, badge)) in items.iter().enumerate() {
-                    if widgets::nav_item(ui, icon, selected, badge, width) {
-                        clicked = Some(index);
-                    }
-                }
-                clicked
-            } else {
-                widgets::bottom_nav(ui, &items)
-            };
-            if let Some(index) = clicked {
-                *tab = index;
-            }
+            [
+                (NavIcon::Files, tab == 0, false),
+                (NavIcon::Chat, tab == 1, false),
+                (NavIcon::Connect, tab == 2, false),
+                (NavIcon::About, tab == 3, update_available),
+            ]
         };
         #[cfg(not(target_os = "android"))]
         egui::TopBottomPanel::top("title-bar")
@@ -877,26 +864,47 @@ impl eframe::App for Dashboard {
                             .show_inside(ui, |ui| {
                                 ui.add_space(8.);
                                 ui.vertical(|ui| {
-                                    navigation(ui, &mut self.tab, true);
+                                    ui.spacing_mut().item_spacing.y = 4.;
+                                    let width = ui.available_width();
+                                    for (index, (icon, selected, badge)) in
+                                        nav_items(self.tab).into_iter().enumerate()
+                                    {
+                                        if widgets::nav_item(ui, icon, selected, badge, width) {
+                                            self.tab = index;
+                                        }
+                                    }
                                 });
                             });
                     }
+                    let current_tab = self.tab;
+                    let clearance = if narrow {
+                        widgets::BOTTOM_NAV_CLEARANCE
+                    } else {
+                        0.
+                    };
+                    let pinned_controls = matches!(current_tab, 1 | 2);
+                    // Keep the composer and discovery controls clear of the overlay.
+                    // Scroll-only pages instead extend behind it, with space at the
+                    // end of the list to scroll the last item above the tabs.
+                    let mut workspace = ui.available_rect_before_wrap();
+                    if pinned_controls {
+                        workspace.max.y = (workspace.bottom() - clearance).max(workspace.top());
+                    }
+                    let mut workspace_ui = ui.new_child(egui::UiBuilder::new().max_rect(workspace));
                     egui::CentralPanel::default()
                         .frame(egui::Frame::NONE)
-                        .show_inside(ui, |ui| {
-                            if narrow {
-                                egui::TopBottomPanel::bottom("navigation")
-                                    .exact_height(widgets::BOTTOM_NAV_SPACE)
-                                    .frame(egui::Frame::NONE)
-                                    .show_inside(ui, |ui| navigation(ui, &mut self.tab, false));
-                            }
-                            let current_tab = self.tab;
+                        .show_inside(&mut workspace_ui, |ui| {
                             if current_tab == 2 {
                                 egui::TopBottomPanel::bottom("nearby-peers")
                                     .exact_height(42.)
+                                    .show_separator_line(!narrow)
                                     .frame(
                                         egui::Frame::NONE
-                                            .fill(widgets::SURFACE)
+                                            .fill(if narrow {
+                                                egui::Color32::TRANSPARENT
+                                            } else {
+                                                widgets::SURFACE
+                                            })
                                             .inner_margin(egui::Margin::symmetric(12, 0)),
                                     )
                                     .show_inside(ui, |ui| self.peer.show_nearby(ui));
@@ -905,9 +913,14 @@ impl eframe::App for Dashboard {
                                 let height = (ui.available_height() * 0.26).clamp(52., 76.);
                                 egui::TopBottomPanel::bottom("chat-composer")
                                     .exact_height(height + 16.)
+                                    .show_separator_line(!narrow)
                                     .frame(
                                         egui::Frame::NONE
-                                            .fill(widgets::SURFACE)
+                                            .fill(if narrow {
+                                                egui::Color32::TRANSPARENT
+                                            } else {
+                                                widgets::SURFACE
+                                            })
                                             .inner_margin(egui::Margin::symmetric(14, 8)),
                                     )
                                     .show_inside(ui, |ui| {
@@ -917,12 +930,19 @@ impl eframe::App for Dashboard {
                             egui::CentralPanel::default()
                                 .frame(egui::Frame::NONE.inner_margin(if narrow { 12 } else { 22 }))
                                 .show_inside(ui, |ui| {
-                                    content_bottom = ui.max_rect().bottom();
-                                    self.page(ui, current_tab, narrow);
+                                    let bottom_padding =
+                                        if pinned_controls { 0. } else { clearance };
+                                    content_bottom = ui.max_rect().bottom() - bottom_padding;
+                                    self.page(ui, current_tab, narrow, bottom_padding);
                                 });
                         });
                 });
             });
+        if narrow && !self.update_open {
+            if let Some(index) = widgets::bottom_nav(ctx, safe, &nav_items(self.tab)) {
+                self.tab = index;
+            }
+        }
         if previous_tab != self.tab {
             if let Some(id) = ctx.memory(|memory| memory.focused()) {
                 ctx.memory_mut(|memory| memory.surrender_focus(id));
