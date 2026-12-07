@@ -354,23 +354,31 @@ pub fn disclosure<R>(
     if response.hovered() {
         painter.rect_filled(rect, 8, RAISED);
     }
-    let galley = painter.layout_no_wrap(label.into(), FontId::proportional(13.), INK);
     let icon_inset = if icon.is_some() { 27. } else { 0. };
-    let start = if centered {
-        rect.center().x - (galley.size().x + icon_inset) / 2.
+    let chevron_gutter = chevron_inset + 9.;
+    let font = FontId::proportional(13.);
+    let label_width = if centered {
+        rect.width() - 2. * chevron_gutter.max(icon_inset + 8.)
     } else {
-        rect.left()
+        rect.width() - chevron_gutter - icon_inset
     };
-    if let Some(icon) = icon {
+    let label = widgets::elide_with_font(&painter, label, &font, label_width.max(0.));
+    let galley = painter.layout_no_wrap(label, font, INK);
+    let text_x = if centered {
+        rect.center().x - galley.size().x / 2.
+    } else {
+        rect.left() + icon_inset
+    };
+    if let Some(icon) = icon.filter(|_| !galley.is_empty()) {
         icon.paint(
             &painter,
-            egui::pos2(start + 9., rect.center().y),
+            egui::pos2(text_x - icon_inset + 9., rect.center().y),
             19.,
             PRIMARY,
         );
     }
     painter.galley(
-        egui::pos2(start + icon_inset, rect.center().y - galley.size().y / 2.),
+        egui::pos2(text_x, rect.center().y - galley.size().y / 2.),
         galley,
         INK,
     );
@@ -423,13 +431,19 @@ pub fn rule(ui: &mut egui::Ui) {
         .hline(rect.x_range(), rect.center().y, Stroke::new(1.0_f32, LINE));
 }
 
+pub enum ActionStyle {
+    Primary,
+    CenteredPrimary,
+    Secondary,
+}
+
 pub fn action(
     ui: &mut egui::Ui,
     label: &str,
     icon: Glyph,
     width: f32,
     height: f32,
-    prominent: bool,
+    style: ActionStyle,
     enabled: bool,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(
@@ -443,6 +457,7 @@ pub fn action(
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled && ui.is_enabled(), label)
     });
+    let prominent = !matches!(style, ActionStyle::Secondary);
     let (fill, text, outline) = if prominent {
         (
             if response.is_pointer_button_down_on() {
@@ -476,7 +491,13 @@ pub fn action(
     } else {
         rect.left() + 19.
     };
-    let text_x = rect.left() + if prominent { 18. } else { 40. };
+    let (text_x, align, label_width) = match style {
+        ActionStyle::CenteredPrimary => {
+            (rect.center().x, Align2::CENTER_CENTER, rect.width() - 92.)
+        }
+        ActionStyle::Primary => (rect.left() + 18., Align2::LEFT_CENTER, rect.width() - 64.),
+        ActionStyle::Secondary => (rect.left() + 40., Align2::LEFT_CENTER, rect.width() - 48.),
+    };
     icon.paint(
         &painter,
         egui::pos2(icon_x, rect.center().y),
@@ -490,13 +511,8 @@ pub fn action(
     };
     painter.text(
         egui::pos2(text_x, rect.center().y),
-        Align2::LEFT_CENTER,
-        widgets::elide_with_font(
-            &painter,
-            label,
-            &font,
-            (rect.right() - text_x - if prominent { 46. } else { 8. }).max(0.),
-        ),
+        align,
+        widgets::elide_with_font(&painter, label, &font, label_width.max(0.)),
         font,
         text,
     );

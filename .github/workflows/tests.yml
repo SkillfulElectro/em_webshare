@@ -151,8 +151,8 @@ jobs:
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio
             -no-boot-anim -camera-back none -camera-front none
           script: /usr/bin/python3 .github/scripts/android-keyboard-smoke.py "$RUNNER_TEMP/emwebshare.apk"
-      - name: Upload screen state on failure
-        if: ${{ matrix.android && failure() }}
+      - name: Upload Android smoke screenshots and diagnostics
+        if: ${{ matrix.android && !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: keyboard-smoke-logs

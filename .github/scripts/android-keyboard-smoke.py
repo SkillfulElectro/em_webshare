@@ -146,16 +146,16 @@ def check_about(width, height, about_button):
 
 
 def connect_button(png):
-    """Find the green primary button in the lower-left of the Connect form.
+    """Find the green primary button at the bottom of the Connect form.
     Require a button-sized fill so a clipped edge or navigation accent does
     not count. Sparse OCR can skip both the button and the switch above it."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width, height = image.size
     tabs = dock_buttons(png, active=2)
-    x = width // 2
+    x = round(width * .68)
     candidates = []
     for y in range(int(height * 0.18), tabs[2][1] - int(width * 0.09)):
-        # Sample to the right of the label and left of the arrow.
+        # Sample between the centered label and the trailing arrow.
         green_pixels = 0
         for column in range(x - 12, x + 13):
             green_pixels += image.getpixel((column, y)) in SIGNAL_PRIMARY
@@ -586,9 +586,13 @@ def main(apk):
     else:
         raise AssertionError("Connect action could not be found above the navigation")
 
-    def password_top(rows):
-        return next((int(word["top"]) for word in rows
-                     if word["text"].lower().rstrip(":.") == "password"), None)
+    def form_positions(png):
+        # Password can be above the viewport when Connect and the certificate
+        # draft are visible. Track the fixture and section headings instead.
+        return {word["text"].lower(): int(word["top"]) for word in words(png)
+                if word["text"].lower() in {"scrollfixture", "saved", "nearby"}
+                and int(word["left"]) < width * .18
+                and int(word["height"]) >= width * .025}
 
     for _ in range(5):
         before_scroll = screenshot("toast-before-scroll")
@@ -597,18 +601,28 @@ def main(apk):
         time.sleep(0.5)
     else:
         raise AssertionError("plain HTTP approval notice was not visible")
-    # Return to the address field if finding Connect scrolled it out of view.
-    adb("shell", "input", "swipe", scroll_x, str(int(height * 0.30)),
-        scroll_x, str(int(height * 0.70)), "450")
-    time.sleep(0.7)
-    after_scroll = screenshot("toast-after-scroll")
-    if not approval_visible(after_scroll):
-        raise AssertionError("scrolling the form should leave the approval toast visible")
-    before_y, after_y = password_top(words(before_scroll)), password_top(words(after_scroll))
-    if after_y is None or (before_y is not None and after_y <= before_y + 10):
-        raise AssertionError(f"form did not scroll while the toast was visible: {before_y} -> {after_y}")
+    before = form_positions(before_scroll)
+    for start, end in ((.32, .54), (.54, .32)):
+        adb("shell", "input", "swipe", scroll_x, str(round(height * start)),
+            scroll_x, str(round(height * end)), "450")
+        time.sleep(0.7)
+        after_scroll = screenshot("toast-after-scroll")
+        if not approval_visible(after_scroll):
+            raise AssertionError("scrolling the form should leave the approval toast visible")
+        after = form_positions(after_scroll)
+        if any(abs(after[label] - before[label]) > 10 for label in before.keys() & after.keys()):
+            break
+    else:
+        raise AssertionError(f"form did not scroll while the toast was visible: {before} -> {after}")
     print("form scrolls while the approval toast is visible", flush=True)
-    tap_address()
+    for _ in range(5):
+        if tap_room_field("address", tries=1):
+            break
+        adb("shell", "input", "swipe", scroll_x, str(round(height * .25)),
+            scroll_x, str(round(height * .69)), "650")
+        time.sleep(0.7)
+    else:
+        raise AssertionError("could not scroll back to the address field while the toast was visible")
     wait_for(lambda s: editing_room_field(s, "address"),
              "keyboard opens while a notice is visible")
     print("Android 12 keyboard and focus checks passed", flush=True)

@@ -808,6 +808,7 @@ impl Connection {
                     "peer-ca",
                     egui::TextEdit::multiline(&mut self.ca)
                         .desired_width(ui.available_width())
+                        .margin(egui::Margin::symmetric(12, 8))
                         .hint_text("Public CA certificate (PEM)"),
                 )
                 .changed()
@@ -853,7 +854,7 @@ impl Connection {
                     Glyph::Arrow,
                     ui.available_width(),
                     48.,
-                    true,
+                    signal::ActionStyle::CenteredPrimary,
                     true,
                 )
                 .clicked())

@@ -264,9 +264,6 @@ impl Dashboard {
                         if ui.button("Copy address").clicked() {
                             self.notice = copy_text(ui, url);
                         }
-                        if ui.button("Open in browser").clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        }
                     })
                 });
             }
@@ -487,7 +484,7 @@ impl Dashboard {
             Glyph::Arrow,
             ui.available_width(),
             45.,
-            true,
+            signal::ActionStyle::Primary,
             true,
         )
         .clicked()
@@ -644,7 +641,7 @@ impl Dashboard {
                 Glyph::Plus,
                 if wide { 113. } else { half },
                 height,
-                false,
+                signal::ActionStyle::Secondary,
                 true,
             )
             .clicked()
@@ -657,7 +654,7 @@ impl Dashboard {
                 Glyph::Folder,
                 if wide { 124. } else { half },
                 height,
-                false,
+                signal::ActionStyle::Secondary,
                 true,
             )
             .on_hover_text("Share files in this folder and its subfolders")
@@ -893,7 +890,7 @@ impl Dashboard {
                     Glyph::Arrow,
                     ui.available_width(),
                     48.,
-                    true,
+                    signal::ActionStyle::Primary,
                     !self.updates.checking() && option_env!("EMWS_REPOSITORY").is_some(),
                 )
                 .clicked()
