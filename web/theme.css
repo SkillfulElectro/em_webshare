@@ -1,4 +1,4 @@
-/* Shared with egui by build.rs. Keep each role as one opaque sRGB color. */
+/* Color roles for browser rooms. */
 :root {
     --canvas: #101619;
     --surface: #192226;

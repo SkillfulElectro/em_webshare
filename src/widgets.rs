@@ -1,13 +1,15 @@
 use crate::share::Message;
 use eframe::egui::{self, Color32, RichText};
 
-include!(concat!(env!("OUT_DIR"), "/palette.rs"));
+pub use crate::signal::palette::*;
 
 pub fn theme(ctx: &egui::Context) {
+    crate::signal::install_fonts(ctx);
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = CANVAS;
     visuals.window_fill = SURFACE;
-    visuals.extreme_bg_color = CANVAS;
+    visuals.extreme_bg_color = crate::signal::FIELD;
+    visuals.override_text_color = Some(INK);
     visuals.faint_bg_color = RAISED;
     visuals.code_bg_color = RAISED;
     visuals.hyperlink_color = FOCUS;
@@ -47,8 +49,7 @@ pub fn theme(ctx: &egui::Context) {
                 .text_styles
                 .insert(role, egui::FontId::proportional(size));
         }
-        // Scroll bars stay visible so it is clear where a screen can scroll.
-        style.spacing.scroll = egui::style::ScrollStyle::solid();
+        style.spacing.scroll = egui::style::ScrollStyle::floating();
     });
 }
 
@@ -58,13 +59,9 @@ pub fn text_field(
     field: egui::TextEdit<'_>,
     _password: bool,
 ) -> egui::Response {
-    let height = if ui.spacing().interact_size.y >= 44. {
-        44.
-    } else {
-        38.
-    };
+    let height = ui.spacing().interact_size.y;
     let field = field
-        .margin(egui::Margin::symmetric(9, 5))
+        .margin(egui::Margin::symmetric(13, 5))
         .min_size(egui::vec2(0., height))
         .vertical_align(egui::Align::Center);
     text_field_with_mode(ui, id, field, _password, false)
@@ -91,11 +88,13 @@ fn keep_chat_keyboard_id() -> egui::Id {
 }
 
 #[cfg(target_os = "android")]
-const REVEAL_KEYBOARD_FIELD: egui::Id = egui::Id::NULL;
+fn reveal_keyboard_field_id() -> egui::Id {
+    egui::Id::new("reveal-keyboard-field")
+}
 
 #[cfg(target_os = "android")]
 pub fn set_keyboard_viewport_shrinking(ctx: &egui::Context, shrinking: bool) {
-    ctx.data_mut(|data| data.insert_temp(REVEAL_KEYBOARD_FIELD, shrinking));
+    ctx.data_mut(|data| data.insert_temp(reveal_keyboard_field_id(), shrinking));
 }
 
 /// Puts a field back so the next handoff still sees it.
@@ -248,7 +247,7 @@ fn text_field_with_mode(
         #[cfg(target_os = "android")]
         if response.enabled() {
             let shrinking = ui.ctx().data(|data| {
-                data.get_temp::<bool>(REVEAL_KEYBOARD_FIELD)
+                data.get_temp::<bool>(reveal_keyboard_field_id())
                     .unwrap_or(false)
             });
             if (shrinking || response.gained_focus()) && ui.memory(|memory| memory.has_focus(id)) {
@@ -286,7 +285,8 @@ pub fn field_corners(ui: &mut egui::Ui) {
         &mut widgets.open,
         &mut widgets.noninteractive,
     ] {
-        state.corner_radius = egui::CornerRadius::same(8);
+        state.corner_radius = egui::CornerRadius::same(10);
+        state.expansion = 0.;
     }
 }
 
@@ -302,11 +302,8 @@ pub fn form_scroll_area() -> egui::ScrollArea {
     // Page content must be where it belongs on the very first frame: a
     // campaign, artwork or status line that changes size must not make the
     // page glide or jump. `animated` only affects programmatic offsets, so
-    // touch momentum and wheel scrolling keep their kinetic feel. Reserve the
-    // scrollbar gutter even on short pages, so content never slides sideways.
-    egui::ScrollArea::vertical()
-        .animated(false)
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+    // touch momentum and wheel scrolling keep their kinetic feel.
+    egui::ScrollArea::vertical().animated(false)
 }
 
 #[cfg(test)]
@@ -639,53 +636,48 @@ pub fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(SURFACE)
         .inner_margin(16)
-        .corner_radius(16)
+        .corner_radius(20)
         .stroke(egui::Stroke::new(1.0_f32, LINE))
 }
 
-pub fn panel(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui)) {
-    card().show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        body(ui);
-    });
-}
-
-#[cfg(not(target_os = "android"))]
-fn paint_logo(ui: &egui::Ui, rect: egui::Rect) {
-    let key = egui::Id::new("emwebshare-brand");
-    let logo = ui.data(|data| data.get_temp::<egui::TextureHandle>(key));
-    let logo = logo.unwrap_or_else(|| {
-        let image = eframe::icon_data::from_png_bytes(include_bytes!("../branding/emwebshare.png"))
-            .expect("bundled app logo is a PNG");
-        let logo = ui.ctx().load_texture(
-            "emwebshare-brand",
-            egui::ColorImage::from_rgba_unmultiplied(
-                [image.width as usize, image.height as usize],
-                &image.rgba,
-            ),
-            egui::TextureOptions::LINEAR,
-        );
-        ui.data_mut(|data| data.insert_temp(key, logo.clone()));
-        logo
-    });
-    ui.painter().image(
-        logo.id(),
+pub fn status_pill(
+    ui: &mut egui::Ui,
+    label: impl Into<String>,
+    color: Color32,
+    font_size: f32,
+    min_width: f32,
+) {
+    let font = egui::FontId::proportional(font_size);
+    let label = ui.painter().layout_no_wrap(label.into(), font, color);
+    let size = egui::vec2((label.size().x + 32.).max(min_width), 30.);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let active = color == PRIMARY;
+    let painter = ui.painter();
+    painter.rect(
         rect,
-        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-        Color32::WHITE,
+        15,
+        if active {
+            crate::signal::ROOM_PILL
+        } else {
+            crate::signal::SUBTLE
+        },
+        (
+            1.,
+            if active {
+                crate::signal::ROOM_PILL_OUTLINE
+            } else {
+                LINE
+            },
+        ),
+        egui::StrokeKind::Inside,
     );
-}
-
-pub fn status(ui: &mut egui::Ui, label: impl Into<String>, color: Color32) {
-    let label: String = label.into();
-    egui::Frame::new()
-        .fill(CANVAS)
-        .stroke(egui::Stroke::new(1.0_f32, LINE))
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(9, 4))
-        .show(ui, |ui| {
-            ui.label(RichText::new(label).small().strong().color(color));
-        });
+    painter.circle_filled(rect.left_center() + egui::vec2(13., 0.), 3., color);
+    painter.galley(
+        rect.left_center() + egui::vec2(23., -label.size().y / 2.),
+        label.clone(),
+        color,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label.text()));
 }
 
 pub fn empty_state(ui: &mut egui::Ui, title: &str, hint: &str) {
@@ -778,9 +770,9 @@ pub fn extension_label(name: &str) -> String {
     ext.to_ascii_uppercase()
 }
 
-const BOTTOM_NAV_HEIGHT: f32 = 56.;
-const BOTTOM_NAV_INSET: f32 = 10.;
-pub const BOTTOM_NAV_CLEARANCE: f32 = BOTTOM_NAV_HEIGHT + BOTTOM_NAV_INSET + 8.;
+const BOTTOM_NAV_HEIGHT: f32 = 68.;
+const BOTTOM_NAV_INSET: f32 = 16.;
+pub const BOTTOM_NAV_CLEARANCE: f32 = BOTTOM_NAV_HEIGHT + BOTTOM_NAV_INSET + 18.;
 
 #[derive(Clone, Copy)]
 pub enum NavIcon {
@@ -876,11 +868,7 @@ pub fn bottom_nav(
     if height <= 0. || safe.width() <= 0. {
         return None;
     }
-    let min_width = 48. * items.len() as f32;
-    let max_width = 70. * items.len() as f32;
-    let width = (safe.width() - 24.)
-        .clamp(min_width, max_width)
-        .min(safe.width());
+    let width = (safe.width() - 32.).clamp(1., 358.).min(safe.width());
     let size = egui::vec2(width, height);
     let bar = egui::Rect::from_min_size(
         egui::pos2(
@@ -899,6 +887,17 @@ pub fn bottom_nav(
         .sense(egui::Sense::hover())
         .fade_in(false)
         .show(ctx, |ui| {
+            let mut shadow = ui.painter().clone();
+            shadow.set_clip_rect(safe);
+            shadow.add(
+                egui::epaint::Shadow {
+                    offset: [0, 7],
+                    blur: 17,
+                    spread: 0,
+                    color: Color32::from_black_alpha(56),
+                }
+                .as_shape(bar, 34),
+            );
             ui.set_clip_rect(bar);
             ui.set_min_size(size);
             paint_bottom_nav(ui, bar, items)
@@ -911,27 +910,34 @@ fn paint_bottom_nav(
     bar: egui::Rect,
     items: &[(NavIcon, bool, bool); 4],
 ) -> Option<usize> {
-    let tab_width = bar.width() / items.len() as f32;
+    let tab_width = (bar.width() - 14.).max(1.) / items.len() as f32;
     let painter = ui.painter();
+    crate::signal::vertical_gradient(
+        painter,
+        bar,
+        34,
+        Color32::from_rgb(31, 47, 41),
+        Color32::from_rgb(22, 38, 32),
+    );
     let highlight = painter.add(egui::Shape::Noop);
     let tab_rect = |index: f32| {
         egui::Rect::from_min_size(
-            egui::pos2(bar.left() + index * tab_width, bar.top()),
+            egui::pos2(bar.left() + 7. + index * tab_width, bar.top()),
             egui::vec2(tab_width, bar.height()),
         )
     };
-    let highlight_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(2., 4.));
-    let tab_radius = (bar.height() / 2. - 4.).max(0.) as u8;
+    let highlight_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(0., 6.));
+    let tab_radius = (bar.height() / 2. - 6.).max(0.) as u8;
     let widest_label = items.iter().fold(0_f32, |width, &(icon, _, _)| {
         let galley = painter.layout_no_wrap(
             icon.label().to_owned(),
-            egui::FontId::proportional(13.),
+            egui::FontId::proportional(11.),
             INK,
         );
         width.max(galley.size().x)
     });
     // Use the same type size for every label, with visible space between tabs.
-    let font_size = 13. * ((tab_width - 10.) / widest_label.max(1.)).clamp(0.7, 1.);
+    let font_size = 11. * ((tab_width - 10.) / widest_label.max(1.)).clamp(0.7, 1.);
     let mut clicked = None;
     for (index, &(icon, active, badge)) in items.iter().enumerate() {
         let label = icon.label();
@@ -950,10 +956,14 @@ fn paint_bottom_nav(
                 egui::StrokeKind::Inside,
             );
         }
-        let icon_center = cell.center() - egui::vec2(0., 8.);
+        let icon_center = cell.center() - egui::vec2(0., 9.);
         let color = if active { PRIMARY } else { MUTED };
         let tab_painter = painter.with_clip_rect(cell);
-        icon.paint(&tab_painter, icon_center, color);
+        icon.paint(
+            &tab_painter,
+            icon_center,
+            if active { PRIMARY } else { INK },
+        );
         tab_painter.text(
             cell.center() + egui::vec2(0., 15.),
             egui::Align2::CENTER_CENTER,
@@ -1000,57 +1010,6 @@ fn nav_widget_info(response: &egui::Response, icon: NavIcon, selected: bool, bad
     });
 }
 
-pub fn nav_item(ui: &mut egui::Ui, icon: NavIcon, selected: bool, badge: bool, width: f32) -> bool {
-    let height = if cfg!(target_os = "android") {
-        48.
-    } else {
-        34.
-    };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-    nav_widget_info(&response, icon, selected, badge);
-    let painter = ui.painter();
-    if selected {
-        painter.rect_filled(rect, 9., SELECTED);
-        painter.rect_filled(
-            egui::Rect::from_min_size(
-                egui::pos2(rect.left() + 1., rect.top() + 9.),
-                egui::vec2(3., height - 18.),
-            ),
-            1.5,
-            PRIMARY,
-        );
-    } else if response.hovered() {
-        painter.rect_filled(rect, 9., HOVER);
-    }
-    let color = if selected { PRIMARY } else { MUTED };
-    icon.paint(
-        painter,
-        egui::pos2(rect.left() + 22., rect.center().y),
-        color,
-    );
-    painter.text(
-        egui::pos2(rect.left() + 42., rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        icon.label(),
-        egui::FontId::proportional(14.),
-        color,
-    );
-    if badge {
-        painter.circle_filled(egui::pos2(rect.right() - 12., rect.center().y), 3., PRIMARY);
-    }
-    if response.has_focus() {
-        painter.rect_stroke(
-            rect,
-            9.,
-            egui::Stroke::new(1.0_f32, FOCUS),
-            egui::StrokeKind::Inside,
-        );
-    }
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-}
-
 /// `fill` overrides the tile colour, so a primary action can stand out.
 fn icon_button_on(
     ui: &mut egui::Ui,
@@ -1083,11 +1042,17 @@ fn icon_button_on(
             ui.visuals().widgets.noninteractive.text_color(),
         ),
     };
-    ui.painter().rect_filled(rect, 8., tile);
+    let radius = if matches!(icon, Icon::Send) { 15. } else { 8. };
+    let (tile, color) = if matches!(icon, Icon::Send) && !enabled && fill.is_some() {
+        (PRIMARY, ON_PRIMARY)
+    } else {
+        (tile, color)
+    };
+    ui.painter().rect_filled(rect, radius, tile);
     if enabled && (response.hovered() || response.has_focus()) {
         ui.painter().rect_stroke(
             rect.shrink(1.),
-            8.,
+            radius,
             egui::Stroke::new(2.0_f32, if fill.is_some() { ON_PRIMARY } else { FOCUS }),
             egui::StrokeKind::Inside,
         );
@@ -1162,6 +1127,15 @@ pub fn paint_icon_button(
 /// use this to keep fixed geometry without hiding words under a neighbour.
 pub fn elide_text(painter: &egui::Painter, text: &str, size: f32, width: f32) -> String {
     let font = egui::FontId::proportional(size);
+    elide_with_font(painter, text, &font, width)
+}
+
+pub fn elide_with_font(
+    painter: &egui::Painter,
+    text: &str,
+    font: &egui::FontId,
+    width: f32,
+) -> String {
     let fits = |s: &str| {
         painter
             .layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE)
@@ -1171,6 +1145,9 @@ pub fn elide_text(painter: &egui::Painter, text: &str, size: f32, width: f32) ->
     };
     if fits(text) {
         return text.to_owned();
+    }
+    if !fits("…") {
+        return String::new();
     }
     let chars: Vec<char> = text.chars().collect();
     let mut low = 0;
@@ -1248,9 +1225,7 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Colo
             painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
         }
         Icon::Send => {
-            // An upward arrow in a circle, the familiar messenger send mark.
-            painter.circle_stroke(c, 11. * k, egui::Stroke::new(2.0_f32 * k, color));
-            let stroke = egui::Stroke::new(2.2_f32 * k, color);
+            let stroke = egui::Stroke::new(1.7_f32 * k, color);
             painter.add(egui::Shape::line(vec![v(0., 6.), v(0., -6.)], stroke));
             painter.add(egui::Shape::line(
                 vec![v(-5., -1.), v(0., -6.), v(5., -1.)],
@@ -1300,6 +1275,43 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
 
 pub fn setting_row(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     toggle(ui, on, label, true)
+}
+
+pub fn host_https(ui: &mut egui::Ui, on: &mut bool, compact: bool) -> egui::Response {
+    let width = if compact { 110. } else { ui.available_width() };
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(width, 30.), egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Checkbox,
+            ui.is_enabled(),
+            *on,
+            "Use HTTPS",
+        )
+    });
+    let left = rect.left_center();
+    crate::signal::Glyph::Shield.paint(ui.painter(), left + egui::vec2(9., 0.), 19., PRIMARY);
+    ui.painter().text(
+        left + egui::vec2(if compact { 24. } else { 28. }, 0.),
+        egui::Align2::LEFT_CENTER,
+        if compact { "HTTPS" } else { "Use HTTPS" },
+        egui::FontId::proportional(14.),
+        INK,
+    );
+    let center = rect.right_center() - egui::vec2(20., 0.);
+    let track = egui::Rect::from_center_size(center, egui::vec2(38., 22.));
+    ui.painter()
+        .rect_filled(track, 11., if *on { PRIMARY } else { OUTLINE });
+    ui.painter().circle_filled(
+        center + egui::vec2(if *on { 8. } else { -8. }, 0.),
+        8.,
+        ON_PRIMARY,
+    );
+    focus_ring(ui, &response, 10.);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, full_row: bool) -> egui::Response {
@@ -1375,53 +1387,218 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, full_row: bool) -> egui
     response
 }
 
-/// One chat message, drawn as a rounded bubble with the sender above the text.
-/// Tapping the bubble copies its text.
-fn bubble(ui: &mut egui::Ui, msg: &Message) -> bool {
-    let response = egui::Frame::new()
-        .fill(RAISED)
-        .stroke(egui::Stroke::new(1.0_f32, LINE))
-        .inner_margin(9)
-        .corner_radius(12)
-        .show(ui, |ui| {
-            // Fit the message to the available column, but never force a
-            // short bubble to grow into the row below it.
-            ui.set_max_width(ui.available_width().min(560.));
-            ui.horizontal_wrapped(|ui| {
-                let name = if msg.username.trim().is_empty() {
-                    "User"
-                } else {
-                    &msg.username
-                };
-                ui.add(
-                    egui::Label::new(RichText::new(name).strong().color(PRIMARY))
-                        .wrap()
-                        .selectable(false),
-                );
-                ui.add(
-                    egui::Label::new(RichText::new(&msg.time).small().color(MUTED))
-                        .selectable(false),
-                );
-            });
-            ui.add(egui::Label::new(&msg.message).wrap().selectable(false));
+fn message_date(msg: &Message) -> Option<time::OffsetDateTime> {
+    msg.sent_at
+        .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
+        .map(|date| {
+            let offset = time::UtcOffset::local_offset_at(date).unwrap_or(time::UtcOffset::UTC);
+            date.to_offset(offset)
         })
-        .response
-        .interact(egui::Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Copy message"));
-    focus_ring(ui, &response, 12.);
-    if response.hovered() {
-        ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::Copy);
-    }
-    response.clone().on_hover_text("Copy message");
-    if response.clicked() {
-        copy_text(ui, &msg.message);
-        return true;
-    }
-    false
 }
 
-pub fn conversation(ui: &mut egui::Ui, messages: &[Message], max_height: f32) -> bool {
+fn chat_day(ui: &mut egui::Ui, label: &str) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 19.), egui::Sense::hover());
+    let center = rect.center();
+    let painter = ui.painter();
+    if rect.width() > 120. {
+        let stroke = egui::Stroke::new(1., LINE);
+        painter.hline(rect.left()..=(center.x - 48.), center.y, stroke);
+        painter.hline((center.x + 48.)..=rect.right(), center.y, stroke);
+    }
+    painter.text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(10.),
+        MUTED,
+    );
+}
+
+fn sent_time(msg: &Message) -> String {
+    let clock = msg
+        .sent_at
+        .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
+        .and_then(|date| {
+            let local = date.to_offset(time::UtcOffset::local_offset_at(date).ok()?);
+            Some((local.hour(), local.minute()))
+        })
+        .or_else(|| {
+            let (hour, minute) = msg.time.split_once(':')?;
+            let (hour, minute) = (hour.parse::<u8>().ok()?, minute.parse::<u8>().ok()?);
+            (hour < 24 && minute < 60).then_some((hour, minute))
+        });
+    match clock {
+        Some((hour, minute)) => format!(
+            "Sent {}:{minute:02} {}",
+            (hour + 11) % 12 + 1,
+            if hour < 12 { "AM" } else { "PM" }
+        ),
+        None => format!("Sent {}", msg.time),
+    }
+}
+
+fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) -> bool {
+    use crate::signal::Glyph;
+    let font = egui::FontId::proportional(14.);
+    let compact = ui.available_width() < 500.;
+    let max_width = ui.available_width() * if compact { 0.82 } else { 0.55 };
+    let natural = ui
+        .painter()
+        .layout(msg.message.clone(), font, INK, (max_width - 28.).max(1.))
+        .size()
+        .x;
+    let extra_width = if compact { 52. } else { 94. };
+    let min_width = match (compact, outgoing) {
+        (true, true) => 254.,
+        (true, false) => 280.,
+        (false, true) => 286.,
+        (false, false) => 360.,
+    };
+    let width = (natural + extra_width).max(min_width).min(max_width);
+    let align = if outgoing {
+        egui::Align::Max
+    } else {
+        egui::Align::Min
+    };
+    ui.with_layout(egui::Layout::top_down(align), |ui| {
+        egui::Frame::new()
+            .fill(if outgoing {
+                Color32::from_rgb(43, 76, 60)
+            } else {
+                SURFACE
+            })
+            .stroke(egui::Stroke::new(
+                1.,
+                if outgoing {
+                    Color32::from_rgb(66, 106, 86)
+                } else {
+                    LINE
+                },
+            ))
+            .inner_margin(egui::Margin {
+                left: 13,
+                right: 13,
+                top: 12,
+                bottom: 2,
+            })
+            .corner_radius(if outgoing {
+                egui::CornerRadius {
+                    nw: 15,
+                    ne: 15,
+                    sw: 15,
+                    se: 4,
+                }
+            } else {
+                egui::CornerRadius {
+                    nw: 15,
+                    ne: 15,
+                    sw: 4,
+                    se: 15,
+                }
+            })
+            .show(ui, |ui| {
+                ui.set_width((width - 28.).max(1.));
+                ui.spacing_mut().item_spacing.y = 2.;
+                // The outer alignment places the bubble, not its contents.
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    crate::signal::row(ui, 19., |ui| {
+                        let start = ui.cursor().left();
+                        let name = if msg.username.trim().is_empty() {
+                            "User"
+                        } else {
+                            &msg.username
+                        };
+                        let timestamp = sent_time(msg);
+                        let time_width = ui
+                            .painter()
+                            .layout_no_wrap(
+                                timestamp.clone(),
+                                egui::FontId::proportional(11.),
+                                MUTED,
+                            )
+                            .size()
+                            .x;
+                        let name_width =
+                            (ui.available_width() - ui.spacing().item_spacing.x - time_width - 5.)
+                                .max(1.);
+                        let name_font = crate::signal::semibold(13.);
+                        let name = elide_with_font(
+                            ui.painter(),
+                            name.lines().next().unwrap_or("User"),
+                            &name_font,
+                            name_width,
+                        );
+                        ui.add(
+                            egui::Label::new(RichText::new(name).font(name_font).color(PRIMARY))
+                                .selectable(false),
+                        )
+                        .on_hover_text(&msg.username);
+                        let gap = start + 47. - ui.cursor().left();
+                        if gap > 0. && ui.available_width() >= time_width + gap {
+                            ui.add_space(gap);
+                        }
+                        ui.add(
+                            egui::Label::new(RichText::new(timestamp).size(11.).color(MUTED))
+                                .selectable(false),
+                        );
+                    });
+                    ui.add(
+                        egui::Label::new(RichText::new(&msg.message).size(14.))
+                            .wrap()
+                            .selectable(false),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        let (target, _) =
+                            ui.allocate_exact_size(egui::vec2(44., 35.), egui::Sense::hover());
+                        let response =
+                            icon_button_at(ui, target, "copy-message", "Copy message", true)
+                                .on_hover_cursor(egui::CursorIcon::Copy);
+                        let tile = egui::Rect::from_center_size(
+                            target.center() + egui::vec2(8., -2.),
+                            egui::Vec2::splat(28.),
+                        );
+                        ui.painter().rect(
+                            tile,
+                            8,
+                            if response.hovered() {
+                                HOVER
+                            } else {
+                                crate::signal::COPY_TILE
+                            },
+                            (1., crate::signal::COPY_OUTLINE),
+                            egui::StrokeKind::Inside,
+                        );
+                        Glyph::Copy.paint(ui.painter(), tile.center(), 17., PRIMARY);
+                        focus_ring(ui, &response, 8.);
+                        #[cfg(target_os = "android")]
+                        if response.clicked()
+                            || (response.is_pointer_button_down_on()
+                                && ui.input(|input| input.pointer.any_pressed()))
+                        {
+                            preserve_chat_keyboard(ui.ctx());
+                        }
+                        response.clicked() && copy_message(ui, &msg.message)
+                    })
+                    .inner
+                })
+                .inner
+            })
+            .inner
+    })
+    .inner
+}
+
+pub fn conversation(
+    ui: &mut egui::Ui,
+    messages: &[Message],
+    outgoing: &std::collections::BTreeSet<u64>,
+    max_height: f32,
+    show_dates: bool,
+) -> bool {
+    if max_height < 1. {
+        return false;
+    }
     egui::ScrollArea::vertical()
         .id_salt("conversation")
         .max_height(max_height)
@@ -1433,8 +1610,39 @@ pub fn conversation(ui: &mut egui::Ui, messages: &[Message], max_height: f32) ->
                 ui.weak("No messages yet.");
             }
             let mut copied = false;
+            ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = if ui.available_width() < 500. {
+                12.
+            } else {
+                20.
+            };
+            let today = show_dates.then(|| {
+                time::OffsetDateTime::now_local()
+                    .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
+                    .date()
+            });
+            let mut previous = None;
             for message in messages {
-                copied |= bubble(ui, message);
+                if let Some(today) = today {
+                    let date = message_date(message).map(|date| date.date());
+                    if let Some(date) = date.filter(|date| Some(*date) != previous) {
+                        let label = if date == today {
+                            "TODAY".into()
+                        } else {
+                            date.to_string()
+                        };
+                        let gap = ui.spacing().item_spacing.y;
+                        ui.spacing_mut().item_spacing.y = 10.;
+                        chat_day(ui, &label);
+                        ui.spacing_mut().item_spacing.y = gap;
+                    }
+                    previous = date;
+                }
+                copied |= ui
+                    .push_id(message.id, |ui| {
+                        bubble(ui, message, outgoing.contains(&message.id))
+                    })
+                    .inner;
             }
             copied
         })
@@ -1453,24 +1661,49 @@ pub fn focus_ring(ui: &egui::Ui, response: &egui::Response, radius: f32) {
     }
 }
 
-/// Put `text` on the clipboard on every platform.
-pub fn copy_text(_ui: &egui::Ui, text: &str) {
+#[cfg(target_os = "android")]
+fn preserve_chat_keyboard(ctx: &egui::Context) {
+    if let Some(field) =
+        crate::android_host::active_keyboard_field().filter(|field| field.multiline)
+    {
+        if let Some(response) = ctx
+            .read_response(field.id)
+            .filter(|response| response.enabled())
+        {
+            response.request_focus();
+            ctx.data_mut(|data| {
+                data.insert_temp(KEYBOARD_FIELD, Some((field, false)));
+                data.insert_temp(keep_chat_keyboard_id(), true);
+            });
+            ctx.request_repaint();
+        }
+    }
+}
+
+/// On Android the clipboard integration provides its own feedback.
+fn copy_message(_ui: &egui::Ui, text: &str) -> bool {
     #[cfg(target_os = "android")]
     {
-        let _ = crate::android_host::copy_text(text, false);
+        if let Err(error) = crate::android_host::copy_text(text, true) {
+            crate::android_host::report_notice(format!("Could not copy message: {error}"));
+        }
+        false
     }
     #[cfg(not(target_os = "android"))]
     {
         _ui.ctx().copy_text(text.to_owned());
+        true
     }
 }
 
 fn message_editor(ui: &mut egui::Ui, draft: &mut String, height: f32) -> (egui::Response, bool) {
     let edit = egui::TextEdit::multiline(draft)
+        .desired_rows(1)
+        .font(egui::FontId::proportional(14.))
         .min_size(egui::vec2(0., height))
         .margin(egui::Margin::ZERO)
         .desired_width(ui.available_width())
-        .hint_text("Message…")
+        .hint_text(RichText::new("Write a message…").color(MUTED))
         .frame(false);
     #[cfg(target_os = "android")]
     {
@@ -1590,23 +1823,71 @@ fn desktop_chat_enter_edits_or_sends_only_when_the_message_has_focus() {
 }
 
 pub fn display_name(ui: &mut egui::Ui, username: &mut String) -> bool {
-    ui.horizontal(|ui| {
-        let label = ui.label(RichText::new("Display name").small().color(MUTED));
-        let width = ui.available_width().min(290.);
-        let name = text_field_with_mode(
-            ui,
-            "chat-name",
-            egui::TextEdit::singleline(username)
-                .hint_text("User")
-                .margin(egui::Margin::symmetric(8, 5))
-                .min_size(egui::vec2(0., 34.))
-                .desired_width(width - 16.),
-            false,
-            false,
-        );
-        name.labelled_by(label.id).changed()
-    })
-    .inner
+    use crate::signal::Glyph;
+    card()
+        .inner_margin(egui::Margin::symmetric(9, 8))
+        .corner_radius(14)
+        .show(ui, |ui| {
+            crate::signal::row(ui, 36., |ui| {
+                let (badge, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(36.), egui::Sense::hover());
+                let initial = username.trim().chars().next().unwrap_or('U');
+                ui.painter().rect_filled(badge, 10, SELECTED);
+                ui.painter().text(
+                    badge.center(),
+                    egui::Align2::CENTER_CENTER,
+                    initial.to_uppercase().to_string(),
+                    egui::FontId::proportional(15.),
+                    PRIMARY,
+                );
+                let width = (ui.available_width() - ui.spacing().item_spacing.x - 36.).max(24.);
+                let result = ui
+                    .allocate_ui_with_layout(
+                        egui::vec2(width, 36.),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.;
+                            let label =
+                                ui.label(RichText::new("Display name").size(11.).color(MUTED));
+                            text_field_with_mode(
+                                ui,
+                                "chat-name",
+                                egui::TextEdit::singleline(username)
+                                    .hint_text("User")
+                                    .frame(false)
+                                    .margin(egui::Margin::ZERO)
+                                    .desired_width(width),
+                                false,
+                                false,
+                            )
+                            .labelled_by(label.id)
+                        },
+                    )
+                    .inner;
+                let (target, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(36.), egui::Sense::hover());
+                let edit =
+                    icon_button_at(ui, target, "edit-display-name", "Edit display name", true);
+                Glyph::Edit.paint(
+                    ui.painter(),
+                    target.center(),
+                    19.,
+                    if edit.hovered() { PRIMARY } else { MUTED },
+                );
+                focus_ring(ui, &edit, 8.);
+                if edit.clicked() {
+                    result.request_focus();
+                    #[cfg(any(target_os = "android", test))]
+                    {
+                        record_keyboard_field(&result, false, false);
+                        ui.data_mut(|data| data.insert_temp(keep_chat_keyboard_id(), true));
+                    }
+                }
+                result.changed()
+            })
+            .inner
+        })
+        .inner
 }
 
 pub fn composer(ui: &mut egui::Ui, draft: &mut String, ready: bool, message_height: f32) -> bool {
@@ -1614,7 +1895,7 @@ pub fn composer(ui: &mut egui::Ui, draft: &mut String, ready: bool, message_heig
         egui::vec2(ui.available_width(), message_height),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            ui.spacing_mut().interact_size = egui::vec2(48., 44.);
+            ui.spacing_mut().interact_size = egui::vec2(48., 48.);
             let width = (ui.available_width() - 48. - ui.spacing().item_spacing.x).max(44.);
             // Fixed viewport: a long draft scrolls inside the editor instead
             // of pushing the conversation, Send, or the dock offscreen.
@@ -1624,12 +1905,12 @@ pub fn composer(ui: &mut egui::Ui, draft: &mut String, ready: bool, message_heig
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         let mut frame = egui::Frame::new()
-                            .corner_radius(14)
-                            .fill(CANVAS)
-                            .inner_margin(egui::Margin::symmetric(9, 4))
+                            .corner_radius(18)
+                            .fill(crate::signal::CHAT_FIELD)
+                            .inner_margin(egui::Margin::symmetric(14, 14))
                             .stroke(egui::Stroke::new(1.0_f32, OUTLINE))
                             .begin(ui);
-                        let inner_height = message_height - 10.;
+                        let inner_height = (message_height - 30.).max(1.);
                         frame.content_ui.spacing_mut().scroll =
                             egui::style::ScrollStyle::floating();
                         let (field, enter) = egui::ScrollArea::vertical()
@@ -1676,48 +1957,75 @@ pub fn composer(ui: &mut egui::Ui, draft: &mut String, ready: bool, message_heig
 /// bar. Dragging it moves the window; the buttons on the right control it.
 #[cfg(not(target_os = "android"))]
 pub fn title_bar(ui: &mut egui::Ui) {
-    let height = 38.;
+    let height = 42.;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.;
-        let button_width = 46.;
-        let width = (ui.available_width() - button_width * 3.).max(0.);
+        let button_width = 44.;
+        let width = (ui.available_width() - button_width * 3. - 7.).max(0.);
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
-        ui.painter().rect_filled(rect, 0., SURFACE);
+        ui.painter().rect_filled(rect, 0., crate::signal::TITLE_BAR);
         if width >= 48. {
-            // Paint the logo without registering a hit target over the drag area.
-            paint_logo(
-                ui,
-                egui::Rect::from_center_size(
-                    egui::pos2(rect.left() + 24., rect.center().y),
-                    egui::Vec2::splat(24.),
-                ),
-            );
+            // Keep the drag area behind the mark.
+            let center = egui::pos2(rect.left() + 27., rect.center().y);
+            let tile = egui::Rect::from_center_size(center, egui::Vec2::splat(28.));
+            ui.painter().rect_filled(tile, 8, SELECTED);
+            crate::signal::Glyph::Link.paint(ui.painter(), center, 22., PRIMARY);
         }
         if response.dragged() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-        let button = |ui: &mut egui::Ui, label: &str, name: &str, cmd, hot| {
+        let button = |ui: &mut egui::Ui, name: &str, cmd, hot| {
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(button_width, height), egui::Sense::click());
-            ui.painter().rect_filled(rect, 0., SURFACE);
+            ui.painter().rect_filled(rect, 0., crate::signal::TITLE_BAR);
             if response.hovered() {
                 ui.painter()
                     .rect_filled(rect, 0., if hot { DANGER } else { HOVER });
             }
-            let color = if response.hovered() && hot {
-                ON_PRIMARY
-            } else {
-                MUTED
+            let color = match (hot, response.hovered()) {
+                (true, true) => ON_PRIMARY,
+                (true, false) => INK,
+                _ => MUTED,
             };
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                label,
-                egui::FontId::proportional(13.),
-                color,
-            );
+            let point = |x, y| rect.center() + egui::vec2(x, y);
+            let stroke = egui::Stroke::new(1.5, color);
+            let painter = ui.painter();
+            match name {
+                "Minimize" => {
+                    painter.line_segment([point(-4., 0.), point(4., 0.)], stroke);
+                }
+                "Close" => {
+                    painter.line_segment([point(-4., -4.), point(4., 4.)], stroke);
+                    painter.line_segment([point(-4., 4.), point(4., -4.)], stroke);
+                }
+                "Restore" => {
+                    painter.add(egui::Shape::line(
+                        vec![
+                            point(-2., -5.),
+                            point(5., -5.),
+                            point(5., 2.),
+                            point(3., 2.),
+                        ],
+                        stroke,
+                    ));
+                    painter.rect_stroke(
+                        egui::Rect::from_min_max(point(-5., -2.), point(2., 5.)),
+                        0,
+                        stroke,
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                _ => {
+                    painter.rect_stroke(
+                        egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(10.)),
+                        0,
+                        stroke,
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
             response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
             focus_ring(ui, &response, 0.);
@@ -1728,18 +2036,21 @@ pub fn title_bar(ui: &mut egui::Ui) {
         };
         button(
             ui,
-            "\u{2500}",
             "Minimize",
             egui::ViewportCommand::Minimized(true),
             false,
         );
         button(
             ui,
-            if maximized { "\u{2750}" } else { "\u{2610}" },
             if maximized { "Restore" } else { "Maximize" },
             egui::ViewportCommand::Maximized(!maximized),
             false,
         );
-        button(ui, "\u{2715}", "Close", egui::ViewportCommand::Close, true);
+        button(ui, "Close", egui::ViewportCommand::Close, true);
+        let (edge, _) = ui.allocate_exact_size(egui::vec2(7., height), egui::Sense::hover());
+        ui.painter().rect_filled(edge, 0., crate::signal::TITLE_BAR);
     });
+    let rect = ui.max_rect();
+    ui.painter()
+        .hline(rect.x_range(), rect.top() + height - 1., (1., LINE));
 }

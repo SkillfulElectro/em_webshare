@@ -294,7 +294,12 @@ fn routes(api: Api) -> Router {
                  Json(draft): Json<Draft>| async move {
                     api.room
                         .post_for(generation.0, draft)
-                        .map(|_| StatusCode::CREATED)
+                        .map(|id| {
+                            (
+                                StatusCode::CREATED,
+                                [("x-emwebshare-message-id", id.to_string())],
+                            )
+                        })
                         .map_err(|error| {
                             if error.is::<SessionChanged>() {
                                 StatusCode::CONFLICT
@@ -489,10 +494,12 @@ async fn native_peer_transfers_files_and_chat() -> anyhow::Result<()> {
         std::fs::read(local.file("sample.dat").unwrap().path())?,
         b"binary\0data"
     );
-    peer.post("Peer", "hello").await?;
+    let posted = peer.post("Peer", "hello").await?;
     let history = peer.history(0).await?;
     assert_eq!(history.total, 1);
     assert_eq!(history.messages[0].message, "hello");
+    assert_eq!(posted, Some(history.messages[0].id));
+    assert!(history.messages[0].sent_at.is_some());
     task.abort();
     Ok(())
 }

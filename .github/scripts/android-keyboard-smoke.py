@@ -15,6 +15,9 @@ import time
 from PIL import Image
 
 PACKAGE = "com.FC.EmWebShare"
+SIGNAL_PILL = (42, 73, 59)
+SIGNAL_PRIMARY = {(188, 245, 207), (207, 249, 221), (166, 232, 189)}
+SIGNAL_COPY = (35, 57, 48)
 
 
 def screen_size():
@@ -60,11 +63,10 @@ def dock_buttons(png, active=0, *, keyboard=False):
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width, height = image.size
     pixels = image.load()
-    selected = (37, 69, 55)
     rows = []
     cutoff = int(height * (0.36 if keyboard else 0.84))
     for y in range(height - 1, cutoff, -1):
-        span = [x for x in range(width) if pixels[x, y] == selected]
+        span = [x for x in range(width) if pixels[x, y] == SIGNAL_PILL]
         if len(span) >= 10:
             rows.append((y, span[0], span[-1]))
         elif rows:
@@ -73,8 +75,8 @@ def dock_buttons(png, active=0, *, keyboard=False):
         raise AssertionError("selected floating tab not found")
     _, left, right = max(rows, key=lambda row: row[2] - row[1])
     center_y = (rows[0][0] + rows[-1][0]) // 2
-    scale = (rows[0][0] - rows[-1][0] + 1) / 48  # 56pt cell with 4pt vertical insets
-    tab_width = right - left + 1 + 4 * scale  # 2pt inset at each edge of the pill
+    scale = (rows[0][0] - rows[-1][0] + 1) / 56  # 68pt dock, inset 6pt vertically
+    tab_width = right - left + 1  # The pill occupies one full tab cell.
     active_x = (left + right) / 2
     if abs(active_x + (1.5 - active) * tab_width - (width - 1) / 2) > 6 * scale:
         raise AssertionError("expected a centered row with only the active tab highlighted")
@@ -84,14 +86,12 @@ def dock_buttons(png, active=0, *, keyboard=False):
         # The icons are light strokes above the label baselines.
         if sum(min(pixels[x, y]) >= 110
                for x in range(max(0, center_x - icon_radius), min(width, center_x + icon_radius + 1))
-               for y in range(center_y - round(17 * scale), center_y - round(3 * scale))) < 8:
+                for y in range(center_y - round(20 * scale), center_y - round(2 * scale))) < 8:
             raise AssertionError(f"missing tab icon near x={center_x}")
-    if active == 1:
-        # On Chat this strip is clear of the separately pinned composer. The
-        # gaps between tabs must show the canvas, without a tray or shadow.
-        canvas = (16, 22, 25)
-        if any(pixels[(a + b) // 2, center_y] != canvas for a, b in zip(centers, centers[1:])):
-            raise AssertionError("a navigation background is visible between the floating tabs")
+    inactive = next(x for index, x in enumerate(centers) if index != active)
+    tray = pixels[inactive, center_y + round(24 * scale)]
+    if not (18 <= tray[0] <= 34 and 34 <= tray[1] <= 52 and 27 <= tray[2] <= 46):
+        raise AssertionError(f"missing Signal tray behind the tabs: {tray}")
     return [(x, center_y) for x in centers]
 
 
@@ -104,7 +104,7 @@ def about_page_visible(png):
     buffer = io.BytesIO()
     enlarged.point(lambda level: 0 if level >= 130 else 255).save(buffer, format="PNG")
     labels = {word["text"].lower().strip(".,:;|") for word in words(buffer.getvalue())}
-    return {"about", "license", "check", "updates"} <= labels
+    return {"project", "license", "check", "updates"} <= labels
 
 
 def connect_button(png):
@@ -113,26 +113,27 @@ def connect_button(png):
     not count. Sparse OCR can skip both the button and the switch above it."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width, height = image.size
-    x = int(width * 0.15)
+    tabs = dock_buttons(png, active=2)
+    x = width // 2
     candidates = []
-    for y in range(int(height * 0.28), int(height * 0.84)):
-        # Sample the left side of the button where the fill dominates the text.
+    for y in range(int(height * 0.18), tabs[2][1] - int(width * 0.09)):
+        # Sample to the right of the label and left of the arrow.
         green_pixels = 0
         for column in range(x - 12, x + 13):
-            r, g, b = image.getpixel((column, y))
-            green_pixels += g > 165 and g - r > 45 and g - b > 28
+            green_pixels += image.getpixel((column, y)) in SIGNAL_PRIMARY
         if green_pixels >= 18:
             candidates.append(y)
-    if len(candidates) < 24 or candidates[-1] - candidates[0] > 64:
+    if len(candidates) < max(16, width * .035) or candidates[-1] - candidates[0] > width * .18:
         return None
     return x, (candidates[0] + candidates[-1]) // 2
 
 
 def approval_visible(png):
-    """Read the persistent toast just above the Nearby and navigation rows."""
+    """Read the persistent toast above the dock."""
     image = Image.open(io.BytesIO(png))
-    width, height = image.size
-    crop = image.crop((0, int(height * 0.70), width, int(height * 0.85)))
+    dock_y = dock_buttons(png, active=2)[2][1]
+    width = image.width
+    crop = image.crop((0, max(0, dock_y - round(width * .44)), width, dock_y - round(width * .12)))
     enlarged = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.BICUBIC)
     buffer = io.BytesIO()
     enlarged.save(buffer, format="PNG")
@@ -154,7 +155,7 @@ def room_field_point(png, password_label, field):
     start, end = (top - search_height, top - 2) if field == "address" \
         else (bottom, bottom + search_height)
     columns = [width * i // 20 for i in range(5, 17)]
-    outlines = [(121, 145, 146), (148, 219, 234)]  # OUTLINE and FOCUS in web/theme.css
+    outlines = [(58, 88, 78), (165, 221, 225)]  # OUTLINE and FOCUS in the native palette
 
     def is_outline(pixel):
         return any(all(abs(a - b) <= 6 for a, b in zip(pixel, outline)) for outline in outlines)
@@ -261,21 +262,42 @@ def editing_room_field(state, field):
     return (input_type & 0xfff) == (0x81 if field == "password" else 0x01)
 
 
-def chat_send_button(png):
+def chat_send_button(png, dock_y):
     """Locate the mint Send button at the right edge, above the keyboard."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
-    width, height = image.size
-    mint = {(145, 235, 174), (175, 243, 197), (117, 214, 151)}
+    width = image.width
     rows = []
-    for y in range(int(height * 0.12), int(height * 0.75)):
+    for y in range(max(0, dock_y - round(width * .40)), dock_y - round(width * .09)):
         span = [x for x in range(int(width * 0.78), width)
-                if image.getpixel((x, y)) in mint]
+                if image.getpixel((x, y)) in SIGNAL_PRIMARY]
         if len(span) >= 18 and span[-1] - span[0] >= 24:
             rows.append((y, span[0], span[-1]))
-    if len(rows) < 18 or rows[-1][0] - rows[0][0] > 100:
+    if len(rows) < max(14, width * .028) or rows[-1][0] - rows[0][0] > width * .20:
         return None
     _, left, right = max(rows, key=lambda row: row[2] - row[1])
     return (left + right) // 2, (rows[0][0] + rows[-1][0]) // 2
+
+
+def chat_copy_button(png, send_y):
+    """Locate the bottommost Copy tile, belonging to the latest message."""
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    width = image.width
+    pixels = image.load()
+    for y in range(send_y - round(width * .07), 0, -1):
+        span = [x for x in range(width * 3 // 4, width) if pixels[x, y] == SIGNAL_COPY]
+        # Near the rounded bottom the fill is uninterrupted by the glyph.
+        if len(span) >= round(width * .035) and span[-1] - span[0] < width * .10:
+            return (span[0] + span[-1]) // 2, y - round(width * .02)
+    return None
+
+
+def chat_words(png, top, bottom):
+    image = Image.open(io.BytesIO(png)).convert("L")
+    crop = image.crop((0, top, image.width, bottom))
+    enlarged = crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.BICUBIC)
+    buffer = io.BytesIO()
+    enlarged.point(lambda level: 0 if level >= 130 else 255).save(buffer, format="PNG")
+    return [word["text"].lower().strip(".,:;|") for word in words(buffer.getvalue())]
 
 
 def check_chat_keyboard(chat_tab, connect_tab):
@@ -284,7 +306,7 @@ def check_chat_keyboard(chat_tab, connect_tab):
         time.sleep(0.5)
         labels = words(screenshot("chat"))
         hint = next((word for word in labels
-                     if word["text"].lower().startswith("message")
+                     if word["text"].lower().startswith(("write", "message"))
                      and chat_tab[1] * 0.72 < int(word["top"]) < chat_tab[1]), None)
         if hint is not None:
             adb("shell", "input", "tap", *map(str, word_center(hint)))
@@ -297,9 +319,9 @@ def check_chat_keyboard(chat_tab, connect_tab):
         for _ in range(5):
             time.sleep(0.5)
             png = screenshot("chat-draft")
-            point = chat_send_button(png)
+            _, chat_with_keyboard, _, _ = dock_buttons(png, active=1, keyboard=True)
+            point = chat_send_button(png, chat_with_keyboard[1])
             if point is not None:
-                _, chat_with_keyboard, _, _ = dock_buttons(png, active=1, keyboard=True)
                 if not point[1] < chat_with_keyboard[1] < chat_tab[1]:
                     raise AssertionError("tabs must move above the keyboard and below the composer")
                 adb("shell", "input", "tap", *map(str, point))
@@ -309,23 +331,49 @@ def check_chat_keyboard(chat_tab, connect_tab):
         time.sleep(0.8)
         if not editing_room_field(input_state(), "multiline"):
             raise AssertionError("Send closed or switched the chat keyboard")
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    wait_for(lambda s: shown(s, False), "Back closes the chat keyboard")
     for _ in range(5):
         time.sleep(0.5)
         png = screenshot("chat-sent")
-        image = Image.open(io.BytesIO(png))
-        # Exclude the composer to verify both strings reached the conversation.
-        crop = image.crop((0, 0, image.width, int(image.height * .72)))
-        buffer = io.BytesIO()
-        crop.save(buffer, format="PNG")
-        labels = {word["text"].lower() for word in words(buffer.getvalue())}
-        if {"hello", "again"} <= labels:
-            dock_buttons(png, active=1)
+        _, active_tab, _, _ = dock_buttons(png, active=1, keyboard=True)
+        send = chat_send_button(png, active_tab[1])
+        if send is None:
+            continue
+        composer_top = send[1] - round(Image.open(io.BytesIO(png)).width * .085)
+        labels = chat_words(png, 0, composer_top)
+        copy = chat_copy_button(png, send[1])
+        if "again" in labels and "sent" in labels and copy is not None:
+            adb("shell", "input", "tap", *map(str, copy))
             break
     else:
-        raise AssertionError("both messages should arrive without reopening the keyboard")
-    print("both chat messages arrived without reopening the keyboard", flush=True)
+        raise AssertionError("the latest message, timestamp, and Copy should be visible with the keyboard open")
+    time.sleep(0.8)
+    if not editing_room_field(input_state(), "multiline"):
+        raise AssertionError("Copy closed or switched the chat keyboard")
+    adb("shell", "input", "keyevent", "KEYCODE_PASTE")
+    for _ in range(5):
+        time.sleep(0.5)
+        png = screenshot("chat-pasted")
+        # Copy feedback on Android 12 can briefly cover the conversation,
+        # but should never overlap the composer.
+        if "again" in chat_words(png, composer_top, active_tab[1]):
+            break
+    else:
+        raise AssertionError("Copy did not put the latest message on the clipboard")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    wait_for(lambda s: shown(s, False), "Back closes the chat keyboard")
+    for _ in range(8):
+        time.sleep(0.6)
+        png = screenshot("chat-closed")
+        _, active_tab, _, _ = dock_buttons(png, active=1)
+        send = chat_send_button(png, active_tab[1])
+        if send is not None:
+            composer_top = send[1] - round(Image.open(io.BytesIO(png)).width * .085)
+            labels = chat_words(png, 0, composer_top)
+            if {"hello", "again"} <= set(labels) and labels.count("sent") >= 2:
+                break
+    else:
+        raise AssertionError("both messages and their timestamps should appear in the conversation")
+    print("both messages arrived with timestamps; Copy and paste kept the keyboard open", flush=True)
     adb("shell", "input", "tap", *map(str, connect_tab))
 
 

@@ -52,10 +52,14 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_reportNotice(
     let Ok(text) = env.get_string(&text) else {
         return;
     };
+    report_notice(text.into());
+}
+
+pub(crate) fn report_notice(text: String) {
     let sent = NOTICES
         .lock()
         .as_ref()
-        .is_some_and(|tx| tx.send(text.into()).is_ok());
+        .is_some_and(|tx| tx.send(text).is_ok());
     if sent {
         repaint();
     }

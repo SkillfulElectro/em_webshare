@@ -16,7 +16,8 @@ const FEED: &str =
 const MEDIA: &str =
     "https://raw.githubusercontent.com/SkillfulElectro/em_webshare/main/sponsor-media/";
 const CONTACT: &str = "https://t.me/mronoob";
-const ART: &[u8] = include_bytes!("../branding/sponsor.png");
+#[cfg(test)]
+const TEST_ART: &[u8] = include_bytes!("../branding/sponsor.png");
 
 #[derive(Deserialize)]
 struct Feed {
@@ -61,96 +62,6 @@ fn next_change(campaigns: &[Campaign], now: u64) -> Option<u64> {
     let rotation = (campaigns.iter().filter(|c| c.active(now)).count() > 1)
         .then(|| now.saturating_add(30 - now % 30));
     scheduled.into_iter().chain(rotation).min()
-}
-
-fn elide(painter: &egui::Painter, text: &str, size: f32, width: f32) -> String {
-    crate::widgets::elide_text(painter, text, size, width)
-}
-
-fn line_height(painter: &egui::Painter, size: f32) -> f32 {
-    painter
-        .layout_no_wrap(
-            "Agjy".to_owned(),
-            egui::FontId::proportional(size),
-            egui::Color32::WHITE,
-        )
-        .size()
-        .y
-}
-
-fn wrap_lines(
-    painter: &egui::Painter,
-    text: &str,
-    size: f32,
-    width: f32,
-    rows: usize,
-) -> Vec<String> {
-    let rows = rows.max(1);
-    let font = egui::FontId::proportional(size);
-    let measure = |s: &str| {
-        painter
-            .layout_no_wrap(s.to_owned(), font.clone(), egui::Color32::WHITE)
-            .size()
-            .x
-    };
-    let mut lines: Vec<String> = Vec::new();
-    let mut current = String::new();
-    for word in text.split_whitespace() {
-        let candidate = if current.is_empty() {
-            word.to_owned()
-        } else {
-            format!("{current} {word}")
-        };
-        if current.is_empty() || measure(&candidate) <= width {
-            current = candidate;
-        } else {
-            lines.push(std::mem::take(&mut current));
-            current = word.to_owned();
-        }
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-    if lines.len() <= rows {
-        return lines
-            .iter()
-            .map(|line| elide(painter, line, size, width))
-            .collect();
-    }
-    let mut kept: Vec<String> = lines
-        .drain(..rows - 1)
-        .map(|line| elide(painter, &line, size, width))
-        .collect();
-    kept.push(elide(painter, &lines.join(" "), size, width));
-    kept
-}
-
-fn type_scales(narrow: bool) -> [(f32, f32, f32); 3] {
-    if narrow {
-        [(13., 11.5, 10.), (12., 11., 9.5), (11.5, 10.5, 9.)]
-    } else {
-        [(15., 13., 10.5), (14., 12., 10.), (13., 11.5, 10.)]
-    }
-}
-
-fn fit_scale(
-    narrow: bool,
-    message_rows: usize,
-    budget: f32,
-    mut line_height: impl FnMut(f32) -> f32,
-) -> (f32, f32, f32, f32) {
-    let mut chosen = None;
-    for (body, small, eyebrow) in type_scales(narrow) {
-        let body_row = line_height(body) + 2.;
-        let small_row = line_height(small) + 2.;
-        let eyebrow_row = line_height(eyebrow) + 2.;
-        let total = body_row + small_row * message_rows as f32 + eyebrow_row;
-        chosen = Some((body, small, eyebrow, total));
-        if total <= budget {
-            break;
-        }
-    }
-    chosen.unwrap_or((15., 13., 10.5, 0.))
 }
 
 fn media_url(value: &str, ext: &str) -> bool {
@@ -344,7 +255,6 @@ impl Playback {
 }
 
 pub struct Sponsors {
-    fallback: egui::TextureHandle,
     campaigns: Vec<Campaign>,
     current: Option<usize>,
     feed: Option<Load<Vec<Campaign>>>,
@@ -358,9 +268,8 @@ pub struct Sponsors {
 }
 
 impl Sponsors {
-    pub fn new(ctx: &egui::Context, rt: &Runtime) -> Result<Self> {
-        Ok(Self {
-            fallback: ctx.load_texture("sponsor-default", image(ART)?, Default::default()),
+    pub fn new(ctx: &egui::Context, rt: &Runtime) -> Self {
+        Self {
             campaigns: vec![],
             current: None,
             feed: Some(Load::start(ctx, rt, fetch_feed())),
@@ -371,7 +280,7 @@ impl Sponsors {
             sound: false,
             audio_done: false,
             status: "",
-        })
+        }
     }
 
     pub fn pause(&mut self) {
@@ -456,20 +365,21 @@ impl Sponsors {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, rt: &Runtime) {
+        use crate::{signal, signal::Glyph, widgets as theme};
         self.update(ui.ctx(), rt);
         let title = self.current.map_or_else(
-            || "Sponsor EMWebShare".to_owned(),
+            || "Sponsor us".to_owned(),
             |index| self.campaigns[index].title.clone(),
         );
         let message = self.current.map_or_else(
-            || "Contact us on Telegram.".to_owned(),
+            || "Visit on Telegram".to_owned(),
             |index| self.campaigns[index].message.clone(),
         );
         let destination = self
             .current
             .map(|index| self.campaigns[index].destination_url.clone())
             .unwrap_or_else(|| CONTACT.into());
-        let texture = self.artwork.texture.as_ref().unwrap_or(&self.fallback).id();
+        let texture = self.artwork.texture.as_ref().map(egui::TextureHandle::id);
 
         let width = ui.available_width();
         let narrow = width < 380.;
@@ -479,23 +389,19 @@ impl Sponsors {
         } else {
             32.
         };
-        let stacked = width < 300.;
-        let pad = 8.;
-        let gap = 4.;
+        let stacked = width < 245.;
+        let pad = if narrow { 12. } else { 14. };
+        let gap = if narrow { 1. } else { 9. };
         let height = if stacked {
-            2. * (control + pad) + gap
+            2. * (control + gap) + 2. * pad
         } else if narrow {
-            92.
+            69.
         } else {
-            76.
+            74.
         };
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
         let inner = rect.shrink(pad);
-        let art_size = if narrow {
-            egui::vec2(44., 30.)
-        } else {
-            egui::vec2(72., 40.)
-        };
+        let art_size = egui::Vec2::splat(40.);
         let art_rect = egui::Rect::from_min_size(
             egui::pos2(inner.left(), inner.center().y - art_size.y / 2.),
             art_size,
@@ -552,13 +458,21 @@ impl Sponsors {
             .texture
             .as_ref()
             .filter(|_| rect.is_positive());
-        painter.rect_filled(rect, 12., crate::widgets::SURFACE);
+        painter.rect_filled(
+            rect,
+            20.,
+            if narrow {
+                crate::signal::SUBTLE
+            } else {
+                theme::SURFACE
+            },
+        );
         if let Some(background) = background {
             let uv = cover_uv(background.size_vec2(), rect.size());
             // Keep the image visible around the link and controls, then dim
             // the copy area separately so even bright artwork is readable.
             painter.add(
-                egui::epaint::RectShape::filled(rect, 12., egui::Color32::from_white_alpha(92))
+                egui::epaint::RectShape::filled(rect, 20., egui::Color32::from_white_alpha(92))
                     .with_texture(background.id(), uv),
             );
             painter.rect_filled(
@@ -572,7 +486,7 @@ impl Sponsors {
         }
         painter.rect_stroke(
             rect,
-            12.,
+            20.,
             (1., crate::widgets::LINE),
             egui::StrokeKind::Inside,
         );
@@ -586,13 +500,17 @@ impl Sponsors {
         }
         visit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, &title));
         crate::widgets::focus_ring(ui, &visit, 8.);
-        painter.rect_filled(art_rect, 6., crate::widgets::CANVAS);
-        painter.add(
-            egui::epaint::RectShape::filled(art_rect, 6., egui::Color32::WHITE).with_texture(
-                texture,
-                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-            ),
-        );
+        painter.rect_filled(art_rect, 10., theme::SELECTED);
+        if let Some(texture) = texture {
+            painter.add(
+                egui::epaint::RectShape::filled(art_rect, 10., egui::Color32::WHITE).with_texture(
+                    texture,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                ),
+            );
+        } else {
+            Glyph::Heart.paint(&painter, art_rect.center(), 21., theme::PRIMARY);
+        }
         let ready = self.feed.is_none();
         let inset = (control - 28.) / 2.;
         crate::widgets::paint_icon_button(
@@ -610,53 +528,40 @@ impl Sponsors {
             ready,
         );
 
-        let text_width = (sound_rect.left() - 8. - text_left).max(24.);
-        let message_rows = if narrow { 2 } else { 1 };
-        let (body_size, small_size, eyebrow_size, total) =
-            fit_scale(narrow, message_rows, inner.height(), |size| {
-                line_height(&painter, size)
-            });
-        let body_row = line_height(&painter, body_size) + 2.;
-        let small_row = line_height(&painter, small_size) + 2.;
-        let label = if self.feed.is_some() {
-            "REFRESHING…"
+        let painter = painter.with_clip_rect(link_rect);
+        let text_width = (link_rect.right() - text_left).max(1.);
+        let subtitle = if self.feed.is_some() {
+            "Refreshing…"
+        } else if self.status.is_empty() && !message.is_empty() {
+            &message
         } else if self.status.is_empty() {
-            "VISIT ↗"
+            "Visit sponsor"
         } else {
             self.status
         };
-        let title_y = inner.center().y - total / 2.;
-        let message_y = title_y + body_row;
-        let eyebrow_y = message_y + small_row * message_rows as f32;
+        let title_pos = egui::pos2(text_left, inner.center().y - 9.);
+        let title_font = signal::semibold(14.);
         painter.text(
-            egui::pos2(text_left, title_y),
-            egui::Align2::LEFT_TOP,
-            elide(&painter, &title, body_size, text_width),
-            egui::FontId::proportional(body_size),
-            crate::widgets::INK,
+            title_pos,
+            egui::Align2::LEFT_CENTER,
+            theme::elide_with_font(&painter, &title, &title_font, text_width),
+            title_font,
+            theme::INK,
         );
-        for (index, line) in wrap_lines(&painter, &message, small_size, text_width, message_rows)
-            .into_iter()
-            .enumerate()
-        {
-            painter.text(
-                egui::pos2(text_left, message_y + small_row * index as f32),
-                egui::Align2::LEFT_TOP,
-                line,
-                egui::FontId::proportional(small_size),
-                crate::widgets::MUTED,
-            );
-        }
-        painter.text(
-            egui::pos2(text_left, eyebrow_y),
-            egui::Align2::LEFT_TOP,
-            elide(&painter, label, eyebrow_size, text_width),
-            egui::FontId::proportional(eyebrow_size),
-            if self.status.is_empty() {
-                crate::widgets::FOCUS
-            } else {
-                crate::widgets::WARNING
-            },
+        let label = theme::elide_text(&painter, subtitle, 12., (text_width - 16.).max(1.));
+        let label_pos = egui::pos2(text_left, inner.center().y + 11.);
+        let bounds = painter.text(
+            label_pos,
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(12.),
+            theme::FOCUS,
+        );
+        Glyph::External.paint(
+            &painter,
+            egui::pos2(bounds.right() + 9., label_pos.y),
+            12.,
+            theme::FOCUS,
         );
 
         if visit.hovered() {
@@ -723,8 +628,8 @@ mod tests {
         for file in ["../voice.mp3", "a.mp3?x=1", "voice.png", "folder/x.mp3"] {
             assert!(!media_url(&format!("{MEDIA}{file}"), ".mp3"));
         }
-        assert!(image(ART).is_ok());
-        let mut header = ART[..24].to_owned();
+        assert!(image(TEST_ART).is_ok());
+        let mut header = TEST_ART[..24].to_vec();
         header[16..20].copy_from_slice(&1025_u32.to_be_bytes());
         assert!(image(&header).is_err());
     }
@@ -740,72 +645,28 @@ mod tests {
         assert_eq!(uv.max, egui::pos2(0.75, 1.));
     }
 
-    /// The chosen scale must fit the card, and a font too tall to fit steps
-    /// down to the smallest scale instead of drawing outside the card.
     #[test]
-    fn sponsor_scale_steps_down_to_fit_the_card() {
-        // A normal font: the largest desktop scale fits comfortably.
-        let normal = |size: f32| size * 1.25;
-        let (body, _, _, total) = fit_scale(false, 1, 60., normal);
-        assert_eq!(body, 15.);
-        assert!(total <= 60., "normal total {total}");
-        // A phone card uses two message lines from its own scale list.
-        let (body, small, _, total) = fit_scale(true, 2, 76., normal);
-        assert_eq!((body, small), (13., 11.5));
-        assert!(total <= 76., "narrow total {total}");
-        // A font so tall that nothing fits falls back to the smallest scale,
-        // which is still the safest thing to draw.
-        let (body, small, eyebrow, _) = fit_scale(true, 2, 1., |size| size * 2.5);
-        assert_eq!((body, small, eyebrow), (11.5, 10.5, 9.));
-    }
-
-    /// The card has a fixed height, so every line it draws must be measured to
-    /// fit. This guards against text being clipped on a narrow phone.
-    #[test]
-    fn campaign_text_always_fits_its_reserved_rows() {
+    fn campaign_text_fits_the_space_reserved_beside_controls() {
         let ctx = egui::Context::default();
-        let mut checked = false;
-        let _ = ctx.run(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(360., 720.),
-                )),
-                ..Default::default()
-            },
-            |ctx| {
-                let painter = ctx.layer_painter(egui::LayerId::background());
-                let title = "A rather long campaign title that could never fit on one row";
-                let message =
-                    "Support local file sharing and chat. Ask about a placement on Telegram.";
-                for width in [80., 140., 260., 420.] {
-                    for size in [11.5, 13., 15.] {
-                        let font = egui::FontId::proportional(size);
-                        let fitted = crate::widgets::elide_text(&painter, title, size, width);
-                        let measured = painter
-                            .layout_no_wrap(fitted, font, egui::Color32::WHITE)
-                            .size()
-                            .x;
-                        assert!(measured <= width, "title overflowed {width}pt");
-                    }
-                    for rows in [1, 2] {
-                        for size in [11.5, 13.] {
-                            let lines = wrap_lines(&painter, message, size, width, rows);
-                            assert!(lines.len() <= rows, "message used {} rows", lines.len());
-                            let font = egui::FontId::proportional(size);
-                            for line in lines {
-                                let measured = painter
-                                    .layout_no_wrap(line, font.clone(), egui::Color32::WHITE)
-                                    .size()
-                                    .x;
-                                assert!(measured <= width, "message line overflowed {width}pt");
-                            }
-                        }
-                    }
+        crate::signal::install_fonts(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            for (text, font) in [
+                ("A rather long campaign title", crate::signal::semibold(14.)),
+                (
+                    "Ask about a placement on Telegram.",
+                    egui::FontId::proportional(12.),
+                ),
+            ] {
+                for width in [1., 80., 140., 420.] {
+                    let fitted = crate::widgets::elide_with_font(&painter, text, &font, width);
+                    let measured = painter
+                        .layout_no_wrap(fitted, font.clone(), egui::Color32::WHITE)
+                        .size()
+                        .x;
+                    assert!(measured <= width, "campaign text overflowed {width}pt");
                 }
-                checked = true;
-            },
-        );
-        assert!(checked);
+            }
+        });
     }
 }

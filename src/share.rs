@@ -233,6 +233,8 @@ pub struct Message {
     pub message: String,
     pub time: String,
     pub id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -422,10 +424,14 @@ impl Room {
         self.changes.send_replace(());
     }
     pub fn post(&self, draft: Draft) -> anyhow::Result<()> {
+        self.post_for(self.generation(), draft).map(|_| ())
+    }
+
+    pub(crate) fn post_local(&self, draft: Draft) -> anyhow::Result<u64> {
         self.post_for(self.generation(), draft)
     }
 
-    pub(crate) fn post_for(&self, generation: u64, draft: Draft) -> anyhow::Result<()> {
+    pub(crate) fn post_for(&self, generation: u64, draft: Draft) -> anyhow::Result<u64> {
         anyhow::ensure!(
             !draft.message.trim().is_empty() && draft.message.len() <= 65536,
             "Message must be between 1 and 65536 bytes"
@@ -441,6 +447,7 @@ impl Room {
         let msg = Message {
             id: history.0,
             time: format!("{:02}:{:02}", now.hour(), now.minute()),
+            sent_at: Some(now.unix_timestamp()),
             username: draft.username.trim().to_owned(),
             message: draft.message,
         };
@@ -449,6 +456,7 @@ impl Room {
                 .events
                 .send(("chat_message", serde_json::to_string(&msg)?));
         }
+        let id = msg.id;
         history.1.push_back(msg);
         if history.1.len() > 500 {
             history.1.pop_front();
@@ -456,7 +464,7 @@ impl Room {
         drop(history);
         drop(files);
         self.changes.send_replace(());
-        Ok(())
+        Ok(id)
     }
     pub fn history(&self, offset: u64) -> (u64, Vec<Message>) {
         let history = self.chat.read();

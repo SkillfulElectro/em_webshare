@@ -303,15 +303,21 @@ impl Peer {
             .json()
             .await?)
     }
-    pub async fn post(&self, username: &str, message: &str) -> Result<()> {
-        self.client
+    pub async fn post(&self, username: &str, message: &str) -> Result<Option<u64>> {
+        let response = self
+            .client
             .post(self.origin.join("api/chat")?)
             .header(header::COOKIE, self.cookie.clone())
             .json(&serde_json::json!({"username":username,"message":message}))
             .send()
             .await?
             .error_for_status()?;
-        Ok(())
+        // Older hosts acknowledge with the same status but an empty body.
+        Ok(response
+            .headers()
+            .get("x-emwebshare-message-id")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse().ok()))
     }
     pub async fn upload(
         &self,

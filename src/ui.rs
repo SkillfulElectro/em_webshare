@@ -3,10 +3,12 @@ use crate::{
     host_settings::{HostSettings, Protocol},
     server::{self, Running},
     share::{Draft, Room},
-    widgets::{self, card, panel, setting_row, switch, MUTED, PRIMARY},
+    signal::{self, Glyph},
+    widgets::{self, card, setting_row, switch, MUTED, PRIMARY},
 };
 use eframe::egui::{self, RichText};
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     sync::{mpsc, Arc},
 };
@@ -154,6 +156,7 @@ pub struct Dashboard {
     notice: String,
     toasts: crate::toast::Toasts,
     history: Vec<crate::share::Message>,
+    outgoing: BTreeSet<u64>,
     cursor: u64,
     #[cfg(target_os = "android")]
     touch_input: crate::touch_input::TouchInput,
@@ -188,7 +191,7 @@ impl Dashboard {
         if updates.prefs.automatic {
             updates.check(&cc.egui_ctx, &runtime);
         }
-        let sponsors = crate::sponsor::Sponsors::new(&cc.egui_ctx, &runtime)?;
+        let sponsors = crate::sponsor::Sponsors::new(&cc.egui_ctx, &runtime);
         #[cfg(target_os = "android")]
         {
             crate::android_host::set_repaint(Some((cc.egui_ctx.clone(), runtime.handle().clone())));
@@ -224,6 +227,7 @@ impl Dashboard {
             notice,
             toasts: crate::toast::Toasts::default(),
             history: vec![],
+            outgoing: BTreeSet::new(),
             cursor: 0,
             #[cfg(target_os = "android")]
             touch_input: Default::default(),
@@ -232,18 +236,17 @@ impl Dashboard {
         })
     }
 
-    fn connection(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Host a room");
-            let (label, color) = if self.running.is_some() {
-                ("Sharing", PRIMARY)
-            } else if self.starting.is_some() {
-                ("Starting…", widgets::FOCUS)
-            } else {
-                ("Not sharing", MUTED)
-            };
-            widgets::status(ui, label, color);
-        });
+    fn connection(&mut self, ui: &mut egui::Ui, wide: bool) {
+        let form_top = ui.cursor().top();
+        ui.spacing_mut().item_spacing.y = if wide { 11. } else { 4. };
+        let (label, color) = if self.running.is_some() {
+            ("Sharing", PRIMARY)
+        } else if self.starting.is_some() {
+            ("Starting…", widgets::FOCUS)
+        } else {
+            ("Not sharing", MUTED)
+        };
+        signal::host_header(ui, label, color, wide);
         if let Some((server, _)) = &self.running {
             ui.label(
                 RichText::new(format!(
@@ -260,6 +263,9 @@ impl Dashboard {
                         ui.add(egui::Label::new(RichText::new(url).monospace()).wrap());
                         if ui.button("Copy address").clicked() {
                             self.notice = copy_text(ui, url);
+                        }
+                        if ui.button("Open in browser").clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                         }
                     })
                 });
@@ -286,11 +292,25 @@ impl Dashboard {
             widgets::spinner(ui, 22.);
             return;
         }
-        let side_by_side = ui.available_width() >= 290.;
-        let port_width = if side_by_side { 72. } else { f32::INFINITY };
+        let side_by_side = ui.available_width() >= 235.;
+        let port_width = if side_by_side {
+            82.
+        } else {
+            ui.available_width()
+        };
+        let height = ui.spacing().interact_size.y;
+        ui.spacing_mut().interact_size.y = if wide { 41. } else { 38. };
         let mut port_and_password = |ui: &mut egui::Ui| {
             ui.vertical(|ui| {
-                let label = ui.colored_label(widgets::MUTED, "Port");
+                // TextEdit's desired width excludes its margin. Bound the
+                // column so the complete field is 82 points in the split row.
+                ui.set_width(port_width);
+                ui.spacing_mut().item_spacing.y = 6.;
+                let label = ui.label(
+                    RichText::new("Port")
+                        .size(if wide { 12.5 } else { 12. })
+                        .color(MUTED),
+                );
                 if widgets::text_field(
                     ui,
                     "host-port",
@@ -307,12 +327,18 @@ impl Dashboard {
                 }
             });
             ui.vertical(|ui| {
-                let label = ui.colored_label(widgets::MUTED, "Room password · optional");
+                ui.spacing_mut().item_spacing.y = 6.;
+                let label = ui.label(
+                    RichText::new("Password · optional")
+                        .size(if wide { 12.5 } else { 12. })
+                        .color(MUTED),
+                );
                 widgets::text_field(
                     ui,
                     "host-password",
                     egui::TextEdit::singleline(&mut self.password)
                         .password(true)
+                        .hint_text(RichText::new("Set room password").size(12.5).color(MUTED))
                         .desired_width(ui.available_width()),
                     true,
                 )
@@ -320,11 +346,65 @@ impl Dashboard {
             });
         };
         if side_by_side {
-            ui.horizontal_top(port_and_password);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = if wide { 15. } else { 12. };
+                port_and_password(ui);
+            });
         } else {
             port_and_password(ui);
         }
-        if setting_row(ui, &mut self.settings.https, "Use HTTPS").changed() {
+        ui.spacing_mut().interact_size.y = height;
+        if wide || ui.available_width() < 278. {
+            if wide {
+                ui.add_space(5.);
+            }
+            self.host_https(ui, false);
+            signal::rule(ui);
+            signal::row(ui, 22., |ui| {
+                ui.label(RichText::new("HTTP version").size(13.));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.host_protocol(ui, false);
+                });
+            });
+        } else {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().interact_size.y = 28.;
+                self.host_https(ui, true);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.host_protocol(ui, true);
+                });
+            });
+        }
+        if self.settings.https {
+            if wide {
+                signal::rule(ui);
+            }
+            let label = if wide {
+                "Host certificate"
+            } else {
+                "Certificate settings"
+            };
+            signal::disclosure(
+                ui,
+                label,
+                (!wide).then_some(Glyph::Shield),
+                26.,
+                10.,
+                false,
+                |ui| self.manage_certificate(ui),
+            );
+        }
+        if wide {
+            let gap = form_top + 366. - ui.cursor().top();
+            if gap > 0. {
+                ui.add_space(gap);
+            }
+        }
+        self.start_button(ui);
+    }
+
+    fn host_https(&mut self, ui: &mut egui::Ui, compact: bool) {
+        if widgets::host_https(ui, &mut self.settings.https, compact).changed() {
             self.settings_dirty = true;
             // HTTP/2 and HTTP/3 need TLS, so turning HTTPS off must not leave a
             // version selected that a browser cannot use on a plain room.
@@ -335,16 +415,49 @@ impl Dashboard {
                     "HTTP/2 and HTTP/3 need HTTPS, so the room now uses HTTP/1.1 over TCP".into();
             }
         }
-        ui.colored_label(widgets::MUTED, "HTTP version");
+    }
+
+    fn host_protocol(&mut self, ui: &mut egui::Ui, compact: bool) {
         let selected = Protocol::LABELS[Protocol::ALL
             .iter()
             .position(|protocol| *protocol == self.settings.protocol)
             .unwrap_or(0)];
         ui.scope(|ui| {
-            widgets::field_corners(ui);
+            ui.spacing_mut().interact_size.y = if compact { 28. } else { 22. };
+            ui.spacing_mut().button_padding = egui::vec2(2., 2.);
+            ui.spacing_mut().icon_width = 14.;
+            ui.spacing_mut().icon_spacing = if compact { 4. } else { 19. };
+            let visuals = ui.visuals_mut();
+            visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+            visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+            let label = if compact {
+                format!("HTTP version: {selected}")
+            } else {
+                selected.into()
+            };
             egui::ComboBox::from_id_salt("http-version")
-                .selected_text(selected)
-                .width(ui.available_width())
+                .selected_text(
+                    RichText::new(label)
+                        .size(if compact { 11. } else { 13. })
+                        .color(MUTED),
+                )
+                .width(if compact { 145. } else { 0. })
+                .icon(|ui, rect, _, open, position| {
+                    let center = rect.center();
+                    let direction = if open && matches!(position, egui::AboveOrBelow::Above) {
+                        -1.
+                    } else {
+                        1.
+                    };
+                    ui.painter().add(egui::Shape::line(
+                        vec![
+                            center + egui::vec2(-4., -2. * direction),
+                            center + egui::vec2(0., 2. * direction),
+                            center + egui::vec2(4., -2. * direction),
+                        ],
+                        (1.7, MUTED),
+                    ));
+                })
                 .show_ui(ui, |ui| {
                     for (protocol, label) in Protocol::ALL.into_iter().zip(Protocol::LABELS) {
                         let available = protocol.available(self.settings.https);
@@ -364,10 +477,20 @@ impl Dashboard {
                     }
                 });
         });
-        if self.settings.https {
-            ui.collapsing("Host certificate", |ui| self.manage_certificate(ui));
-        }
-        if widgets::primary(ui, "Start sharing", true).clicked() {
+    }
+
+    fn start_button(&mut self, ui: &mut egui::Ui) {
+        if signal::action(
+            ui,
+            "Start sharing",
+            Glyph::Arrow,
+            ui.available_width(),
+            45.,
+            true,
+            true,
+        )
+        .clicked()
+        {
             let Ok(port) = self.port.parse() else {
                 self.notice = "Enter a port from 0 to 65535".into();
                 return;
@@ -491,32 +614,63 @@ impl Dashboard {
         }
     }
 
-    fn files(&mut self, ui: &mut egui::Ui) {
+    fn files(&mut self, ui: &mut egui::Ui, wide: bool) {
         let files = self.docs.room.snapshot();
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Shared files");
+        if wide {
+            // The heading-to-action gap is slightly tighter than the rest of
+            // the card's vertical rhythm.
+            ui.spacing_mut().item_spacing.y = 9.;
+        }
+        signal::section(ui, "Shared files", if wide { 24. } else { 22. }, |ui| {
             let count = files.len();
-            let noun = if count == 1 { "file" } else { "files" };
-            widgets::status(ui, format!("{count} {noun}"), MUTED);
+            let noun = if count == 1 { "ITEM" } else { "ITEMS" };
+            ui.label(
+                RichText::new(format!("{count} {noun}"))
+                    .size(11.)
+                    .color(MUTED),
+            );
         });
-        ui.horizontal_wrapped(|ui| {
-            if widgets::primary(ui, "Add files…", true).clicked() {
+        if wide {
+            ui.spacing_mut().item_spacing.y = 12.;
+        }
+        ui.horizontal(|ui| {
+            let height = if wide { 38. } else { 44. };
+            ui.spacing_mut().item_spacing.x = if wide { 10. } else { 12. };
+            let half = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
+            if signal::action(
+                ui,
+                "Add files",
+                Glyph::Plus,
+                if wide { 113. } else { half },
+                height,
+                false,
+                true,
+            )
+            .clicked()
+            {
                 documents::pick(self.docs.clone(), documents::Selection::Files);
             }
-            if ui
-                .button("Add folder…")
-                .on_hover_text("Share files in this folder and its subfolders")
-                .clicked()
+            if signal::action(
+                ui,
+                "Add folder",
+                Glyph::Folder,
+                if wide { 124. } else { half },
+                height,
+                false,
+                true,
+            )
+            .on_hover_text("Share files in this folder and its subfolders")
+            .clicked()
             {
                 documents::pick(self.docs.clone(), documents::Selection::Folder);
             }
         });
+        if wide {
+            ui.add_space(8.);
+            signal::rule(ui);
+        }
         if files.is_empty() {
-            widgets::empty_state(
-                ui,
-                "No files shared yet.",
-                "Add files or a folder to make them available in the room.",
-            );
+            signal::empty_files(ui, wide);
             return;
         }
         const PAGE_SIZE: usize = 32;
@@ -592,46 +746,155 @@ impl Dashboard {
         }
     }
 
-    fn about(&mut self, ui: &mut egui::Ui) {
-        ui.heading("About EMWebShare");
-        widgets::status(
-            ui,
-            format!("Installed version v{}", crate::updates::VERSION),
-            widgets::FOCUS,
-        );
-        ui.weak("Share files and chat over a local network.");
+    fn about_identity(ui: &mut egui::Ui, wide: bool) {
+        card()
+            .inner_margin(if wide {
+                egui::Margin::same(23)
+            } else {
+                egui::Margin {
+                    top: 17,
+                    bottom: 16,
+                    ..egui::Margin::same(15)
+                }
+            })
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(if wide { 118. } else { 107. });
+                signal::row(ui, 54., |ui| {
+                    ui.spacing_mut().item_spacing.x = if wide { 16. } else { 15. };
+                    signal::tile(ui, Glyph::Link, 54.);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.;
+                        signal::heading(ui, "EMWebShare", if wide { 27. } else { 24. });
+                        ui.label(
+                            RichText::new("Local file sharing and chat")
+                                .size(if wide { 13. } else { 12. })
+                                .color(MUTED),
+                        );
+                    });
+                });
+                ui.add_space(if wide { 11. } else { 8. });
+                signal::rule(ui);
+                if wide {
+                    ui.add_space(5.);
+                }
+                signal::row(ui, 20., |ui| {
+                    ui.label(RichText::new("Installed version").size(13.).color(MUTED));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(crate::updates::VERSION).font(signal::semibold(13.)),
+                        );
+                    });
+                });
+            });
+    }
+
+    fn project_links(ui: &mut egui::Ui, wide: bool) {
         let source = crate::source_url();
-        for links in [
-            [
-                ("Star on GitHub", crate::PROJECT_URL),
-                ("Donate or sponsor", SUPPORT_URL),
-            ],
-            [("Source code", source.as_str()), ("License", LICENSE_URL)],
-        ] {
-            ui.columns(2, |columns| {
-                for (column, (label, url)) in columns.iter_mut().zip(links) {
-                    if column.add(egui::Button::new(label).wrap()).clicked() {
-                        column.ctx().open_url(egui::OpenUrl::new_tab(url));
+        if !wide {
+            let spacing = ui.spacing().item_spacing.y;
+            ui.spacing_mut().item_spacing.y = 10.;
+            signal::heading(ui, "Project links", 22.);
+            ui.spacing_mut().item_spacing.y = spacing;
+        }
+        card()
+            .inner_margin(if wide {
+                egui::Margin {
+                    top: 21,
+                    bottom: 11,
+                    ..egui::Margin::same(23)
+                }
+            } else {
+                egui::Margin::symmetric(13, 5)
+            })
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 0.;
+                if wide {
+                    signal::heading(ui, "Project links", 23.);
+                    ui.add_space(13.);
+                    signal::rule(ui);
+                    ui.add_space(4.);
+                }
+                for (index, (icon, label, url)) in [
+                    (Glyph::Globe, "Project website", crate::PROJECT_URL),
+                    (Glyph::File, "Source code", source.as_str()),
+                    (Glyph::Heart, "Support the project", SUPPORT_URL),
+                    (Glyph::File, "License", LICENSE_URL),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if index != 0 {
+                        signal::rule(ui);
+                    }
+                    if signal::link_row(ui, icon, label, if wide { 51. } else { 43. }).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                     }
                 }
             });
-        }
     }
 
-    fn update_controls(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Updates");
-        let check = ui.add_enabled(
-            !self.updates.checking() && option_env!("EMWS_REPOSITORY").is_some(),
-            egui::Button::new("Check for updates"),
-        );
-        if !self.updates.status.is_empty() {
-            ui.horizontal(|ui| {
-                if self.updates.checking() {
-                    widgets::spinner(ui, 22.);
-                }
-                ui.add(egui::Label::new(&self.updates.status).wrap());
-            });
+    fn update_controls(&mut self, ui: &mut egui::Ui, wide: bool) {
+        let spacing = ui.spacing().item_spacing.y;
+        if !wide {
+            ui.spacing_mut().item_spacing.y = 8.;
         }
+        signal::heading(ui, "Updates", if wide { 23. } else { 22. });
+        ui.spacing_mut().item_spacing.y = spacing;
+        let check = card()
+            .inner_margin(egui::Margin {
+                bottom: if wide { 19 } else { 16 },
+                ..egui::Margin::same(if wide { 23 } else { 15 })
+            })
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                signal::row(ui, 46., |ui| {
+                    if self.updates.checking() {
+                        widgets::spinner(ui, 22.);
+                    } else {
+                        signal::glyph(ui, Glyph::Shield, 23., PRIMARY);
+                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 5.;
+                        let status = self.updates.status.as_str();
+                        let title = if status.is_empty() {
+                            "Check for a newer version"
+                        } else {
+                            status
+                        };
+                        ui.add(
+                            egui::Label::new(RichText::new(title).font(signal::semibold(15.)))
+                                .wrap(),
+                        );
+                        if status == "You’re up to date" {
+                            ui.label(
+                                RichText::new("No newer version available")
+                                    .size(12.)
+                                    .color(MUTED),
+                            );
+                        }
+                    });
+                });
+                if wide {
+                    ui.add_space(3.);
+                }
+                signal::rule(ui);
+                if wide {
+                    ui.add_space(8.);
+                }
+                signal::action(
+                    ui,
+                    "Check for updates",
+                    Glyph::Arrow,
+                    ui.available_width(),
+                    48.,
+                    true,
+                    !self.updates.checking() && option_env!("EMWS_REPOSITORY").is_some(),
+                )
+                .clicked()
+            })
+            .inner;
         if self.updates.available.is_some() {
             let details = ui.button("Update details…");
             if details.clicked() {
@@ -640,49 +903,102 @@ impl Dashboard {
                 self.update_trigger = Some(details.id);
             }
         }
-        let auto = setting_row(
-            ui,
-            &mut self.updates.prefs.automatic,
-            "Check automatically on startup",
-        )
-        .changed();
-        let channel = setting_row(
-            ui,
-            &mut self.updates.prefs.previews,
-            "Include prerelease versions",
-        )
-        .changed();
+        if check {
+            self.updates.check(ui.ctx(), &self.runtime);
+        }
+    }
+
+    fn update_preferences(&mut self, ui: &mut egui::Ui) {
+        let (auto, channel) =
+            signal::disclosure(ui, "Update preferences", None, 24., 10., false, |ui| {
+                let auto = setting_row(
+                    ui,
+                    &mut self.updates.prefs.automatic,
+                    "Check automatically on startup",
+                )
+                .changed();
+                let channel = setting_row(
+                    ui,
+                    &mut self.updates.prefs.previews,
+                    "Include prerelease versions",
+                )
+                .changed();
+                (auto, channel)
+            })
+            .unwrap_or_default();
         if auto || channel {
             if let Err(e) = self.updates.save() {
                 self.notice = e.to_string();
             }
         }
-        if channel || check.clicked() {
+        if channel {
             self.updates.check(ui.ctx(), &self.runtime);
         }
     }
 
-    fn chat(&mut self, ui: &mut egui::Ui) {
+    fn chat(&mut self, ui: &mut egui::Ui, wide: bool) {
         let (cursor, new) = self.docs.room.history(self.cursor);
         self.cursor = cursor;
         self.history.extend(new);
         let expired = self.history.len().saturating_sub(500);
         self.history.drain(..expired);
-        self.settings_dirty |= widgets::display_name(ui, &mut self.settings.username);
-        ui.separator();
-        let height = ui.available_height().max(0.);
-        if widgets::conversation(ui, &self.history, height) {
+        if let Some(first) = self.history.first() {
+            self.outgoing.retain(|id| *id >= first.id);
+        }
+        signal::row(ui, if wide { 54. } else { 32. }, |ui| {
+            signal::heading(ui, "Room 1", if wide { 28. } else { 23. });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                widgets::status_pill(ui, "Local room", PRIMARY, 12., 110.);
+                if wide {
+                    ui.add_space(12.);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(256., 54.),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(256.);
+                            self.settings_dirty |=
+                                widgets::display_name(ui, &mut self.settings.username);
+                        },
+                    );
+                }
+            });
+        });
+        if wide {
+            ui.add_space(8.);
+        } else {
+            ui.spacing_mut().item_spacing.y = 8.;
+            self.settings_dirty |= widgets::display_name(ui, &mut self.settings.username);
+        }
+        let history = |ui: &mut egui::Ui| {
+            let height = ui.available_height().max(0.);
+            widgets::conversation(ui, &self.history, &self.outgoing, height, height >= 280.)
+        };
+        let copied = if wide {
+            card()
+                .fill(signal::SUBTLE)
+                .inner_margin(egui::Margin::symmetric(23, 9))
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    ui.add_space(2.);
+                    history(ui)
+                })
+                .inner
+        } else {
+            history(ui)
+        };
+        if copied {
             self.notice = "Message copied".into();
         }
     }
 
     fn composer(&mut self, ui: &mut egui::Ui, height: f32) {
         if widgets::composer(ui, &mut self.message, true, height) {
-            match self.docs.room.post(Draft {
+            match self.docs.room.post_local(Draft {
                 username: self.settings.username.clone(),
                 message: self.message.clone(),
             }) {
-                Ok(()) => {
+                Ok(id) => {
+                    self.outgoing.insert(id);
                     self.message.clear();
                     ui.ctx().request_repaint();
                 }
@@ -692,32 +1008,65 @@ impl Dashboard {
     }
 
     fn files_workspace(&mut self, ui: &mut egui::Ui) {
-        self.sponsors.show(ui, &self.runtime);
-        if ui.available_width() >= 840. {
-            ui.columns(2, |columns| {
-                panel(&mut columns[0], |ui| self.files(ui));
-                panel(&mut columns[1], |ui| self.connection(ui));
+        if ui.available_width() >= signal::WIDE {
+            signal::split(ui, 724. / 1184., |column, ui| {
+                if column == 0 {
+                    card().inner_margin(19).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.set_min_height(420.);
+                        self.files(ui, true);
+                    });
+                    ui.add_space(5.);
+                    self.sponsors.show(ui, &self.runtime);
+                } else {
+                    card().inner_margin(18).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.set_min_height(422.);
+                        self.connection(ui, true);
+                    });
+                }
             });
         } else {
             // Keep the room address and hosting controls above a potentially long list.
-            panel(ui, |ui| self.connection(ui));
-            panel(ui, |ui| self.files(ui));
+            card()
+                .inner_margin(egui::Margin {
+                    bottom: 6,
+                    ..egui::Margin::same(15)
+                })
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.connection(ui, false);
+                });
+            ui.add_space(11.);
+            self.files(ui, false);
+            ui.add_space(8.);
+            self.sponsors.show(ui, &self.runtime);
         }
     }
 
     fn about_workspace(&mut self, ui: &mut egui::Ui) {
-        if ui.available_width() >= 840. {
-            ui.columns(2, |columns| {
-                panel(&mut columns[0], |ui| self.about(ui));
-                panel(&mut columns[1], |ui| self.update_controls(ui));
+        if ui.available_width() >= signal::WIDE {
+            signal::split(ui, 564. / 1184., |column, ui| {
+                if column == 0 {
+                    Self::about_identity(ui, true);
+                    ui.add_space(20.);
+                    self.update_controls(ui, true);
+                    self.update_preferences(ui);
+                } else {
+                    Self::project_links(ui, true);
+                }
             });
         } else {
-            panel(ui, |ui| self.about(ui));
-            panel(ui, |ui| self.update_controls(ui));
+            Self::about_identity(ui, false);
+            ui.add_space(14.);
+            self.update_controls(ui, false);
+            ui.add_space(10.);
+            Self::project_links(ui, false);
+            self.update_preferences(ui);
         }
     }
 
-    fn page(&mut self, ui: &mut egui::Ui, tab: usize, narrow: bool, bottom_padding: f32) {
+    fn page(&mut self, ui: &mut egui::Ui, tab: usize, narrow: bool) {
         // Fade paint only; widgets and artwork start in place.
         let now = ui.input(|input| input.time);
         if tab != self.tab_seen {
@@ -731,33 +1080,31 @@ impl Dashboard {
                 ui.ctx().request_repaint_after(crate::motion::FRAME);
             }
         }
-        ui.spacing_mut().item_spacing = egui::vec2(12., 10.);
+        ui.spacing_mut().item_spacing = egui::vec2(12., 12.);
         if narrow {
             ui.spacing_mut().interact_size.y = 48.;
             ui.spacing_mut().button_padding = egui::vec2(10., 6.);
         }
         if tab == 1 {
-            panel(ui, |ui| {
-                ui.set_min_height(ui.available_height());
-                self.chat(ui);
-            });
+            self.chat(ui, !narrow);
             return;
         }
         widgets::form_scroll_area()
             .id_salt(("page", tab))
-            .show(ui, |ui| {
-                match tab {
-                    0 => self.files_workspace(ui),
-                    2 => self.peer.show(ui, &self.runtime, &self.docs.room),
-                    3 => self.about_workspace(ui),
-                    _ => (),
-                }
-                ui.add_space(bottom_padding);
+            .show(ui, |ui| match tab {
+                0 => self.files_workspace(ui),
+                2 => self.peer.show(ui, &self.runtime, &self.docs.room),
+                3 => self.about_workspace(ui),
+                _ => (),
             });
     }
 }
 
 impl eframe::App for Dashboard {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        widgets::CANVAS.to_normalized_gamma_f32()
+    }
+
     #[cfg(target_os = "android")]
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
         self.touch_input.prepare(&mut input.events);
@@ -796,6 +1143,7 @@ impl eframe::App for Dashboard {
                 Ok(s) => {
                     self.running = Some(s);
                     self.history.clear();
+                    self.outgoing.clear();
                     self.cursor = 0;
                     self.page = 0;
                     self.notice.clear();
@@ -828,10 +1176,15 @@ impl eframe::App for Dashboard {
                     .is_some_and(|bottom| safe.bottom() < bottom),
             );
         }
-        let narrow = safe.width() < 600.;
+        let narrow = safe.width() < signal::WIDE + 72.;
         let previous_tab = self.tab;
         let update_was_open = self.update_open;
-        let mut content_bottom = safe.bottom();
+        let clearance = match (self.tab, narrow) {
+            (1, true) => widgets::BOTTOM_NAV_CLEARANCE + 1.,
+            (1, false) => widgets::BOTTOM_NAV_CLEARANCE + 5.,
+            _ => widgets::BOTTOM_NAV_CLEARANCE - 10.,
+        };
+        let content_bottom = (safe.bottom() - clearance).max(safe.top());
         let update_available = self.updates.available.is_some();
         let nav_items = |tab: usize| {
             use widgets::NavIcon;
@@ -844,101 +1197,62 @@ impl eframe::App for Dashboard {
         };
         #[cfg(not(target_os = "android"))]
         egui::TopBottomPanel::top("title-bar")
-            .exact_height(38.)
+            .exact_height(42.)
             .frame(egui::Frame::NONE)
             .show(ctx, widgets::title_bar);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
             .show(ctx, |outer| {
-                let safe = safe.intersect(outer.max_rect());
-                outer.scope_builder(egui::UiBuilder::new().max_rect(safe), |ui| {
-                    ui.set_clip_rect(safe);
-                    if !narrow {
-                        egui::SidePanel::left("navigation")
-                            .exact_width(152.)
-                            .frame(
-                                egui::Frame::NONE
-                                    .fill(widgets::SURFACE)
-                                    .inner_margin(egui::Margin::symmetric(8, 0)),
-                            )
+                let mut workspace = safe.intersect(outer.max_rect());
+                workspace.max.y = content_bottom.max(workspace.top());
+                let inset = if narrow { 24. } else { 36. };
+                let top = if narrow && self.tab == 1 {
+                    21.
+                } else if narrow {
+                    29.
+                } else if self.tab == 2 {
+                    28.
+                } else if self.tab == 1 {
+                    30.
+                } else {
+                    32.
+                };
+                workspace.min += egui::vec2(inset, top);
+                workspace.max.x -= inset;
+                if !workspace.is_positive() {
+                    return;
+                }
+                let current_tab = self.tab;
+                outer.scope_builder(egui::UiBuilder::new().max_rect(workspace), |ui| {
+                    ui.set_clip_rect(workspace);
+                    if current_tab == 1 {
+                        let height = if narrow { 66. } else { 62. };
+                        egui::TopBottomPanel::bottom("chat-composer")
+                            .exact_height(height + 10.)
+                            .show_separator_line(false)
+                            .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                                top: 10,
+                                ..egui::Margin::ZERO
+                            }))
                             .show_inside(ui, |ui| {
-                                ui.add_space(8.);
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 4.;
-                                    let width = ui.available_width();
-                                    for (index, (icon, selected, badge)) in
-                                        nav_items(self.tab).into_iter().enumerate()
-                                    {
-                                        if widgets::nav_item(ui, icon, selected, badge, width) {
-                                            self.tab = index;
-                                        }
-                                    }
-                                });
+                                ui.spacing_mut().item_spacing.x = 11.;
+                                self.composer(ui, height);
                             });
                     }
-                    let current_tab = self.tab;
-                    let clearance = if narrow {
-                        widgets::BOTTOM_NAV_CLEARANCE
-                    } else {
-                        0.
-                    };
-                    let pinned_controls = matches!(current_tab, 1 | 2);
-                    // Keep the composer and discovery controls clear of the overlay.
-                    // Scroll-only pages instead extend behind it, with space at the
-                    // end of the list to scroll the last item above the tabs.
-                    let mut workspace = ui.available_rect_before_wrap();
-                    if pinned_controls {
-                        workspace.max.y = (workspace.bottom() - clearance).max(workspace.top());
-                    }
-                    let mut workspace_ui = ui.new_child(egui::UiBuilder::new().max_rect(workspace));
                     egui::CentralPanel::default()
                         .frame(egui::Frame::NONE)
-                        .show_inside(&mut workspace_ui, |ui| {
-                            if current_tab == 2 {
-                                egui::TopBottomPanel::bottom("nearby-peers")
-                                    .exact_height(42.)
-                                    .show_separator_line(!narrow)
-                                    .frame(
-                                        egui::Frame::NONE
-                                            .fill(if narrow {
-                                                egui::Color32::TRANSPARENT
-                                            } else {
-                                                widgets::SURFACE
-                                            })
-                                            .inner_margin(egui::Margin::symmetric(12, 0)),
-                                    )
-                                    .show_inside(ui, |ui| self.peer.show_nearby(ui));
-                            }
-                            if current_tab == 1 {
-                                let height = (ui.available_height() * 0.26).clamp(52., 76.);
-                                egui::TopBottomPanel::bottom("chat-composer")
-                                    .exact_height(height + 16.)
-                                    .show_separator_line(!narrow)
-                                    .frame(
-                                        egui::Frame::NONE
-                                            .fill(if narrow {
-                                                egui::Color32::TRANSPARENT
-                                            } else {
-                                                widgets::SURFACE
-                                            })
-                                            .inner_margin(egui::Margin::symmetric(14, 8)),
-                                    )
-                                    .show_inside(ui, |ui| {
-                                        self.composer(ui, height);
-                                    });
-                            }
-                            egui::CentralPanel::default()
-                                .frame(egui::Frame::NONE.inner_margin(if narrow { 12 } else { 22 }))
-                                .show_inside(ui, |ui| {
-                                    let bottom_padding =
-                                        if pinned_controls { 0. } else { clearance };
-                                    content_bottom = ui.max_rect().bottom() - bottom_padding;
-                                    self.page(ui, current_tab, narrow, bottom_padding);
-                                });
-                        });
+                        .show_inside(ui, |ui| self.page(ui, current_tab, narrow));
                 });
             });
-        if narrow && !self.update_open {
+        #[cfg(not(target_os = "android"))]
+        if !ctx.input(|input| input.viewport().maximized.unwrap_or(false)) {
+            ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("signal-window-outline"),
+            ))
+            .rect_stroke(safe, 12, (1., widgets::LINE), egui::StrokeKind::Inside);
+        }
+        if !self.update_open {
             if let Some(index) = widgets::bottom_nav(ctx, safe, &nav_items(self.tab)) {
                 self.tab = index;
             }
@@ -1028,7 +1342,12 @@ impl eframe::App for Dashboard {
             let tone = crate::toast::tone_of(&text);
             self.toasts.push(text, tone);
         }
-        self.toasts.show(ctx, safe, content_bottom);
+        let notice_bottom = if self.tab == 1 {
+            content_bottom - if narrow { 76. } else { 72. }
+        } else {
+            content_bottom
+        };
+        self.toasts.show(ctx, safe, notice_bottom);
         if self.update_open {
             let release = self.updates.available.as_ref();
             if release.is_none_or(|release| {

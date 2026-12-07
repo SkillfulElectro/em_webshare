@@ -89,6 +89,7 @@ def main():
     output = Path('dist', stem + '.zip')
     output.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp, ZipFile(output, 'w', ZIP_DEFLATED, compresslevel=9) as archive:
+        archive.write('branding/Inter-OFL.txt', 'Inter-OFL.txt')
         if os.environ.get('ABI'):
             archive.write(Path(os.environ['RUNNER_TEMP'], 'emwebshare.apk'), stem + '.apk')
         elif target.endswith('apple-darwin'):
