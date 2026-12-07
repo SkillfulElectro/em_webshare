@@ -1,24 +1,32 @@
 package org.emwebshare.clipboardprobe;
 
 import android.app.Activity;
-import android.content.ClipData;
-import android.content.ClipboardManager;
+import android.os.Bundle;
 import android.util.Log;
+import android.widget.EditText;
 import java.util.regex.Pattern;
 
-/** CI-only second app: Android grants clipboard reads when its window gains focus. */
+/** CI-only second app: paste through an ordinary Android text field. */
 public final class ClipboardProbe extends Activity {
+    private EditText field;
     private boolean checked;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        field = new EditText(this);
+        field.setShowSoftInputOnFocus(false);
+        setContentView(field);
+        field.requestFocus();
+    }
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (!focused || checked) return;
         checked = true;
-        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
-        ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
         String expected = getIntent().getStringExtra("expected");
-        CharSequence actual = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
-        boolean matches = expected != null && actual != null
+        field.onTextContextMenuItem(android.R.id.pasteAsPlainText);
+        CharSequence actual = field.getText();
+        boolean matches = expected != null
                 && (getIntent().getBooleanExtra("pattern", false)
                     ? Pattern.matches(expected, actual) : expected.contentEquals(actual));
         Log.i("EMWSClipboardSmoke", getIntent().getStringExtra("token") + ": " + matches);

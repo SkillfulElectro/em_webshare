@@ -54,9 +54,7 @@ fn update_details(
                         if widgets::primary(ui, "View release", true).clicked() {
                             ctx.open_url(egui::OpenUrl::new_tab(&release.url));
                         }
-                        if ui.button("Copy link").clicked() {
-                            *notice = copy_text(ui.ctx(), &release.url);
-                        }
+                        copy_button(ui, "Copy link", &release.url, notice);
                         let close = ui.button("Close");
                         if opening {
                             close.request_focus();
@@ -90,9 +88,7 @@ fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
         if ui.button("Save certificate…").clicked() {
             *notice = export_certificate(pem);
         }
-        if ui.button("Copy public CA certificate").clicked() {
-            *notice = copy_text(ui.ctx(), pem);
-        }
+        copy_button(ui, "Copy public CA certificate", pem, notice);
     });
 }
 
@@ -261,9 +257,7 @@ impl Dashboard {
                 ui.push_id(url, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.add(egui::Label::new(RichText::new(url).monospace()).wrap());
-                        if ui.button("Copy address").clicked() {
-                            self.notice = copy_text(ui.ctx(), url);
-                        }
+                        copy_button(ui, "Copy address", url, &mut self.notice);
                     })
                 });
             }
@@ -1394,10 +1388,27 @@ pub(crate) fn safe_rect(ctx: &egui::Context) -> egui::Rect {
     screen
 }
 
-fn copy_text(ctx: &egui::Context, text: &str) -> String {
-    match crate::widgets::copy_text(ctx, text) {
-        Ok(()) => "Copied to clipboard".into(),
-        Err(error) => format!("Could not copy to clipboard: {error}"),
+fn copy_button(ui: &mut egui::Ui, label: &str, text: &str, notice: &mut String) {
+    let id = ui.make_persistent_id(("copy-feedback", label));
+    let now = ui.input(|input| input.time);
+    let copied = ui
+        .data(|data| data.get_temp::<f64>(id))
+        .is_some_and(|until| now < until);
+    let button = if copied {
+        format!("✓ {label}")
+    } else {
+        label.into()
+    };
+    if ui.button(button).clicked() {
+        match widgets::copy_text(ui.ctx(), text) {
+            Ok(()) => {
+                ui.data_mut(|data| data.insert_temp(id, now + 1.2));
+                ui.ctx().request_repaint();
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(1200));
+            }
+            Err(error) => *notice = format!("Could not copy to clipboard: {error}"),
+        }
     }
 }
 
