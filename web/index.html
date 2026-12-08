@@ -8,6 +8,8 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" type="image/png" href="/icon.png">
     <link rel="apple-touch-icon" href="/icon.png">
+    <script defer src="scripts.js"></script>
+    <script defer src="sponsor.js"></script>
 </head>
 <body>
 
@@ -62,8 +64,8 @@
                 <a id="sponsor-visit" class="sponsor-link" href="https://github.com/SkillfulElectro/em_webshare/blob/main/SPONSOR_POLICY.md" target="_blank" rel="noopener noreferrer" aria-label="Read the sponsor policy" aria-describedby="sponsor-message">
                     <img id="sponsor-art" src="/sponsor.png" width="72" height="40" alt="">
                     <span class="sponsor-copy">
-                        <strong id="sponsor-title">Sponsor us</strong>
-                        <span id="sponsor-message">Read the sponsor policy.</span>
+                        <strong id="sponsor-title" dir="auto">Sponsor us</strong>
+                        <span id="sponsor-message" dir="auto">Read the sponsor policy.</span>
                         <span class="sponsor-eyebrow" aria-hidden="true">Visit ↗</span>
                     </span>
                 </a>
@@ -133,12 +135,12 @@
             <div id="chat-inner">
                 <div id="chat-user-row">
                     <label for="chat-username-input">Display name</label>
-                    <input id="chat-username-input" type="text" placeholder="User"
+                    <input id="chat-username-input" type="text" dir="auto" placeholder="User"
                            autocomplete="off" spellcheck="false"/>
                 </div>
                 <div id="chat-messages" role="log" aria-label="Messages" tabindex="0"></div>
                 <div id="chat-input-row">
-                    <textarea id="chat-input" rows="2" aria-label="Message"
+                    <textarea id="chat-input" rows="2" dir="auto" aria-label="Message"
                               placeholder="Message…"
                               autocomplete="off" spellcheck="true"></textarea>
                     <button id="chat-send-btn" class="icon-btn send" aria-label="Send message" title="Send message"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11.5 21 3l-8.5 18-2.3-7.2L3 11.5z"/><path d="m10.2 13.8 4.3-4.3"/></svg></button>
@@ -150,7 +152,5 @@
     </div>
     <div id="notification-container" role="status"></div>
 
-    <script src="scripts.js"></script>
-    <script src="sponsor.js"></script>
 </body>
 </html>

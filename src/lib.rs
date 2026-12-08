@@ -9,6 +9,7 @@ mod http3;
 #[cfg(not(target_os = "android"))]
 mod lan;
 mod motion;
+mod native_text;
 mod peer;
 mod peer_ui;
 pub mod server;

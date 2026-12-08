@@ -41,20 +41,7 @@ const EMPHASIS: &str = "Signal Emphasis";
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     // Noto Sans is bundled under the SIL OFL; keep egui's symbol fallbacks.
-    for (name, bytes) in [
-        (
-            "Noto Sans Regular",
-            include_bytes!("../branding/NotoSans-Regular.ttf").as_slice(),
-        ),
-        (
-            "Noto Sans Bold",
-            include_bytes!("../branding/NotoSans-Bold.ttf").as_slice(),
-        ),
-        (
-            "Noto Sans Symbols 2",
-            include_bytes!("../branding/NotoSansSymbols2-Regular.ttf").as_slice(),
-        ),
-    ] {
+    for (name, bytes) in bundled_fonts() {
         fonts
             .font_data
             .insert(name.into(), egui::FontData::from_static(bytes).into());
@@ -72,6 +59,42 @@ pub fn install_fonts(ctx: &egui::Context) {
         .families
         .insert(egui::FontFamily::Name(EMPHASIS.into()), emphasis);
     ctx.set_fonts(fonts);
+}
+
+pub(crate) fn bundled_fonts() -> impl Iterator<Item = (&'static str, &'static [u8])> {
+    use std::sync::OnceLock;
+
+    static REGULAR: OnceLock<Vec<u8>> = OnceLock::new();
+    static BOLD: OnceLock<Vec<u8>> = OnceLock::new();
+    static SYMBOLS: OnceLock<Vec<u8>> = OnceLock::new();
+    [
+        (
+            "Noto Sans Regular",
+            include_bytes!(concat!(env!("OUT_DIR"), "/NotoSans-Regular.deflate")).as_slice(),
+            &REGULAR,
+        ),
+        (
+            "Noto Sans Bold",
+            include_bytes!(concat!(env!("OUT_DIR"), "/NotoSans-Bold.deflate")).as_slice(),
+            &BOLD,
+        ),
+        (
+            "Noto Sans Symbols 2",
+            include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/NotoSansSymbols2-Regular.deflate"
+            ))
+            .as_slice(),
+            &SYMBOLS,
+        ),
+    ]
+    .into_iter()
+    .map(|(name, bytes, inflated)| {
+        let font = inflated.get_or_init(|| {
+            miniz_oxide::inflate::decompress_to_vec(bytes).expect("unpack bundled typeface")
+        });
+        (name, font.as_slice())
+    })
 }
 
 pub fn emphasis(size: f32) -> FontId {

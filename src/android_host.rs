@@ -2,7 +2,7 @@ use crate::widgets::KeyboardField;
 use anyhow::{Context, Result};
 use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 use jni::{
-    objects::{GlobalRef, JObject, JString, JValue},
+    objects::{GlobalRef, JIntArray, JObject, JString, JValue},
     sys::JavaVM as RawJavaVM,
     JNIEnv, JavaVM,
 };
@@ -365,6 +365,52 @@ fn exception_message(env: &mut JNIEnv<'_>) -> String {
     } else {
         parts.join(": ")
     }
+}
+
+pub(crate) struct EmojiBitmap {
+    pub width: usize,
+    pub left: i32,
+    pub top: i32,
+    pub pixels: Vec<i32>,
+}
+
+pub(crate) fn rasterize_emoji(text: &str, size: f32) -> Option<EmojiBitmap> {
+    with_activity(|env, activity| {
+        let text = env.new_string(text)?;
+        let result = env.call_method(
+            activity,
+            "rasterizeEmoji",
+            "(Ljava/lang/String;F)[I",
+            &[JValue::Object(&text), JValue::Float(size)],
+        )?;
+        let pixels = JIntArray::from(result.l()?);
+        if pixels.is_null() {
+            return Ok(None);
+        }
+        let count = env.get_array_length(&pixels)? as usize;
+        if count <= 3 {
+            return Ok(None);
+        }
+        let mut header = [0; 3];
+        env.get_int_array_region(&pixels, 0, &mut header)?;
+        let [width, left, top] = header;
+        if width <= 0 || (count - header.len()) % width as usize != 0 {
+            return Ok(None);
+        }
+        let mut pixels_out = vec![0; count - header.len()];
+        env.get_int_array_region(&pixels, header.len() as i32, &mut pixels_out)?;
+        if pixels_out.iter().all(|pixel| *pixel as u32 >> 24 == 0) {
+            return Ok(None);
+        }
+        Ok(Some(EmojiBitmap {
+            width: width as usize,
+            left,
+            top,
+            pixels: pixels_out,
+        }))
+    })
+    .ok()
+    .flatten()
 }
 
 pub fn copy_text(text: &str) -> Result<()> {

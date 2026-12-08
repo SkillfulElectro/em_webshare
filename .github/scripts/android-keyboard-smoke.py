@@ -6,12 +6,15 @@ and confirms a persistent notice is visible during an input-method check.
 
 import csv
 import io
+import json
 import re
 import shlex
+import ssl
 import struct
 import subprocess
 import sys
 import time
+import urllib.request
 import uuid
 
 from PIL import Image, ImageOps
@@ -432,13 +435,14 @@ def chat_send_button(png, dock_y):
     return (left + right) // 2, (rows[0][0] + rows[-1][0]) // 2
 
 
-def chat_copy_button(png, send_y):
+def chat_copy_button(png, send_y, *, incoming=False):
     """Locate the bottommost Copy tile, belonging to the latest message."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width = image.width
     pixels = image.load()
+    start = width // 2 if incoming else width * 3 // 4
     for y in range(send_y - round(width * .07), 0, -1):
-        span = [x for x in range(width * 3 // 4, width) if pixels[x, y] == SIGNAL_COPY]
+        span = [x for x in range(start, width) if pixels[x, y] == SIGNAL_COPY]
         # Near the rounded bottom the fill is uninterrupted by the glyph.
         if len(span) >= round(width * .035) and span[-1] - span[0] < width * .10:
             return (span[0] + span[-1]) // 2, y - round(width * .02)
@@ -641,6 +645,45 @@ def check_host_clipboard(files_tab):
         r"-----BEGIN CERTIFICATE-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+-----END CERTIFICATE-----\r?\n?",
         pattern=True,
     )
+
+
+def check_multilingual_room_chat(chat_tab):
+    message = "سلام دنیا 123\n你好 日本語 한국어\nTiếng Việt नमस्ते தமிழ் 👩🏽‍💻 😀"
+    port = int(adb("forward", "tcp:0", "tcp:8000").strip())
+    try:
+        # The smoke room uses a newly generated local CA. This forwarded HTTPS
+        # connection stays on the runner and goes only to the test emulator.
+        request = urllib.request.Request(
+            f"https://127.0.0.1:{port}/api/chat",
+            json.dumps({"username": "علی 😀", "message": message}, ensure_ascii=False).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(
+            request, context=ssl._create_unverified_context(), timeout=15,
+        ) as reply:
+            if reply.status != 201:
+                raise AssertionError(f"multilingual message was not accepted: {reply.status}")
+    finally:
+        adb("forward", "--remove", f"tcp:{port}")
+    tap_dock_after_copy(chat_tab)
+    for _ in range(8):
+        time.sleep(0.6)
+        png = screenshot("chat-multilingual")
+        send = chat_send_button(png, chat_tab[1])
+        copy = chat_copy_button(png, send[1], incoming=True) if send else None
+        if not copy:
+            continue
+        # Look for the amber emoji above Copy, away from the app's green UI.
+        image = Image.open(io.BytesIO(png)).convert("RGB")
+        bottom = copy[1] - round(image.width * .025)
+        top = max(0, bottom - round(image.width * .25))
+        region = image.crop((0, top, image.width, bottom))
+        if not any(r > 180 and g > 85 and r - b > 80 for r, g, b in region.getdata()):
+            continue
+        adb("shell", "input", "tap", *map(str, copy))
+        check_system_clipboard(message)
+        return
+    raise AssertionError("the multilingual chat bubble did not show a color emoji above Copy")
 
 
 def main(apk, clipboard_probe):
@@ -847,6 +890,7 @@ def main(apk, clipboard_probe):
         raise AssertionError("the approval toast was not visible for copying")
     check_system_clipboard("Plain HTTP requires explicit approval")
     check_host_clipboard(files_tab)
+    check_multilingual_room_chat(chat_tab)
     print("Android keyboard, focus, and clipboard checks passed", flush=True)
 
 

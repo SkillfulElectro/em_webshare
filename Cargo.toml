@@ -17,7 +17,9 @@ semver = { version = "1", features = ["serde"] }
 if-addrs = "0.15"
 walkdir = "2"
 anyhow = "1"
+ab_glyph = "0.2"
 base64 = "0.22"
+cosmic-text = { version = "0.19", default-features = false, features = ["fontconfig", "swash"] }
 async-stream = "0.3"
 futures-util = { version = "0.3", default-features = false }
 h3 = "0.0.8"
@@ -33,6 +35,7 @@ rcgen = { version = "0.13", features = ["x509-parser"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 webpki-roots = "1"
 ring = "0.17"
+miniz_oxide = "0.8"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 tempfile = "3"
@@ -42,6 +45,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 tower = { version = "0.5", features = ["util"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tower-http = { version = "0.6", features = ["fs"] }
+unicode-properties = { version = "0.1", default-features = false, features = ["emoji"] }
+unicode-segmentation = "1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 directories = "6"
@@ -52,7 +57,13 @@ android-activity = { version = "0.6", features = ["native-activity"] }
 jni = "0.21"
 ndk-context = "0.1"
 
+[build-dependencies]
+miniz_oxide = "0.8"
+
+[patch.crates-io]
+egui_glow = { path = "vendor/egui_glow" }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = "debuginfo"
+strip = "symbols"

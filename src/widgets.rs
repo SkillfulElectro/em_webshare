@@ -639,38 +639,51 @@ fn tapping_a_text_field_requests_the_keyboard_without_locking_the_ui() {
 #[cfg(any(target_os = "android", test))]
 fn word_at(text: &str, index: usize) -> Option<egui::text::CCursorRange> {
     use egui::text::{CCursor, CCursorRange};
-    let chars: Vec<_> = text.chars().collect();
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut index = index.min(chars.len());
-    if !chars.get(index).is_some_and(|&c| word(c)) && index > 0 && word(chars[index - 1]) {
-        index -= 1;
-    }
-    let c = *chars.get(index)?;
-    if c.is_whitespace() {
-        return None;
-    }
-    let mut start = index;
-    let mut end = index + 1;
-    if word(c) {
-        while start > 0 && word(chars[start - 1]) {
-            start -= 1;
+    use unicode_segmentation::UnicodeSegmentation as _;
+
+    let selection = |start, end| CCursorRange::two(CCursor::new(start), CCursor::new(end));
+    // Keep egui's character offsets in logical order. Unicode word breaks keep
+    // combining marks with their base; emoji and punctuation select one grapheme.
+    let mut start = 0;
+    let mut previous_word = None;
+    for part in text.split_word_bounds() {
+        let end = start + part.chars().count();
+        let is_word = part.chars().any(|ch| ch.is_alphanumeric() || ch == '_');
+        if index < end {
+            if is_word {
+                return Some(selection(start, end));
+            }
+            if index == start && previous_word.is_some() {
+                return previous_word;
+            }
+            let mut offset = start;
+            for cluster in part.graphemes(true) {
+                let next = offset + cluster.chars().count();
+                if index < next {
+                    return (!cluster.chars().all(char::is_whitespace))
+                        .then(|| selection(offset, next));
+                }
+                offset = next;
+            }
         }
-        while end < chars.len() && word(chars[end]) {
-            end += 1;
-        }
+        previous_word = is_word.then(|| selection(start, end));
+        start = end;
     }
-    Some(CCursorRange::two(CCursor::new(start), CCursor::new(end)))
+    previous_word
 }
 
 #[cfg(test)]
 #[test]
 fn long_press_selects_the_word_under_the_caret() {
-    let selected = |index| {
-        let [start, end] = word_at("héllo world", index).unwrap().sorted();
+    let selected = |text, index| {
+        let [start, end] = word_at(text, index).unwrap().sorted();
         start.index..end.index
     };
-    assert_eq!(selected(5), 0..5);
-    assert_eq!(selected(8), 6..11);
+    assert_eq!(selected("héllo world", 5), 0..5);
+    assert_eq!(selected("héllo world", 8), 6..11);
+    assert_eq!(selected("a\u{0301} سلام", 1), 0..2);
+    assert_eq!(selected("a\u{0301} سلام", 4), 3..7);
+    assert_eq!(selected("👩🏽‍💻!", 2), 0..4);
     assert!(word_at("", 0).is_none());
 }
 
@@ -1561,13 +1574,14 @@ fn switch_position(ui: &egui::Ui, response: &egui::Response, rect: egui::Rect, o
     position
 }
 
-fn message_date(msg: &Message) -> Option<time::OffsetDateTime> {
-    msg.sent_at
-        .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
-        .map(|date| {
-            let offset = time::UtcOffset::local_offset_at(date).unwrap_or(time::UtcOffset::UTC);
-            date.to_offset(offset)
-        })
+#[derive(Default)]
+struct MessageClock;
+
+impl egui::cache::ComputerMut<(i64, i64), Option<time::OffsetDateTime>> for MessageClock {
+    fn compute(&mut self, (seconds, _minute): (i64, i64)) -> Option<time::OffsetDateTime> {
+        let date = time::OffsetDateTime::from_unix_timestamp(seconds).ok()?;
+        Some(date.to_offset(time::UtcOffset::local_offset_at(date).ok()?))
+    }
 }
 
 fn chat_day(ui: &mut egui::Ui, label: &str) {
@@ -1589,19 +1603,12 @@ fn chat_day(ui: &mut egui::Ui, label: &str) {
     );
 }
 
-fn sent_time(msg: &Message) -> String {
-    let clock = msg
-        .sent_at
-        .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
-        .and_then(|date| {
-            let local = date.to_offset(time::UtcOffset::local_offset_at(date).ok()?);
-            Some((local.hour(), local.minute()))
-        })
-        .or_else(|| {
-            let (hour, minute) = msg.time.split_once(':')?;
-            let (hour, minute) = (hour.parse::<u8>().ok()?, minute.parse::<u8>().ok()?);
-            (hour < 24 && minute < 60).then_some((hour, minute))
-        });
+fn sent_time(msg: &Message, local: Option<time::OffsetDateTime>) -> String {
+    let clock = local.map(|date| (date.hour(), date.minute())).or_else(|| {
+        let (hour, minute) = msg.time.split_once(':')?;
+        let (hour, minute) = (hour.parse::<u8>().ok()?, minute.parse::<u8>().ok()?);
+        (hour < 24 && minute < 60).then_some((hour, minute))
+    });
     match clock {
         Some((hour, minute)) => format!(
             "Sent {}:{minute:02} {}",
@@ -1612,16 +1619,15 @@ fn sent_time(msg: &Message) -> String {
     }
 }
 
-fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) {
+fn bubble(ui: &mut egui::Ui, msg: &Message, local: Option<time::OffsetDateTime>, outgoing: bool) {
+    use crate::native_text;
     use crate::signal::Glyph;
     let font = egui::FontId::proportional(14.);
     let compact = ui.available_width() < 500.;
     let max_width = ui.available_width() * if compact { 0.82 } else { 0.55 };
-    let natural = ui
-        .painter()
-        .layout(msg.message.clone(), font, INK, (max_width - 28.).max(1.))
-        .size()
-        .x;
+    let content = (max_width - 28.).max(1.);
+    let measured = native_text::layout(ui.ctx(), &msg.message, font.clone(), INK, content, None);
+    let natural = measured.size().x;
     let extra_width = if compact { 52. } else { 94. };
     let min_width = match (compact, outgoing) {
         (true, true) => 254.,
@@ -1683,7 +1689,7 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) {
                         } else {
                             &msg.username
                         };
-                        let timestamp = sent_time(msg);
+                        let timestamp = sent_time(msg, local);
                         let time_width = ui
                             .painter()
                             .layout_no_wrap(
@@ -1697,17 +1703,28 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) {
                             (ui.available_width() - ui.spacing().item_spacing.x - time_width - 5.)
                                 .max(1.);
                         let name_font = crate::signal::emphasis(13.);
-                        let name = elide_with_font(
-                            ui.painter(),
-                            name.lines().next().unwrap_or("User"),
-                            &name_font,
-                            name_width,
-                        );
-                        ui.add(
-                            egui::Label::new(RichText::new(name).font(name_font).color(PRIMARY))
+                        let first_line = name.lines().next().unwrap_or("User");
+                        if native_text::needs_shaping(first_line) {
+                            let block = native_text::layout(
+                                ui.ctx(),
+                                first_line,
+                                name_font,
+                                PRIMARY,
+                                name_width,
+                                Some(1),
+                            );
+                            native_text::show(ui, name, &block).on_hover_text(name);
+                        } else {
+                            let name =
+                                elide_with_font(ui.painter(), first_line, &name_font, name_width);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(name).font(name_font).color(PRIMARY),
+                                )
                                 .selectable(false),
-                        )
-                        .on_hover_text(&msg.username);
+                            )
+                            .on_hover_text(&msg.username);
+                        }
                         let gap = start + 47. - ui.cursor().left();
                         if gap > 0. && ui.available_width() >= time_width + gap {
                             ui.add_space(gap);
@@ -1717,11 +1734,21 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) {
                                 .selectable(false),
                         );
                     });
-                    ui.add(
-                        egui::Label::new(RichText::new(&msg.message).size(14.))
-                            .wrap()
-                            .selectable(false),
-                    );
+                    if native_text::needs_shaping(&msg.message) {
+                        let available = ui.available_width();
+                        let block = if available < content {
+                            native_text::layout(ui.ctx(), &msg.message, font, INK, available, None)
+                        } else {
+                            measured
+                        };
+                        native_text::show(ui, &msg.message, &block);
+                    } else {
+                        ui.add(
+                            egui::Label::new(RichText::new(&msg.message).size(14.))
+                                .wrap()
+                                .selectable(false),
+                        );
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                         let (target, _) =
                             ui.allocate_exact_size(egui::vec2(44., 35.), egui::Sense::hover());
@@ -1786,7 +1813,7 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) {
 
 pub fn conversation(
     ui: &mut egui::Ui,
-    messages: &[Message],
+    messages: &[std::sync::Arc<Message>],
     outgoing: &std::collections::BTreeSet<u64>,
     max_height: f32,
     show_dates: bool,
@@ -1810,15 +1837,26 @@ pub fn conversation(
             } else {
                 20.
             };
-            let today = show_dates.then(|| {
-                time::OffsetDateTime::now_local()
-                    .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
-                    .date()
-            });
+            let now = time::OffsetDateTime::now_utc();
+            let today = show_dates.then(|| time::OffsetDateTime::now_local().unwrap_or(now).date());
+            // Expire cached offsets so a system time zone change takes effect.
+            let minute = now.unix_timestamp().div_euclid(60);
             let mut previous = None;
             for message in messages {
+                let local = message.sent_at.and_then(|seconds| {
+                    ui.memory_mut(|memory| {
+                        memory
+                            .caches
+                            .cache::<egui::cache::FrameCache<_, MessageClock>>()
+                            .get((seconds, minute))
+                    })
+                });
                 if let Some(today) = today {
-                    let date = message_date(message).map(|date| date.date());
+                    let date = local
+                        .or_else(|| {
+                            time::OffsetDateTime::from_unix_timestamp(message.sent_at?).ok()
+                        })
+                        .map(|date| date.date());
                     if let Some(date) = date.filter(|date| Some(*date) != previous) {
                         let label = if date == today {
                             "TODAY".into()
@@ -1833,7 +1871,7 @@ pub fn conversation(
                     previous = date;
                 }
                 ui.push_id(message.id, |ui| {
-                    bubble(ui, message, outgoing.contains(&message.id));
+                    bubble(ui, message, local, outgoing.contains(&message.id));
                 });
             }
         });
@@ -1896,9 +1934,11 @@ fn copy_message(ctx: &egui::Context, text: &str) -> bool {
 }
 
 fn message_editor(ui: &mut egui::Ui, draft: &mut String, height: f32) -> (egui::Response, bool) {
+    let font = egui::FontId::proportional(14.);
+    crate::native_text::add_editor_fallbacks(ui.ctx(), draft, &font);
     let edit = egui::TextEdit::multiline(draft)
         .desired_rows(1)
-        .font(egui::FontId::proportional(14.))
+        .font(font)
         .min_size(egui::vec2(0., height))
         .margin(egui::Margin::ZERO)
         .desired_width(ui.available_width())
@@ -2010,12 +2050,12 @@ fn desktop_chat_enter_edits_or_sends_only_when_the_message_has_focus() {
         frame(
             true,
             vec![
-                Event::Ime(ImeEvent::Commit("あ".into())),
+                Event::Ime(ImeEvent::Commit("あ سلام नमस्ते 👩🏽‍💻".into())),
                 press(),
                 release()
             ]
         ),
-        (false, "Hello\nあ".into())
+        (false, "Hello\nあ سلام नमस्ते 👩🏽‍💻".into())
     );
     assert!(frame(true, vec![press(), release()]).0);
     assert!(!frame(false, vec![press(), release()]).0);
@@ -2023,6 +2063,9 @@ fn desktop_chat_enter_edits_or_sends_only_when_the_message_has_focus() {
 
 pub fn display_name(ui: &mut egui::Ui, username: &mut String) -> bool {
     use crate::signal::Glyph;
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let editor_font = egui::TextStyle::Body.resolve(ui.style());
+    crate::native_text::add_editor_fallbacks(ui.ctx(), username, &editor_font);
     card()
         .inner_margin(egui::Margin::symmetric(9, 8))
         .corner_radius(14)
@@ -2030,14 +2073,16 @@ pub fn display_name(ui: &mut egui::Ui, username: &mut String) -> bool {
             crate::signal::row(ui, 36., |ui| {
                 let (badge, _) =
                     ui.allocate_exact_size(egui::Vec2::splat(36.), egui::Sense::hover());
-                let initial = username.trim().chars().next().unwrap_or('U');
+                let initial = username.trim().graphemes(true).next().unwrap_or("U");
                 ui.painter().rect_filled(badge, 10, SELECTED);
-                ui.painter().text(
+                crate::native_text::single_line(
+                    ui.painter(),
                     badge.center(),
                     egui::Align2::CENTER_CENTER,
-                    initial.to_uppercase().to_string(),
+                    &initial.to_uppercase(),
                     egui::FontId::proportional(15.),
                     PRIMARY,
+                    badge.width() - 4.,
                 );
                 let width = (ui.available_width() - ui.spacing().item_spacing.x - 36.).max(24.);
                 let result = ui

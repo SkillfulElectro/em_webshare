@@ -79,6 +79,7 @@ function showNotification(msg, isError) {
     d.className = 'notification' + (isError ? ' error' : '');
     var text = document.createElement('button');
     text.type = 'button'; text.className = 'notification-copy'; text.textContent = msg;
+    text.dir = 'auto';
     text.setAttribute('aria-label', msg + '. Copy notice.');
     text.title = 'Copy notice';
     var close = document.createElement('button');
@@ -216,7 +217,7 @@ function renderFileList(result) {
     document.getElementById('download-list').innerHTML = result.files.map(function (file) {
         var name = escapeHtml(file.name);
         return '<div class="download-item">' + fileBadge(file.name) + '<div class="file-info">' +
-            '<span class="file-name" title="' + name + '">' + name + '</span>' +
+            '<span class="file-name" dir="auto" title="' + name + '">' + name + '</span>' +
             '<span class="file-size">' + formatSize(file.size) + '</span></div>' +
             '<a class="download-btn" aria-label="Download ' + name + '" download="' + name +
             '" href="/api/download?file=' + encodeURIComponent(file.name) + '">Download</a></div>';
@@ -285,6 +286,7 @@ function transferRow(filename, incoming) {
     var title = row.querySelector('.progress-info > span');
     title.title = filename;
     title.textContent = filename;
+    title.dir = 'auto';
     var meter = row.querySelector('.progress-bar-container');
     meter.setAttribute('aria-label', (incoming ? 'Incoming: ' : 'Uploading: ') + filename);
     var fill = row.querySelector('.progress-bar-fill');
@@ -362,6 +364,7 @@ function renderWaitingUploads() {
         var row = document.createElement('li');
         var name = document.createElement('span');
         name.textContent = name.title = file.name;
+        name.dir = 'auto';
         var cancel = document.createElement('button');
         cancel.type = 'button';
         cancel.className = 'cancel-btn';
@@ -524,8 +527,16 @@ function connectSSE() {
 }
 
 var chatUsername = '';
-var chatOffset = 0, chatTarget = 0, chatRequest = null;
+var chatOffset = 0, chatTarget = 0, chatRequest = null, chatAbort = null;
 var chatRetryTimer, chatSyncQueued = false;
+var CHAT_VISIBLE_LIMIT = 300;
+var bubbleText = new WeakMap();
+
+function copyChatBubble(bubble) {
+    copyText(bubbleText.get(bubble)).then(function (copied) {
+        showNotification(copied ? 'Message copied' : 'Copy failed', !copied);
+    });
+}
 
 try { chatUsername = localStorage.getItem('emwebshare_username') || ''; } catch (e) {}
 
@@ -545,6 +556,7 @@ function initChat() {
     var sendBtn       = document.getElementById('chat-send-btn');
     var toggle        = document.getElementById('chat-toggle');
     var body          = document.getElementById('chat-body');
+    var messages      = document.getElementById('chat-messages');
 
     usernameInput.value = chatUsername;
 
@@ -564,6 +576,23 @@ function initChat() {
         if (e.button === 0 && document.activeElement === chatInput) e.preventDefault();
     });
     sendBtn.onclick = sendChatMessage;
+    messages.addEventListener('mousedown', function (event) {
+        if (document.activeElement === chatInput && event.target.closest('.chat-msg')) event.preventDefault();
+    });
+    messages.addEventListener('click', function (event) {
+        var bubble = event.target.closest('.chat-msg');
+        if (!bubble) return;
+        var selection = window.getSelection();
+        if (selection && !selection.isCollapsed && selection.containsNode(bubble, true)) return;
+        copyChatBubble(bubble);
+    });
+    messages.addEventListener('keydown', function (event) {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        var bubble = event.target.closest('.chat-msg');
+        if (!bubble) return;
+        event.preventDefault();
+        copyChatBubble(bubble);
+    });
     chatInput.onkeydown = function (e) {
         // WebKit can report isComposing=false on the candidate-acceptance key.
         if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 &&
@@ -598,7 +627,9 @@ function pollChat() {
     var target = chatTarget;
     var offset = chatOffset;
     var retry = false;
-    chatRequest = fetch('/api/chat/history?offset=' + offset)
+    chatAbort = new AbortController();
+    chatRequest = fetch('/api/chat/history?offset=' + offset + '&limit=' + CHAT_VISIBLE_LIMIT,
+        { signal: chatAbort.signal })
         .then(function (r) {
             if (r.status === 401 && generation === roomGeneration) askPassword();
             if (!r.ok) throw new Error('Failed to load chat');
@@ -616,6 +647,7 @@ function pollChat() {
         }).catch(function () { retry = true; }).finally(function () {
             if (generation !== roomGeneration) return;
             chatRequest = null;
+            chatAbort = null;
             if (pwModalActive) return;
             if (chatSyncQueued || (chatTarget > target && chatOffset < chatTarget)) {
                 chatSyncQueued = false;
@@ -636,6 +668,8 @@ function resetRoomView() {
     chatSyncQueued = false;
     document.getElementById('download-progress-container').replaceChildren();
     serverUploadItems = Object.create(null);
+    if (chatAbort) chatAbort.abort();
+    chatAbort = null;
     chatRequest = null;
     chatOffset = chatTarget = 0;
     document.getElementById('chat-messages').replaceChildren();
@@ -686,55 +720,37 @@ function chatBubble(m) {
     div.innerHTML =
         '<div class="chat-msg-header">' +
             (hasUser
-                ? '<span class="chat-username">' + escapeHtml(m.username) + '</span>'
+                ? '<bdi class="chat-username">' + escapeHtml(m.username) + '</bdi>'
                 : '<span class="chat-anon">User</span>') +
             (m.time ? '<span class="chat-time">' + escapeHtml(m.time) + '</span>' : '') +
         '</div>' +
-        '<div class="chat-text">' + escapeHtml(m.message) + '</div>';
+        '<div class="chat-text" dir="auto">' + escapeHtml(m.message) + '</div>';
 
-    var msgText = m.message;
-    async function doCopy() {
-        var copied = await copyText(msgText);
-        showNotification(copied ? 'Message copied' : 'Copy failed', !copied);
-    }
-
-    div.addEventListener('mousedown', function (event) {
-        // Keep the composing field focused on a mouse click while still
-        // allowing ordinary selection in the message when not composing.
-        if (document.activeElement === document.getElementById('chat-input')) event.preventDefault();
-    });
-    div.addEventListener('click', function () {
-        var selection = window.getSelection();
-        if (selection && !selection.isCollapsed && selection.containsNode(div, true)) return;
-        doCopy();
-    });
-    div.addEventListener('keydown', function (event) {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        doCopy();
-    });
-
+    bubbleText.set(div, m.message);
     return div;
 }
 
 function appendChatMessages(messages) {
     var box = document.getElementById('chat-messages');
     var follow = box.scrollHeight - box.clientHeight - box.scrollTop < 32;
-    var visible = messages.slice(-300);
-    while (box.children.length + visible.length > 300) box.removeChild(box.firstChild);
+    var visible = messages.length > CHAT_VISIBLE_LIMIT ? messages.slice(-CHAT_VISIBLE_LIMIT) : messages;
+    while (box.children.length + visible.length > CHAT_VISIBLE_LIMIT) box.removeChild(box.firstChild);
     box.append(...visible.map(chatBubble));
     if (follow) box.scrollTop = box.scrollHeight;
 }
 
 document.addEventListener('DOMContentLoaded', function () {
+    var certificateCheck;
     document.getElementById('project-info-button').onclick = function () {
         document.getElementById('project-info').showModal();
+        if (certificateCheck) return;
+        certificateCheck = fetch('/cert.crt', { method: 'HEAD' })
+            .then(function (r) {
+                document.getElementById('cert-download-link').hidden = !r.ok;
+                if (!r.ok && r.status !== 404) certificateCheck = null;
+            })
+            .catch(function () { certificateCheck = null; });
     };
-    fetch('/cert.crt', { method: 'HEAD' })
-        .then(function (r) {
-            if (r.ok) document.getElementById('cert-download-link').hidden = false;
-        })
-        .catch(function () {});
     loadFileList(false);
     connectSSE();
     initChat();

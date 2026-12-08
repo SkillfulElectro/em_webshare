@@ -76,7 +76,7 @@ test('live chat fills gaps in order without duplicating history', async () => {
     assert.equal(requests.length, 1);
     requests[0].reply(chat(1, 2, 3));
     await settle();
-    assert.equal(requests[1].url, '/api/chat/history?offset=3');
+    assert.equal(requests[1].url, '/api/chat/history?offset=3&limit=300');
     context.renderIncomingChatMessage({ id: 4 });
     requests[1].reply(chat(4, 5));
     await settle();
@@ -87,6 +87,7 @@ test('a room reset ignores older history and clears the file pager immediately',
     const { context, requests, messages, elements } = room();
     context.pollChat();
     context.resetRoomView();
+    assert.equal(requests[0].signal.aborted, true);
     assert.equal(elements.get('file-pager').hidden, true);
     requests[0].reply(chat(6, 7));
     requests[1].reply(chat(1, 2));
@@ -101,7 +102,7 @@ test('opening SSE catches up even when the initial history request is still runn
     streams[0].onopen();
     requests[0].reply(chat(1));
     await settle();
-    assert.equal(requests[1].url, '/api/chat/history?offset=1');
+    assert.equal(requests[1].url, '/api/chat/history?offset=1&limit=300');
     requests[1].reply(chat(2));
     await settle();
     assert.deepEqual(messages, [1, 2]);
@@ -200,6 +201,31 @@ test('catch-up renders only the retained bubbles, in order, without moving a rea
     assert.equal(context.chatOffset, 500);
 });
 
+test('delegated chat copy preserves the composer and respects text selection', async () => {
+    const { context } = room({ renderChat: true });
+    context.window = { getSelection: () => ({ isCollapsed: false, containsNode: () => true }) };
+    const copied = [];
+    context.copyText = async text => { copied.push(text); return true; };
+    context.showNotification = () => {};
+    context.initChat();
+    context.appendChatMessages([{ id: 1, message: 'Copy this exactly\n<with markup>' }]);
+    const box = context.document.getElementById('chat-messages');
+    const [bubble] = box.children;
+    const target = { closest: selector => selector === '.chat-msg' ? bubble : null };
+    let prevented = 0;
+    const preventDefault = () => prevented++;
+    context.document.activeElement = context.document.getElementById('chat-input');
+    box.mousedown({ target, preventDefault });
+    box.click({ target });
+    assert.equal(prevented, 1);
+    assert.deepEqual(copied, []);
+    box.keydown({ target, key: 'Enter', preventDefault });
+    context.window.getSelection = () => null;
+    box.click({ target });
+    assert.equal(prevented, 2);
+    assert.deepEqual(copied, Array(2).fill('Copy this exactly\n<with markup>'));
+});
+
 test('an old send completion cannot clear a draft in a new room', async () => {
     const { context, requests } = room();
     const field = context.document.getElementById('chat-input');
@@ -217,6 +243,26 @@ test('an old send completion cannot clear a draft in a new room', async () => {
     await settle();
     assert.equal(field.value, '');
     assert.equal(send.disabled, false);
+});
+
+test('multilingual chat isolates names and preserves the original text on send and copy', async () => {
+    const { context, requests } = room({ renderChat: true });
+    const username = 'علی 👩🏽‍💻';
+    const message = 'سلام دنیا! <نمونه> 123\nمرحبا بالعالم\n你好 日本語 한국어 Tiếng Việt नमस्ते தமிழ் 👩🏽‍💻 🇮🇷';
+    context.chatUsername = username;
+    context.document.getElementById('chat-input').value = message;
+    context.sendChatMessage();
+    assert.deepEqual(JSON.parse(requests[0].body), { username, message });
+    requests[0].reply(null, 201);
+    await settle();
+    const bubble = context.chatBubble({ username, message, time: '12:34' });
+    assert.ok(bubble.innerHTML.includes('<bdi class="chat-username">' + username + '</bdi>'));
+    assert.ok(bubble.innerHTML.includes('<div class="chat-text" dir="auto">سلام دنیا! &lt;نمونه&gt; 123\n'));
+    assert.ok(bubble.innerHTML.includes('你好 日本語 한국어 Tiếng Việt नमस्ते தமிழ் 👩🏽‍💻 🇮🇷'));
+    context.copyText = async text => { assert.equal(text, message); return true; };
+    context.showNotification = () => {};
+    context.copyChatBubble(bubble);
+    await settle();
 });
 
 test('the login dialog cancels a scheduled stream reconnect', async () => {
