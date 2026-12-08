@@ -536,9 +536,25 @@ var chatRetryTimer, chatSyncQueued = false;
 var CHAT_VISIBLE_LIMIT = 300;
 var bubbleText = new WeakMap();
 
+var COPY_ICON = '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/>';
+var CHECK_ICON = '<path d="M5 12.5l4.5 4.5L19 7.5"/>';
+
 function copyChatBubble(bubble) {
-    copyText(bubbleText.get(bubble)).then(function (copied) {
+    var button = bubble.querySelector ? bubble.querySelector('.chat-copy') : null;
+    return copyText(bubbleText.get(bubble)).then(function (copied) {
         showNotification(copied ? 'Message copied' : 'Copy failed', !copied);
+        var icon = button && button.querySelector('svg');
+        if (copied && icon) {
+            clearTimeout(button.checkTimer);
+            icon.innerHTML = CHECK_ICON;
+            button.classList.add('copied');
+            button.setAttribute('aria-label', 'Copied');
+            button.checkTimer = setTimeout(function () {
+                icon.innerHTML = COPY_ICON;
+                button.classList.remove('copied');
+                button.setAttribute('aria-label', 'Copy message');
+            }, 1600);
+        }
     });
 }
 
@@ -586,23 +602,12 @@ function initChat() {
     });
     sendBtn.onclick = sendChatMessage;
     messages.addEventListener('mousedown', function (event) {
-        if (document.activeElement === chatInput && event.target.closest('.chat-msg')) event.preventDefault();
+        if (document.activeElement === chatInput && event.target.closest('.chat-copy')) event.preventDefault();
     });
     messages.addEventListener('click', function (event) {
-        var bubble = event.target.closest('.chat-msg');
-        if (!bubble) return;
-        var selection = window.getSelection();
-        if (selection && !selection.isCollapsed && selection.containsNode(bubble, true)) return;
-        copyChatBubble(bubble);
-    });
-    messages.addEventListener('keydown', function (event) {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        // The copy button copies through its own click.
-        if (event.target.closest('.chat-copy')) return;
-        var bubble = event.target.closest('.chat-msg');
-        if (!bubble) return;
-        event.preventDefault();
-        copyChatBubble(bubble);
+        var button = event.target.closest('.chat-copy');
+        var bubble = button && button.closest('.chat-msg');
+        if (bubble) copyChatBubble(bubble);
     });
     chatInput.onkeydown = function (e) {
         // WebKit can report isComposing=false on the candidate-acceptance key.
@@ -716,9 +721,6 @@ function sendChatMessage() {
 function chatBubble(m) {
     var div = document.createElement('div');
     div.className = 'chat-msg';
-    div.tabIndex = 0;
-    div.setAttribute('role', 'button');
-    div.title = 'Copy message';
 
     var hasUser = m.username && m.username.trim();
     if (hasUser && chatUsername.trim() && m.username.trim() === chatUsername.trim()) div.classList.add('mine');
@@ -733,7 +735,7 @@ function chatBubble(m) {
         '<div class="chat-foot">' +
             '<button type="button" class="chat-copy" aria-label="Copy message" title="Copy message">' +
                 '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
-                '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/></svg>' +
+                COPY_ICON + '</svg>' +
             '</button>' +
         '</div>';
 

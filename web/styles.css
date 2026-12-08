@@ -160,12 +160,16 @@ input:not([type=file]), textarea {
     margin-block: .9rem; padding: .25rem 0; border: 0; background: transparent;
 }
 #chat-messages:empty::before { content: 'No messages yet.'; margin-block: auto; color: var(--muted); }
-.chat-msg { flex: none; min-width: min(14rem, 100%); max-width: min(100%, 46rem); background: var(--raised); border: 1px solid var(--line); border-radius: 20px; padding: .8rem 1rem .35rem; cursor: pointer; }
+.chat-msg { flex: none; min-width: min(14rem, 100%); max-width: min(100%, 46rem); background: var(--raised); border: 1px solid var(--line); border-radius: 20px; padding: .8rem 1rem .35rem; }
 .chat-msg.mine { align-self: flex-end; background: var(--selected); border-color: color-mix(in srgb, var(--primary) 40%, var(--line)); }
 .chat-foot { display: flex; justify-content: flex-end; margin-top: .1rem; }
 .chat-copy, .chat-copy:not(:disabled):hover, .chat-copy:not(:disabled):active { border: 0; outline: 0; box-shadow: none; background: transparent; }
 .chat-copy { display: inline-flex; align-items: center; justify-content: center; width: 32px; min-width: 32px; min-height: 32px; padding: 0; border-radius: 10px; color: var(--primary); }
 .chat-copy .icon { width: 17px; height: 17px; }
+.chat-copy { cursor: pointer; }
+.chat-copy.copied, .chat-copy.copied:not(:disabled):hover { color: var(--accent); }
+:root[data-theme=light] .chat-copy.copied { color: #2e7d32; }
+@media (prefers-color-scheme: light) { :root:not([data-theme=dark]) .chat-copy.copied { color: #2e7d32; } }
 .chat-copy:not(:disabled):hover { background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--primary-hover); }
 .chat-copy:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .chat-username { color: var(--primary); font-weight: 650; overflow-wrap: anywhere; }

@@ -201,9 +201,9 @@ test('catch-up renders only the retained bubbles, in order, without moving a rea
     assert.equal(context.chatOffset, 500);
 });
 
-test('delegated chat copy preserves the composer and respects text selection', async () => {
+test('only the copy button copies a chat message, and it shows a check mark', async () => {
     const { context } = room({ renderChat: true });
-    context.window = { getSelection: () => ({ isCollapsed: false, containsNode: () => true }) };
+    context.window = { getSelection: () => null };
     const copied = [];
     context.copyText = async text => { copied.push(text); return true; };
     context.showNotification = () => {};
@@ -211,19 +211,25 @@ test('delegated chat copy preserves the composer and respects text selection', a
     context.appendChatMessages([{ id: 1, message: 'Copy this exactly\n<with markup>' }]);
     const box = context.document.getElementById('chat-messages');
     const [bubble] = box.children;
-    const target = { closest: selector => selector === '.chat-msg' ? bubble : null };
-    let prevented = 0;
-    const preventDefault = () => prevented++;
-    context.document.activeElement = context.document.getElementById('chat-input');
-    box.mousedown({ target, preventDefault });
-    box.click({ target });
-    assert.equal(prevented, 1);
+    const icon = { innerHTML: '' };
+    const classes = new Set();
+    const button = {
+        classList: { add: c => classes.add(c), remove: c => classes.delete(c) },
+        querySelector: () => icon,
+        setAttribute() {},
+        closest: selector => selector === '.chat-msg' ? bubble : null,
+    };
+    bubble.querySelector = () => button;
+    const onBubble = { closest: () => null };
+    box.click({ target: onBubble });
+    await settle();
     assert.deepEqual(copied, []);
-    box.keydown({ target, key: 'Enter', preventDefault });
-    context.window.getSelection = () => null;
-    box.click({ target });
-    assert.equal(prevented, 2);
-    assert.deepEqual(copied, Array(2).fill('Copy this exactly\n<with markup>'));
+    const onButton = { closest: selector => selector === '.chat-copy' ? button : null };
+    box.click({ target: onButton });
+    await settle();
+    assert.deepEqual(copied, ['Copy this exactly\n<with markup>']);
+    assert.ok(classes.has('copied'));
+    assert.match(icon.innerHTML, /M5 12\.5l4\.5 4\.5L19 7\.5/);
 });
 
 test('an old send completion cannot clear a draft in a new room', async () => {

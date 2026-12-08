@@ -1003,42 +1003,57 @@ impl Dashboard {
         signal::heading(ui, "Appearance", 18.);
         ui.add_space(2.);
         let mut changed = false;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.;
-            let width = (ui.available_width() - 16.) / 3.;
-            for choice in Appearance::ALL {
-                let selected = self.settings.appearance == choice;
-                let button = egui::Button::new(
-                    RichText::new(choice.label())
-                        .color(if selected {
-                            widgets::ON_PRIMARY()
-                        } else {
-                            widgets::INK()
-                        })
-                        .size(14.),
-                )
-                .min_size(egui::vec2(width, 40.))
-                .corner_radius(20)
-                .fill(if selected {
-                    widgets::PRIMARY()
-                } else {
-                    widgets::RAISED()
-                });
-                let response = ui.add(button);
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::WidgetType::SelectableLabel,
-                        true,
-                        selected,
-                        choice.label(),
-                    )
-                });
-                if response.clicked() && !selected {
-                    self.settings.appearance = choice;
-                    changed = true;
-                }
+        let (track, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.), egui::Sense::hover());
+        ui.painter().rect(
+            track,
+            24,
+            widgets::RAISED(),
+            egui::Stroke::new(1.0_f32, signal::LINE()),
+            egui::StrokeKind::Inside,
+        );
+        let inner = track.shrink(4.);
+        let cell_width = inner.width() / Appearance::ALL.len() as f32;
+        for (index, choice) in Appearance::ALL.into_iter().enumerate() {
+            let cell = egui::Rect::from_min_size(
+                egui::pos2(inner.left() + cell_width * index as f32, inner.top()),
+                egui::vec2(cell_width, inner.height()),
+            );
+            let selected = self.settings.appearance == choice;
+            let response = ui.interact(
+                cell,
+                ui.id().with(("appearance", index)),
+                egui::Sense::click(),
+            );
+            if selected {
+                ui.painter().rect_filled(cell, 20, widgets::PRIMARY());
+            } else if response.hovered() {
+                ui.painter().rect_filled(cell, 20, widgets::HOVER());
             }
-        });
+            ui.painter().text(
+                cell.center(),
+                egui::Align2::CENTER_CENTER,
+                choice.label(),
+                egui::FontId::proportional(14.),
+                if selected {
+                    widgets::ON_PRIMARY()
+                } else {
+                    widgets::INK()
+                },
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    true,
+                    selected,
+                    choice.label(),
+                )
+            });
+            if response.clicked() && !selected {
+                self.settings.appearance = choice;
+                changed = true;
+            }
+        }
         self.settings_dirty |= changed;
     }
 
