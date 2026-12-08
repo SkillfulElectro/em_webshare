@@ -102,31 +102,13 @@ h2 { font-size: clamp(1.9rem, 5vw, 3rem); font-weight: 750; letter-spacing: -.03
 .hero .actions { margin-top: 1.75rem; }
 .fine { color: var(--muted); font-size: .875rem; font-weight: 600; margin-top: 1.5rem; }
 
-.phone {
-    flex: none; width: min(21.25rem, 100%); display: flex; flex-direction: column; gap: .875rem; padding: 1.4rem 1rem 1rem;
-    background: var(--canvas); border: 2px solid var(--line); border-radius: 2.75rem; box-shadow: 0 30px 60px #00000066; font-size: .94rem;
+.shots { position: relative; flex: none; width: min(34rem, 100%); height: clamp(30rem, 54vw, 41rem); }
+.shot {
+    position: absolute; height: 100%; width: auto; aspect-ratio: 600 / 1204; border-radius: 2rem; border: 2px solid var(--line);
+    box-shadow: 0 30px 60px #0000005c; background: var(--canvas); object-fit: cover;
 }
-.phone b { font-weight: 650; }
-.status { display: flex; justify-content: space-between; padding-inline: .25rem; color: var(--muted); font-size: .8rem; font-weight: 600; }
-.status b { color: var(--ink); font-weight: 700; }
-.name-card { display: flex; align-items: center; gap: .75rem; padding: .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: 1.25rem; }
-.name-card b { display: block; color: var(--ink); line-height: 1.25; }
-.avatar { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: .875rem; background: var(--selected); color: var(--primary); font-weight: 700; }
-.bubble { display: grid; gap: .25rem; padding: .875rem; border-radius: 1.25rem; background: var(--raised); }
-.bubble.out { background: var(--selected); }
-.who { display: flex; align-items: center; gap: .5rem; }
-.who b { color: var(--primary); font-size: .8rem; }
-.who small { display: inline; font-size: .7rem; }
-.bubble .copy { width: 1rem; height: 1rem; justify-self: end; color: var(--primary); stroke-width: 1.8; }
-.composer { display: flex; align-items: center; gap: .625rem; }
-.field { flex: 1; display: flex; align-items: center; height: 3rem; padding-inline: 1rem; border: 1.5px solid var(--primary); border-radius: 1.5rem; color: var(--muted); font-size: .875rem; }
-.send { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: var(--primary); color: var(--on-primary); }
-.send .ic { width: 1.1rem; height: 1.1rem; stroke-width: 2.4; }
-.dock { display: flex; align-items: center; gap: .25rem; padding: .375rem; border-radius: 999px; background: var(--dock); color: var(--dock-ink); border: 1px solid var(--line); }
-.tab { flex: 1; display: flex; align-items: center; justify-content: center; gap: .5rem; height: 2.75rem; border-radius: 999px; }
-.tab .ic { width: 1.25rem; height: 1.25rem; stroke-width: 1.8; }
-.tab.on { flex: 2.4; background: var(--accent); color: #16161a; font-weight: 700; font-size: .875rem; }
-.tab.on .ic { stroke-width: 2; }
+.shot.back { left: 0; top: 2.5rem; height: calc(100% - 2.5rem); opacity: .96; }
+.shot.front { right: 0; top: 0; aspect-ratio: 600 / 1266; height: calc(100% - 1rem); }
 
 .grid { display: grid; gap: 1.5rem; margin-top: 2.25rem; }
 .grid.three { grid-template-columns: repeat(3, 1fr); }
@@ -154,7 +136,7 @@ footer .brand { color: var(--ink); }
 
 @media (max-width: 62rem) {
     .hero { flex-direction: column; align-items: flex-start; }
-    .phone { align-self: center; }
+    .shots { align-self: center; }
     .grid.four { grid-template-columns: repeat(2, 1fr); }
     .top nav { display: none; }
 }

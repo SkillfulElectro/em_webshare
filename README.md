@@ -16,6 +16,14 @@
   <a href="https://github.com/SkillfulElectro/em_webshare/releases"><img src="https://img.shields.io/github/downloads/SkillfulElectro/em_webshare/total?label=all-time%20downloads&amp;color=2c725b" alt="All-time downloads across GitHub Releases"></a>
 </p>
 
+## Screenshots
+
+<p align="center">
+  <img src="site/screenshots/files.jpg" alt="EMWebShare Files tab: host a room with a port, optional password and HTTPS switch, then the shared files list" width="280">
+  &nbsp;&nbsp;
+  <img src="site/screenshots/chat.jpg" alt="EMWebShare Chat tab: display name, a message with a copy button at its bottom right, and the four-tab bar" width="280">
+</p>
+
 ## Downloads
 
 Choose the download for your platform from the [latest release](https://github.com/SkillfulElectro/em_webshare/releases/latest). On macOS, open the DMG and drag **EMWebShare** into **Applications**. For a ZIP (including older macOS releases), extract it before opening the app or installing the APK.
