@@ -288,7 +288,7 @@ def room_field_point(png, password_label, field):
     start, end = (top - search_height, top - 2) if field == "address" \
         else (bottom, bottom + search_height)
     columns = [width * i // 20 for i in range(5, 17)]
-    outlines = [(58, 88, 78), (165, 221, 225)]  # OUTLINE and FOCUS in the native palette
+    outlines = [(76, 76, 94), (196, 191, 255)]  # OUTLINE and FOCUS in the dark native palette
 
     def is_outline(pixel):
         return any(all(abs(a - b) <= 6 for a, b in zip(pixel, outline)) for outline in outlines)
