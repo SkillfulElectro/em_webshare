@@ -1,5 +1,5 @@
-//! Shaped UI labels and editor font fallback. Keep egui's editor and its platform
-//! IME separate from display shaping: visual glyph order is not clipboard order.
+//! Shaped UI labels and chat drafts. Visual glyph order is separate from the
+//! logical UTF-8 used by editing and the clipboard.
 
 use ab_glyph::{Font as _, FontRef};
 use cosmic_text::{
@@ -204,15 +204,27 @@ pub(crate) struct EditorCell {
 }
 
 impl EditorRow {
-    fn new(run: &cosmic_text::LayoutRun<'_>, offset: usize, scale: f32) -> Self {
+    fn new(
+        run: &cosmic_text::LayoutRun<'_>,
+        offset: usize,
+        scale: f32,
+        boundaries: &[usize],
+    ) -> Self {
         let mut cells: Vec<EditorCell> = Vec::new();
         for glyph in run.glyphs {
-            let cluster = &run.text[glyph.start..glyph.end];
-            let count = cluster.graphemes(true).count();
-            let width = glyph.w / count.max(1) as f32;
-            for (column, (index, grapheme)) in cluster.grapheme_indices(true).enumerate() {
-                let start = offset + glyph.start + index;
-                let end = start + grapheme.len();
+            if glyph.start == glyph.end {
+                continue;
+            }
+            // A font can emit separate shaping clusters for pieces of one
+            // grapheme. Find boundaries in the original paragraph, not inside
+            // each glyph, so clicking never splits accents or emoji sequences.
+            let start = boundaries.partition_point(|&byte| byte <= glyph.start) - 1;
+            let end = boundaries.partition_point(|&byte| byte < glyph.end);
+            let count = end - start;
+            let width = glyph.w / count as f32;
+            for (column, pair) in boundaries[start..=end].windows(2).enumerate() {
+                let start = offset + pair[0];
+                let end = offset + pair[1];
                 let (before, after, column) = if glyph.level.is_rtl() {
                     (end, start, count - column - 1)
                 } else {
@@ -351,6 +363,8 @@ impl egui::cache::ComputerMut<LayoutKey<'_>, Arc<Shaped>> for TextLayout {
         let mut size_px = Vec2::ZERO;
         let mut editor_rows = Vec::new();
         let mut line_starts = Vec::new();
+        let mut boundaries = Vec::new();
+        let mut boundary_line = None;
         if key.editor {
             let mut offset = 0;
             for line in &buffer.lines {
@@ -370,7 +384,18 @@ impl egui::cache::ComputerMut<LayoutKey<'_>, Arc<Shaped>> for TextLayout {
                 // Paint relative to the actual row width, then align inside our block.
                 let x0 = if run.rtl { width - run.line_w } else { 0. };
                 if key.editor {
-                    editor_rows.push(EditorRow::new(&run, line_starts[run.line_i], scale));
+                    if boundary_line != Some(run.line_i) {
+                        boundary_line = Some(run.line_i);
+                        boundaries.clear();
+                        boundaries.extend(run.text.grapheme_indices(true).map(|(byte, _)| byte));
+                        boundaries.push(run.text.len());
+                    }
+                    editor_rows.push(EditorRow::new(
+                        &run,
+                        line_starts[run.line_i],
+                        scale,
+                        &boundaries,
+                    ));
                 }
                 Line {
                     y: run.line_top,

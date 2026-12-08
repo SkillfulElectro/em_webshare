@@ -85,10 +85,7 @@ impl EditState {
     }
 
     fn insert(&mut self, text: &mut String, replacement: &str) {
-        // Preserve user text; normalize line breaks so the layout and IME use
-        // the same offsets regardless of clipboard source.
-        let replacement = replacement.replace("\r\n", "\n").replace('\r', "\n");
-        self.replace(text, self.selection(), &replacement);
+        self.replace(text, self.selection(), replacement);
     }
 
     fn delete(&mut self, text: &mut String, backwards: bool) {
@@ -279,8 +276,7 @@ pub(crate) fn show(
                 }
                 Event::Ime(ImeEvent::Preedit(next)) => {
                     composing_this_frame = true;
-                    state.preedit =
-                        (!next.is_empty()).then(|| next.replace("\r\n", "\n").replace('\r', "\n"));
+                    state.preedit = (!next.is_empty()).then_some(next);
                 }
                 Event::Ime(ImeEvent::Commit(value)) => {
                     composing_this_frame = true;
@@ -494,4 +490,52 @@ pub(crate) fn show(
     ui.data_mut(|data| data.insert_temp(id_state, state));
     let send = send && focused && !response.gained_focus();
     (response, send, selected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shaped_carets_stay_at_grapheme_boundaries_and_keep_final_empty_line() {
+        let ctx = egui::Context::default();
+        let text = "سلام 123 👩🏽‍💻 👨‍👦 e\u{301} नमस्ते 中文\r\n";
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let shaped = native_text::shaped(
+                ctx,
+                text,
+                &egui::FontId::proportional(14.),
+                110.,
+                None,
+                true,
+            );
+            let rows = &shaped.editor_rows;
+            assert!(rows.len() >= 3);
+            assert!(rows[0].cells.iter().any(|cell| cell.before > cell.after));
+            for visual in rows {
+                for (x, cursor) in stops(visual) {
+                    assert!(x.is_finite());
+                    assert_eq!(boundary(text, cursor.byte), cursor.byte);
+                    let (target, _) = hit(rows, egui::vec2(x, visual.top + visual.height / 2.));
+                    assert_eq!(boundary(text, target.byte), target.byte);
+                    assert!(locate(rows, cursor).is_some());
+                }
+            }
+            assert_eq!(rows.last().unwrap().empty_offset, text.len());
+        });
+    }
+
+    #[test]
+    fn editing_preserves_logical_text_and_deletes_an_entire_emoji() {
+        let mut state = EditState::default();
+        let mut text = String::from("سلام 123 ");
+        state.move_to(caret(text.len()), false);
+        state.insert(&mut text, "👩🏽‍💻");
+        state.delete(&mut text, true);
+        assert_eq!(text, "سلام 123 ");
+        state.insert(&mut text, "日本語 e\u{301}\r\n한국어");
+        assert_eq!(text, "سلام 123 日本語 e\u{301}\r\n한국어");
+        state.select_word(&text, 2);
+        assert_eq!(&text[state.selection()], "سلام");
+    }
 }

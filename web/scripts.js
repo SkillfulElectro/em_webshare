@@ -1,13 +1,3 @@
-function truncateFilename(name) {
-    if (name.length <= 15) return name;
-    var dot = name.lastIndexOf('.');
-    if (dot < 0)
-        return name.substring(0, 8) + '\u2026' + name.substring(name.length - 4);
-    var ext = name.substring(dot), base = name.substring(0, dot);
-    if (base.length <= 8) return name;
-    return base.substring(0, 6) + '\u2026' + base.substring(base.length - 4) + ext;
-}
-
 function formatSize(bytes) {
     if (bytes < 1024) return bytes + ' B';
     var units = ['KB','MB','GB','TB'], u = -1;
@@ -72,15 +62,28 @@ async function copyText(text) {
 
 var noticeTimer;
 
-function showNotification(msg, isError) {
+function showNotification(msg, isError, filename, suffix = '') {
+    var fullMessage = filename === undefined ? msg : msg + filename + suffix;
     var c = document.getElementById('notification-container');
     clearTimeout(noticeTimer);
     var d = document.createElement('div');
     d.className = 'notification' + (isError ? ' error' : '');
     var text = document.createElement('button');
-    text.type = 'button'; text.className = 'notification-copy'; text.textContent = msg;
+    text.type = 'button'; text.className = 'notification-copy';
     text.dir = 'auto';
-    text.setAttribute('aria-label', msg + '. Copy notice.');
+    function renderMessage() {
+        text.textContent = '';
+        if (filename === undefined) {
+            text.textContent = msg;
+        } else {
+            // Let CSS clamp the notice without slicing through a grapheme.
+            var name = document.createElement('bdi');
+            name.textContent = filename;
+            text.append(msg, name, suffix);
+        }
+    }
+    renderMessage();
+    text.setAttribute('aria-label', fullMessage + '. Copy notice.');
     text.title = 'Copy notice';
     var close = document.createElement('button');
     close.type = 'button'; close.className = 'notification-close';
@@ -90,20 +93,20 @@ function showNotification(msg, isError) {
     var confirmed = false;
     text.addEventListener('click', async function () {
         if (confirmed) { remove(); return; }
-        var copied = await copyText(msg);
+        var copied = await copyText(fullMessage);
         // A pending write must not replace a newer notice or undo a dismissal.
         if (c.firstElementChild !== d) return;
         if (copied) {
             confirmed = true;
             d.classList.add('copied');
-            text.textContent = msg;
-            text.setAttribute('aria-label', msg + '. Copied. Dismiss notice.');
+            renderMessage();
+            text.setAttribute('aria-label', fullMessage + '. Copied. Dismiss notice.');
             text.title = 'Dismiss';
             clearTimeout(noticeTimer);
             noticeTimer = setTimeout(remove, 1200);
         } else {
             text.textContent = 'Copy failed. Tap to retry.';
-            text.setAttribute('aria-label', 'Copy failed. Retry copying: ' + msg);
+            text.setAttribute('aria-label', 'Copy failed. Retry copying: ' + fullMessage);
             clearTimeout(noticeTimer);
         }
     });
@@ -389,7 +392,8 @@ function processUploadQueue() {
     if (uploading || uploadHead === uploadQueue.length) {
         renderWaitingUploads();
         if (!uploading && successfulUploads > 0) {
-            showNotification(successfulUploads === 1 ? 'Uploaded: ' + truncateFilename(lastUploadedName) : successfulUploads + ' files uploaded');
+            if (successfulUploads === 1) showNotification('Uploaded: ', false, lastUploadedName);
+            else showNotification(successfulUploads + ' files uploaded');
             successfulUploads = 0;
             lastUploadedName = '';
         }
@@ -427,7 +431,7 @@ function uploadSingleFile(file, transfer, done) {
     xhr.setRequestHeader('X-File-Size', String(file.size));
     transfer.row.querySelector('.cancel-btn').onclick = function () {
         xhr.abort();
-        showNotification('Cancelled: ' + truncateFilename(file.name));
+        showNotification('Cancelled: ', false, file.name);
         cleanup();
     };
 
@@ -435,7 +439,7 @@ function uploadSingleFile(file, transfer, done) {
         if (cleaned) return;
         var earlier = successfulUploads ? ' · ' + successfulUploads + ' uploaded' : '';
         successfulUploads = 0;
-        showNotification(reason + ': ' + truncateFilename(file.name) + earlier, true);
+        showNotification(reason + ': ', true, file.name, earlier);
         cleanup();
     }
 

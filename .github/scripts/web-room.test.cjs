@@ -324,12 +324,13 @@ function transferNodes(context) {
 test('local upload keeps its full file name and waits for confirmation before completing', () => {
     const { context } = room();
     const { row, query } = transferNodes(context);
-    const name = 'A long <draft> file name.zip';
+    const name = 'گزارش <下書き> 👩🏽‍💻 Tiếng Việt.zip';
     const transfer = context.transferRow(name, false);
     const meter = query('.progress-bar-container');
     const fill = query('.progress-bar-fill');
     assert.match(row.innerHTML, /aria-label="Cancel upload"/);
     assert.equal(query('.progress-info > span').textContent, name);
+    assert.equal(query('.progress-info > span').dir, 'auto');
     assert.equal(meter.attributes.get('aria-label'), 'Uploading: ' + name);
     transfer.update(0, 500, 0);
     assert.equal(meter.attributes.get('aria-valuenow'), '0');
@@ -338,6 +339,21 @@ test('local upload keeps its full file name and waits for confirmation before co
     transfer.update(500, 500, 100);
     assert.equal(meter.attributes.get('aria-valuenow'), '99');
     assert.equal(query('.progress-stats span:2').textContent, 'Waiting for host…');
+});
+
+test('transfer notices isolate and copy a complete Unicode filename', async () => {
+    const { context } = room();
+    const name = 'گزارش 👩🏽‍💻 ภาษาไทย नमस्ते e\u0301 + 新規.txt';
+    let copied;
+    context.copyText = async text => { copied = text; return true; };
+    context.showNotification('Uploaded: ', false, name);
+    const notice = context.document.getElementById('notification-container').firstElementChild;
+    const button = notice.children[0];
+    assert.equal(button.children[1].textContent, name);
+    await button.click();
+    assert.equal(copied, 'Uploaded: ' + name);
+    assert.equal(notice.classList.has('copied'), true);
+    assert.equal(button.attributes.get('aria-label'), 'Uploaded: ' + name + '. Copied. Dismiss notice.');
 });
 
 test('incoming transfer reuses its row and handles an unknown total', () => {
