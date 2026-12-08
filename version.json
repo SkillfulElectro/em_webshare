@@ -1,5 +1,5 @@
 {
-  "release": "1.0.6",
+  "release": "1.0.7",
   "prerelease": null,
-  "release_notes": "Left-aligned the Host certificate row on Connect so it fits narrow screens. This refresh also includes Noto Sans, compact certificate controls and a wrapping PEM editor."
+  "release_notes": "- Fixed distorted Android text on OpenGL ES while preserving the Signal layout, keyboard and clipboard behavior.\n- Improved multilingual chat, filenames and notices, with right-to-left shaping and Android system color emoji in native display text. The browser room supports bidirectional editing.\n- Made chat history and room updates more efficient. The new project site has downloads and quick-start instructions.\n- Android builds each architecture once and reuses the same native libraries in all five signed APKs."
 }
