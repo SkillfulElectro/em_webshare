@@ -2,6 +2,7 @@
 mod android_host;
 #[cfg(any(target_os = "android", test))]
 mod android_text;
+mod chat_editor;
 mod discovery;
 mod documents;
 mod host_settings;

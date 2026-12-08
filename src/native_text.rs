@@ -185,6 +185,66 @@ pub(crate) struct Shaped {
     lines: Vec<Line>,
     size_px: Vec2,
     scale: f32,
+    pub(crate) editor_rows: Vec<EditorRow>,
+}
+
+/// Visual hit targets carry byte offsets into the unchanged draft.
+pub(crate) struct EditorRow {
+    pub(crate) top: f32,
+    pub(crate) height: f32,
+    pub(crate) cells: Vec<EditorCell>,
+    pub(crate) empty_offset: usize,
+}
+
+pub(crate) struct EditorCell {
+    pub(crate) left: f32,
+    pub(crate) right: f32,
+    pub(crate) before: usize,
+    pub(crate) after: usize,
+}
+
+impl EditorRow {
+    fn new(run: &cosmic_text::LayoutRun<'_>, offset: usize, scale: f32) -> Self {
+        let mut cells: Vec<EditorCell> = Vec::new();
+        for glyph in run.glyphs {
+            let cluster = &run.text[glyph.start..glyph.end];
+            let count = cluster.graphemes(true).count();
+            let width = glyph.w / count.max(1) as f32;
+            for (column, (index, grapheme)) in cluster.grapheme_indices(true).enumerate() {
+                let start = offset + glyph.start + index;
+                let end = start + grapheme.len();
+                let (before, after, column) = if glyph.level.is_rtl() {
+                    (end, start, count - column - 1)
+                } else {
+                    (start, end, column)
+                };
+                let x = glyph.x + width * column as f32;
+                let left = x / scale;
+                let right = (x + width) / scale;
+                if let Some(last) = cells
+                    .last_mut()
+                    .filter(|last| last.before == before && last.after == after)
+                {
+                    last.left = last.left.min(left);
+                    last.right = last.right.max(right);
+                } else {
+                    cells.push(EditorCell {
+                        left,
+                        right,
+                        before,
+                        after,
+                    });
+                }
+            }
+        }
+        cells.sort_by(|a, b| a.left.total_cmp(&b.left));
+        Self {
+            top: run.line_top / scale,
+            height: run.line_height / scale,
+            cells,
+            empty_offset: offset,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -196,12 +256,19 @@ struct LayoutKey<'a> {
     width: u32,
     bold: bool,
     rows: Option<usize>,
+    editor: bool,
 }
 
 impl std::hash::Hash for LayoutKey<'_> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         (
-            self.text, self.size, self.scale, self.width, self.bold, self.rows,
+            self.text,
+            self.size,
+            self.scale,
+            self.width,
+            self.bold,
+            self.rows,
+            self.editor,
         )
             .hash(state);
     }
@@ -233,7 +300,25 @@ impl egui::cache::ComputerMut<LayoutKey<'_>, Arc<Shaped>> for TextLayout {
         });
         {
             let mut engine = engine.lock();
-            if let Some(family) = engine
+            if key.editor {
+                use cosmic_text::AttrsList;
+                buffer.set_text(key.text, &attrs, Shaping::Advanced, None);
+                if let Some(family) = engine.emoji_family {
+                    let emoji = attrs.clone().family(Family::Name(family));
+                    for line in &mut buffer.lines {
+                        let mut list = AttrsList::new(&attrs);
+                        let mut start = 0;
+                        for (text, is_emoji) in emoji_spans(line.text()) {
+                            let end = start + text.len();
+                            if is_emoji {
+                                list.add_span(start..end, &emoji);
+                            }
+                            start = end;
+                        }
+                        line.set_attrs_list(list);
+                    }
+                }
+            } else if let Some(family) = engine
                 .emoji_family
                 .filter(|_| key.text.graphemes(true).any(emoji_presentation))
             {
@@ -264,6 +349,15 @@ impl egui::cache::ComputerMut<LayoutKey<'_>, Arc<Shaped>> for TextLayout {
             buffer.shape_until_scroll(&mut engine.fonts, false);
         }
         let mut size_px = Vec2::ZERO;
+        let mut editor_rows = Vec::new();
+        let mut line_starts = Vec::new();
+        if key.editor {
+            let mut offset = 0;
+            for line in &buffer.lines {
+                line_starts.push(offset);
+                offset += line.text().len() + line.ending().as_str().len();
+            }
+        }
         #[cfg(target_os = "android")]
         let mut emoji = ParagraphEmoji::default();
         let lines = buffer
@@ -275,6 +369,9 @@ impl egui::cache::ComputerMut<LayoutKey<'_>, Arc<Shaped>> for TextLayout {
                 // Cosmic positions RTL rows at the right edge of the wrap box.
                 // Paint relative to the actual row width, then align inside our block.
                 let x0 = if run.rtl { width - run.line_w } else { 0. };
+                if key.editor {
+                    editor_rows.push(EditorRow::new(&run, line_starts[run.line_i], scale));
+                }
                 Line {
                     y: run.line_top,
                     height: run.line_height,
@@ -290,11 +387,15 @@ impl egui::cache::ComputerMut<LayoutKey<'_>, Arc<Shaped>> for TextLayout {
                 }
             })
             .collect();
+        if key.editor {
+            size_px.x = width;
+        }
         Arc::new(Shaped {
             engine: engine.clone(),
             lines,
             size_px,
             scale,
+            editor_rows,
         })
     }
 }
@@ -473,25 +574,36 @@ pub(crate) fn layout(
     rows: Option<usize>,
 ) -> Text {
     if needs_shaping(text) && ctx.input(|input| input.max_texture_side) > 16 {
-        let engine = engine(ctx);
-        let scale = ctx.pixels_per_point();
-        let max_width = ctx.input(|input| input.max_texture_side) as f32 - 2. * PAD as f32;
-        let width = (width * scale).round().clamp(1., max_width);
-        let key = LayoutKey {
-            engine: &engine,
-            text,
-            size: font.size.to_bits(),
-            scale: scale.to_bits(),
-            width: width.to_bits(),
-            bold: matches!(font.family, egui::FontFamily::Name(_)),
-            rows,
-        };
-        let shaped = ctx.memory_mut(|memory| memory.caches.cache::<LayoutCache>().get(key));
-        return Text::Shaped(shaped, color);
+        return Text::Shaped(shaped(ctx, text, &font, width, rows, false), color);
     }
     let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, color, width);
     job.wrap.max_rows = rows.unwrap_or(usize::MAX);
     Text::Galley(ctx.fonts(|fonts| fonts.layout_job(job)))
+}
+
+pub(crate) fn shaped(
+    ctx: &egui::Context,
+    text: &str,
+    font: &FontId,
+    width: f32,
+    rows: Option<usize>,
+    editor: bool,
+) -> Arc<Shaped> {
+    let engine = engine(ctx);
+    let scale = ctx.pixels_per_point();
+    let max_width = (ctx.input(|input| input.max_texture_side) as f32 - 2. * PAD as f32).max(1.);
+    let width = (width * scale).round().clamp(1., max_width);
+    let key = LayoutKey {
+        engine: &engine,
+        text,
+        size: font.size.to_bits(),
+        scale: scale.to_bits(),
+        width: width.to_bits(),
+        bold: matches!(font.family, egui::FontFamily::Name(_)),
+        rows,
+        editor,
+    };
+    ctx.memory_mut(|memory| memory.caches.cache::<LayoutCache>().get(key))
 }
 
 #[derive(Clone, Default)]
