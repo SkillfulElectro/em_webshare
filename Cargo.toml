@@ -56,6 +56,9 @@ ndk-context = "0.1"
 [build-dependencies]
 miniz_oxide = "0.8"
 
+[patch.crates-io]
+egui_glow = { path = "vendor/egui_glow" }
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

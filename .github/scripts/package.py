@@ -11,13 +11,19 @@ import time
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
+LICENSE_FILES = sorted(Path('branding/licenses').glob('*.txt')) + sorted(
+    Path('vendor/egui_glow/licenses').glob('*.txt')
+)
+
+
 def mac_bundle(root, executable, version):
     contents = root / 'EMWebShare.app' / 'Contents'
     (contents / 'MacOS').mkdir(parents=True)
     (contents / 'Resources').mkdir()
     shutil.copy2(executable, contents / 'MacOS/emwebshare')
     shutil.copy2('branding/emwebshare.icns', contents / 'Resources/emwebshare.icns')
-    shutil.copy2('branding/licenses/OFL-NotoSans.txt', contents / 'Resources/OFL-NotoSans.txt')
+    for license_file in LICENSE_FILES:
+        shutil.copy2(license_file, contents / 'Resources')
     with (contents / 'Info.plist').open('wb') as info:
         plistlib.dump({
             'CFBundleIdentifier': 'com.FC.EmWebShare',
@@ -122,7 +128,8 @@ def main():
                 archive.write(binary, 'emwebshare')
                 archive.write('branding/emwebshare.png', 'emwebshare.png')
             if not os.environ.get('ABI'):
-                archive.write('branding/licenses/OFL-NotoSans.txt', 'OFL-NotoSans.txt')
+                for license_file in LICENSE_FILES:
+                    archive.write(license_file, license_file.name)
     print(output)
     if github_output := os.environ.get('GITHUB_OUTPUT'):
         with open(github_output, 'a', encoding='utf-8') as outputs:

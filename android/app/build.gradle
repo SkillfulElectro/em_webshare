@@ -17,6 +17,7 @@ android {
         ndkPath = ndkHome
     }
     sourceSets.main.assets.srcDir rootProject.file('../branding/licenses')
+    sourceSets.main.assets.srcDir rootProject.file('../vendor/egui_glow/licenses')
     defaultConfig {
         applicationId 'com.FC.EmWebShare'
         minSdk 24
