@@ -352,12 +352,17 @@ def tap_address(width, height):
 def tap_password(width, height):
     """Scroll the password field into view when the keyboard clips it."""
     # The gutter inside the form avoids dragging from an editable field.
-    x = str(int(width * 0.92))
-    for _ in range(5):
-        if tap_room_field("password", tries=1):
+    x = str(round(width * .10))
+    for attempt in range(7):
+        if tap_room_field("password", tries=1, capture=f"find-password-{attempt}"):
             return
-        adb("shell", "input", "swipe", x, str(int(height * 0.41)),
-            x, str(int(height * 0.29)), "450")
+        with open(f"keyboard-smoke-find-password-{attempt}.png", "rb") as frame:
+            certificate = phrase_point(frame.read(), ("host", "certificate"))
+        # If the certificate row has reached the top, the password is above
+        # the viewport. Reverse direction instead of scrolling farther down.
+        start, end = (.25, .31) if certificate and certificate[1] < height * .25 else (.38, .32)
+        adb("shell", "input", "swipe", x, str(round(height * start)),
+            x, str(round(height * end)), "650")
         time.sleep(0.7)
     raise AssertionError("password field could not be scrolled into view")
 
@@ -775,10 +780,16 @@ def main(apk, clipboard_probe):
     def form_positions(png):
         # Password can be above the viewport when Connect and the certificate
         # draft are visible. Track the fixture and section headings instead.
-        return {word["text"].lower(): int(word["top"]) for word in words(png)
-                if word["text"].lower() in {"scrollfixture", "saved", "nearby"}
-                and int(word["left"]) < width * .18
-                and int(word["height"]) >= width * .025}
+        positions = {word["text"].lower(): int(word["top"]) for word in words(png)
+                     if word["text"].lower() in {"scrollfixture", "saved", "nearby"}
+                     and int(word["left"]) < width * .18
+                     and int(word["height"]) >= width * .025}
+        # The button's fill is a stable landmark even if OCR misses the short
+        # monospaced draft or the toast covers the Saved rooms heading.
+        button = connect_button(png)
+        if button:
+            positions["connect"] = button[1]
+        return positions
 
     for _ in range(5):
         before_scroll = screenshot("toast-before-scroll")
@@ -788,11 +799,11 @@ def main(apk, clipboard_probe):
     else:
         raise AssertionError("plain HTTP approval notice was not visible")
     before = form_positions(before_scroll)
-    for start, end in ((.32, .54), (.54, .32)):
+    for attempt, (start, end) in enumerate(((.32, .54), (.54, .32))):
         adb("shell", "input", "swipe", scroll_x, str(round(height * start)),
             scroll_x, str(round(height * end)), "450")
         time.sleep(0.7)
-        after_scroll = screenshot("toast-after-scroll")
+        after_scroll = screenshot(f"toast-after-scroll-{attempt}")
         if not approval_toast(after_scroll):
             raise AssertionError("scrolling the form should leave the approval toast visible")
         after = form_positions(after_scroll)
