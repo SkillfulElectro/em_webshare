@@ -688,7 +688,9 @@ def check_multilingual_room_chat(chat_tab):
 
     # Paste via the real Android clipboard, then follow the editing and Send
     # paths. Check the color in the draft itself, not in the history or IME.
-    draft = "سلام 123 👩🏽‍💻 😀\n日本語 한국어 Tiếng Việt नमस्ते தமிழ்"
+    # Keep a color emoji at the caret too: a narrow display may scroll the
+    # earlier emoji out of the fixed-height composer after the paste.
+    draft = "سلام 123 👩🏽‍💻\n中文 日本語 한국어 Tiếng Việt नमस्ते தமிழ் 😀"
     adb("shell", shlex.join(["am", "start", "-W", "-n", CLIPBOARD_PROBE, "--es", "seed", draft]))
     time.sleep(0.6)
     x = round(Image.open(io.BytesIO(png)).width * .33)
