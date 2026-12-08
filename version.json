@@ -1,5 +1,5 @@
 {
   "release": "1.0.6",
   "prerelease": null,
-  "release_notes": "Refreshed the native app with Noto Sans and made Host certificate controls and the PEM editor fit narrow screens. Android uses the regular keyboard for non-password fields and shows an inline checkmark on successful Copy actions."
+  "release_notes": "Left-aligned the Host certificate row on Connect so it fits narrow screens. This refresh also includes Noto Sans, compact certificate controls and a wrapping PEM editor."
 }
