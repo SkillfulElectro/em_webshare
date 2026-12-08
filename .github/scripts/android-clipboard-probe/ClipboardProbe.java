@@ -1,6 +1,8 @@
 package org.emwebshare.clipboardprobe;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.os.Bundle;
 import android.util.Log;
 import android.widget.EditText;
@@ -24,6 +26,12 @@ public final class ClipboardProbe extends Activity {
         if (!focused || checked) return;
         checked = true;
         String expected = getIntent().getStringExtra("expected");
+        String seed = getIntent().getStringExtra("seed");
+        if (seed != null) {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Smoke", seed));
+            finish();
+            return;
+        }
         field.onTextContextMenuItem(android.R.id.pasteAsPlainText);
         CharSequence actual = field.getText();
         boolean matches = expected != null

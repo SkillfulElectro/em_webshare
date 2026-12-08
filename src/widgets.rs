@@ -324,7 +324,10 @@ fn text_field_with_mode(
                 };
                 reveal_keyboard_field(ui, target);
             }
-            clipboard_menu(&response, _password, _multiline);
+            let selected = egui::TextEdit::load_state(ui.ctx(), id)
+                .and_then(|state| state.cursor.char_range())
+                .is_some_and(|range| range.primary.index != range.secondary.index);
+            clipboard_menu(&response, _password, _multiline, selected);
         }
         response
     })
@@ -688,7 +691,7 @@ fn long_press_selects_the_word_under_the_caret() {
 }
 
 #[cfg(target_os = "android")]
-fn clipboard_menu(field: &egui::Response, password: bool, multiline: bool) {
+fn clipboard_menu(field: &egui::Response, password: bool, multiline: bool, selected: bool) {
     let ctx = &field.ctx;
     let menu_id = clipboard_menu_id();
     if field.secondary_clicked() {
@@ -743,9 +746,6 @@ fn clipboard_menu(field: &egui::Response, password: bool, multiline: bool) {
                         ui.spacing_mut().item_spacing.x = 2.;
                         ui.spacing_mut().button_padding.x = 6.;
                         if !password {
-                            let selected = egui::TextEdit::load_state(ui.ctx(), field.id)
-                                .and_then(|state| state.cursor.char_range())
-                                .is_some_and(|range| range.primary.index != range.secondary.index);
                             if ui.add_enabled(selected, egui::Button::new("Cut")).clicked() {
                                 event = Some(egui::Event::Cut);
                             }
@@ -1934,63 +1934,44 @@ fn copy_message(ctx: &egui::Context, text: &str) -> bool {
 }
 
 fn message_editor(ui: &mut egui::Ui, draft: &mut String, height: f32) -> (egui::Response, bool) {
-    let font = egui::FontId::proportional(14.);
-    crate::native_text::add_editor_fallbacks(ui.ctx(), draft, &font);
-    let edit = egui::TextEdit::multiline(draft)
-        .desired_rows(1)
-        .font(font)
-        .min_size(egui::vec2(0., height))
-        .margin(egui::Margin::ZERO)
-        .desired_width(ui.available_width())
-        .hint_text(RichText::new("Write a message…").color(MUTED))
-        .frame(false);
+    let id = ui.make_persistent_id("chat-message");
     #[cfg(target_os = "android")]
-    {
-        // The soft keyboard edits multiple lines; the Send button submits.
-        (multiline_field(ui, "chat-message", edit), false)
-    }
+    let edits = {
+        let menu_event = ui.data_mut(|data| data.remove_temp::<Option<egui::Event>>(id).flatten());
+        if menu_event.is_some() && ui.is_enabled() {
+            ui.memory_mut(|memory| memory.request_focus(id));
+        }
+        let mut edits = if ui.is_enabled() && ui.memory(|memory| memory.has_focus(id)) {
+            crate::android_host::take_keyboard_events(id, ui.ctx())
+        } else {
+            Vec::new()
+        };
+        edits.extend(menu_event);
+        edits
+    };
     #[cfg(not(target_os = "android"))]
-    {
-        let newline = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
-        let field = multiline_field(ui, "chat-message", edit.return_key(newline));
-        if !field.has_focus() || !field.enabled() {
-            return (field, false);
-        }
-        // Enter can accept an IME candidate. Track preedit across frames and
-        // let a commit and its accompanying keypress finish without sending.
-        let ime_id = field.id.with("preedit");
-        let (mut preedit, mut enter) = (None, false);
-        ui.input(|input| {
-            for event in &input.events {
-                match event {
-                    egui::Event::Ime(egui::ImeEvent::Preedit(text)) => {
-                        preedit = Some(!text.is_empty());
-                    }
-                    egui::Event::Ime(egui::ImeEvent::Commit(_) | egui::ImeEvent::Disabled) => {
-                        preedit = Some(false);
-                    }
-                    egui::Event::Key {
-                        key: egui::Key::Enter,
-                        pressed: true,
-                        repeat: false,
-                        modifiers,
-                        ..
-                    } if modifiers.is_none() => enter = true,
-                    _ => (),
-                }
-            }
+    let edits = Vec::new();
+    let (field, send, _selected) = crate::chat_editor::show(ui, id, draft, height, edits);
+    #[cfg(any(target_os = "android", test))]
+    record_keyboard_field(&field, false, true);
+    #[cfg(target_os = "android")]
+    if field.enabled() {
+        let shrinking = ui.data(|data| {
+            data.get_temp::<bool>(reveal_keyboard_field_id())
+                .unwrap_or(false)
         });
-        if let Some(active) = preedit {
-            ui.data_mut(|data| data.insert_temp(ime_id, active));
-            return (field, false);
+        if field.has_focus() && (shrinking || field.gained_focus()) {
+            reveal_keyboard_field(
+                ui,
+                field.rect.intersect(ui.clip_rect()).union(
+                    ui.output(|out| out.ime.map(|ime| ime.cursor_rect))
+                        .unwrap_or(field.rect),
+                ),
+            );
         }
-        if field.gained_focus() {
-            ui.data_mut(|data| data.remove::<bool>(ime_id));
-            return (field, false);
-        }
-        let send = enter && !ui.data(|data| data.get_temp::<bool>(ime_id).unwrap_or(false));
-        (field, send)
+        clipboard_menu(&field, false, true, _selected);
     }
+    (field, send)
 }
 
 #[cfg(all(test, not(target_os = "android")))]

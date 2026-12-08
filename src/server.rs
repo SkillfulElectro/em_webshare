@@ -495,15 +495,19 @@ async fn native_peer_transfers_files_and_chat() -> anyhow::Result<()> {
     let peer = crate::peer::Peer::connect(&address, "test", "", true).await?;
     let mut file = local.staging()?;
     file.write_all(b"binary\0data")?;
-    local.publish("sample.dat", file)?;
-    peer.upload(local.file_with_size("sample.dat").unwrap(), "sample.dat")
+    // Preserve logical UTF-8 through upload, catalog, and download, including
+    // decomposed accents and emoji sequences alongside right-to-left text.
+    let name = "گزارش 👩🏽‍💻 ภาษาไทย 日本語 e\u{301} + 100%.dat";
+    local.publish(name, file)?;
+    peer.upload(local.file_with_size(name).unwrap(), name)
         .await?;
-    assert_eq!(peer.files().await?[0].size, 11);
-    local.remove("sample.dat");
-    peer.download(local.clone(), local.generation(), "sample.dat")
+    let files = peer.files().await?;
+    assert_eq!((&*files[0].name, files[0].size), (name, 11));
+    local.remove(name);
+    peer.download(local.clone(), local.generation(), name)
         .await?;
     assert_eq!(
-        std::fs::read(local.file("sample.dat").unwrap().path())?,
+        std::fs::read(local.file(name).unwrap().path())?,
         b"binary\0data"
     );
     let posted = peer.post("Peer", "hello").await?;
@@ -619,6 +623,48 @@ async fn direct_upload_checks_size_before_publishing_and_preserves_ranges() -> a
         .body(Body::empty())?;
     assert_eq!(app.oneshot(empty).await?.status(), StatusCode::CREATED);
     assert_eq!(room.file_with_size("empty").unwrap().1, 0);
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn browser_download_suggests_the_original_unicode_filename() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let room = Room::new(dir.path())?;
+    let app = routes(Api {
+        room,
+        password: "".into(),
+        token: "session".into(),
+        https: false,
+        pem: "".into(),
+        failures: Default::default(),
+    });
+    let name = "العربية 中文 한국어 Tiếng Việt தமிழ் e\u{301} 👩🏽‍💻 + 50%.txt";
+    let encoded = utf8_percent_encode(name, NON_ALPHANUMERIC);
+    let request = Request::put(format!("/api/upload?file={encoded}"))
+        .header("x-file-size", 4)
+        .body(Body::from("data"))?;
+    assert_eq!(
+        app.clone().oneshot(request).await?.status(),
+        StatusCode::CREATED
+    );
+    let request = Request::get(format!("/api/download?file={encoded}")).body(Body::empty())?;
+    let response = app.oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let disposition = response.headers()[header::CONTENT_DISPOSITION].to_str()?;
+    let suggested = disposition
+        .strip_prefix("attachment; filename*=UTF-8''")
+        .unwrap();
+    assert_eq!(
+        percent_encoding::percent_decode_str(suggested).decode_utf8()?,
+        name
+    );
+    assert_eq!(
+        axum::body::to_bytes(response.into_body(), 4)
+            .await?
+            .as_ref(),
+        b"data"
+    );
     Ok(())
 }
 

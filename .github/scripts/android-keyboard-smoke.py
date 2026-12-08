@@ -682,8 +682,51 @@ def check_multilingual_room_chat(chat_tab):
             continue
         adb("shell", "input", "tap", *map(str, copy))
         check_system_clipboard(message)
-        return
-    raise AssertionError("the multilingual chat bubble did not show a color emoji above Copy")
+        break
+    else:
+        raise AssertionError("the multilingual chat bubble did not show a color emoji above Copy")
+
+    # Paste via the real Android clipboard, then follow the editing and Send
+    # paths. Check the color in the draft itself, not in the history or IME.
+    # Keep a color emoji at the caret too: a narrow display may scroll the
+    # earlier emoji out of the fixed-height composer after the paste.
+    draft = "سلام 123 👩🏽‍💻\n中文 日本語 한국어 Tiếng Việt नमस्ते தமிழ் 😀"
+    adb("shell", shlex.join(["am", "start", "-W", "-n", CLIPBOARD_PROBE, "--es", "seed", draft]))
+    time.sleep(0.6)
+    x = round(Image.open(io.BytesIO(png)).width * .33)
+    adb("shell", "input", "tap", str(x), str(send[1]))
+    wait_for(lambda s: editing_room_field(s, "multiline"), "open the Unicode draft editor")
+    adb("shell", "input", "keyevent", "KEYCODE_PASTE")
+    for _ in range(8):
+        time.sleep(0.5)
+        png = screenshot("chat-multilingual-draft")
+        _, dock, _, _ = dock_buttons(png, active=1, keyboard=True)
+        send = chat_send_button(png, dock[1])
+        if send is None:
+            continue
+        image = Image.open(io.BytesIO(png)).convert("RGB")
+        w = image.width
+        region = image.crop((round(w * .11), send[1] - round(w * .085),
+                             round(w * .72), send[1] + round(w * .07)))
+        if any(r > 180 and g > 85 and r - b > 80 for r, g, b in region.getdata()):
+            adb("shell", "input", "tap", *map(str, send))
+            break
+    else:
+        raise AssertionError("color emoji did not appear in the multilingual draft")
+    time.sleep(0.6)
+    if not editing_room_field(input_state(), "multiline"):
+        raise AssertionError("sending the multilingual draft closed the keyboard")
+
+    port = int(adb("forward", "tcp:0", "tcp:8000").strip())
+    try:
+        with urllib.request.urlopen(
+            f"https://127.0.0.1:{port}/api/chat/history", context=ssl._create_unverified_context(), timeout=15,
+        ) as reply:
+            history = json.load(reply)
+        if history["messages"][-1]["message"] != draft:
+            raise AssertionError("sending the multilingual draft changed its logical text")
+    finally:
+        adb("forward", "--remove", f"tcp:{port}")
 
 
 def main(apk, clipboard_probe):
