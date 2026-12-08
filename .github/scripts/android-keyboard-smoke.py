@@ -227,21 +227,17 @@ def connect_button(png):
 
 
 def host_certificate_button(png):
-    """Read the centered label without the shield or trailing chevron."""
+    """Read the Connect disclosure label without the shield or chevron."""
     image = Image.open(io.BytesIO(png))
-    left, top = round(image.width * .25), round(image.height * .23)
-    crop = image.crop((left, top, round(image.width * .75), round(image.height * .84)))
+    left, top = round(image.width * .18), round(image.height * .08)
+    crop = image.crop((left, top, round(image.width * .70), round(image.height * .84)))
     scale = 3
     enlarged = crop.resize((crop.width * scale, crop.height * scale), Image.Resampling.BICUBIC)
     buffer = io.BytesIO()
     enlarged.save(buffer, format="PNG")
-    labels = words(buffer.getvalue())
-    for host, certificate in zip(labels, labels[1:]):
-        if (host["text"].lower(), certificate["text"].lower()) != ("host", "certificate"):
-            continue
-        if any(host[key] != certificate[key] for key in ("block_num", "par_num", "line_num")):
-            continue
-        x, y = word_center(certificate)
+    point = phrase_point(buffer.getvalue(), ("host", "certificate"))
+    if point:
+        x, y = point
         return left + round(x / scale), top + round(y / scale)
     return None
 
@@ -357,7 +353,7 @@ def tap_password(width, height):
         if tap_room_field("password", tries=1, capture=f"find-password-{attempt}"):
             return
         with open(f"keyboard-smoke-find-password-{attempt}.png", "rb") as frame:
-            certificate = phrase_point(frame.read(), ("host", "certificate"))
+            certificate = host_certificate_button(frame.read())
         # If the certificate row has reached the top, the password is above
         # the viewport. Reverse direction instead of scrolling farther down.
         start, end = (.25, .31) if certificate and certificate[1] < height * .25 else (.38, .32)
@@ -745,6 +741,8 @@ def main(apk, clipboard_probe):
     certificate = host_certificate_button(final_png)
     if certificate is None:
         raise AssertionError("host certificate section not found")
+    if certificate[0] >= width * .31:
+        raise AssertionError(f"Host certificate label is not left-aligned: {certificate}")
     adb("shell", "input", "tap", *map(str, certificate))
     for _ in range(5):
         time.sleep(0.5)
@@ -795,7 +793,7 @@ def main(apk, clipboard_probe):
         button = connect_button(png)
         if button:
             positions["connect"] = button[1]
-        certificate = phrase_point(png, ("host", "certificate"))
+        certificate = host_certificate_button(png)
         if certificate:
             positions["certificate"] = certificate[1]
         return positions

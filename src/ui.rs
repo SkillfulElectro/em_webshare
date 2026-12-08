@@ -104,20 +104,11 @@ fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
             );
         });
     });
-    signal::disclosure(
-        ui,
-        "SHA-256 fingerprint",
-        None,
-        30.,
-        10.,
-        false,
-        false,
-        |ui| {
-            if let Ok(fingerprint) = crate::tls::fingerprint(pem) {
-                widgets::certificate_fingerprint(ui, fingerprint);
-            }
-        },
-    );
+    signal::disclosure(ui, "SHA-256 fingerprint", None, 30., 10., false, |ui| {
+        if let Ok(fingerprint) = crate::tls::fingerprint(pem) {
+            widgets::certificate_fingerprint(ui, fingerprint);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -341,7 +332,6 @@ impl Dashboard {
                     30.,
                     10.,
                     false,
-                    false,
                     |ui| certificate_actions(ui, &mut self.notice, &server.public_ca),
                 );
             }
@@ -455,7 +445,6 @@ impl Dashboard {
                 (!wide).then_some(Glyph::Shield),
                 26.,
                 10.,
-                false,
                 false,
                 |ui| self.manage_certificate(ui),
             );
@@ -980,15 +969,8 @@ impl Dashboard {
     }
 
     fn update_preferences(&mut self, ui: &mut egui::Ui) {
-        let (auto, channel) = signal::disclosure(
-            ui,
-            "Update preferences",
-            None,
-            24.,
-            10.,
-            false,
-            false,
-            |ui| {
+        let (auto, channel) =
+            signal::disclosure(ui, "Update preferences", None, 24., 10., false, |ui| {
                 let auto = setting_row(
                     ui,
                     &mut self.updates.prefs.automatic,
@@ -1002,9 +984,8 @@ impl Dashboard {
                 )
                 .changed();
                 (auto, channel)
-            },
-        )
-        .unwrap_or_default();
+            })
+            .unwrap_or_default();
         if auto || channel {
             if let Err(e) = self.updates.save() {
                 self.notice = e.to_string();

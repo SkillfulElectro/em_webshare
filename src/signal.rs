@@ -352,7 +352,6 @@ pub fn disclosure<R>(
     icon: Option<Glyph>,
     height: f32,
     chevron_inset: f32,
-    centered: bool,
     force_open: bool,
     body: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
@@ -384,18 +383,10 @@ pub fn disclosure<R>(
     let icon_inset = if icon.is_some() { 27. } else { 0. };
     let chevron_gutter = chevron_inset + 9.;
     let font = FontId::proportional(13.);
-    let label_width = if centered {
-        rect.width() - 2. * chevron_gutter.max(icon_inset + 8.)
-    } else {
-        rect.width() - chevron_gutter - icon_inset
-    };
+    let label_width = rect.width() - chevron_gutter - icon_inset;
     let label = widgets::elide_with_font(&painter, label, &font, label_width.max(0.));
     let galley = painter.layout_no_wrap(label, font, INK);
-    let text_x = if centered {
-        rect.center().x - galley.size().x / 2.
-    } else {
-        rect.left() + icon_inset
-    };
+    let text_x = rect.left() + icon_inset;
     if let Some(icon) = icon.filter(|_| !galley.is_empty()) {
         icon.paint(
             &painter,

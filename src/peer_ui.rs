@@ -800,7 +800,6 @@ impl Connection {
             Some(Glyph::Shield),
             31.,
             if wide { 34. } else { 14. },
-            true,
             needs_ca,
             |ui| {
                 if widgets::certificate_field(ui, &mut self.ca).changed() {
