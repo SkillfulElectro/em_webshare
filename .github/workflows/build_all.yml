@@ -59,11 +59,22 @@ jobs:
           - {label: Windows x64, os: ubuntu-24.04, target: x86_64-pc-windows-gnu, package: Windows-x64}
           - {label: macOS Apple Silicon (ARM64), os: macos-26, target: aarch64-apple-darwin, package: macOS-arm64}
           - {label: macOS Intel (x64), os: macos-15-intel, target: x86_64-apple-darwin, package: macOS-x64}
+          - {label: Android arm64-v8a, os: ubuntu-24.04, target: aarch64-linux-android, package: Android-arm64-v8a, abi: arm64-v8a}
+          - {label: Android armeabi-v7a, os: ubuntu-24.04, target: armv7-linux-androideabi, package: Android-armeabi-v7a, abi: armeabi-v7a}
+          - {label: Android x86, os: ubuntu-24.04, target: i686-linux-android, package: Android-x86, abi: x86}
+          - {label: Android x86_64, os: ubuntu-24.04, target: x86_64-linux-android, package: Android-x86_64, abi: x86_64}
+          - label: Android Universal (all four ABIs)
+            os: ubuntu-24.04
+            target: android-universal
+            package: Android-universal
+            abi: universal
+            rust_targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
     runs-on: ${{ matrix.os }}
     env:
       EMWS_VERSION: ${{ needs.prepare.outputs.version }}
       TARGET: ${{ matrix.target }}
       PACKAGE: ${{ matrix.package }}
+      ABI: ${{ matrix.abi }}
     steps:
       - name: Check out source
         uses: actions/checkout@v6
@@ -76,13 +87,83 @@ jobs:
       - name: Set up Rust target
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
-      - name: Cache Rust release dependencies
+          targets: ${{ matrix.rust_targets || matrix.target }}
+      - name: Cache desktop Rust release dependencies
+        if: ${{ !matrix.abi }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.target }}
           cache-bin: 'false'
           save-if: ${{ github.ref_type == 'branch' }}
+      - name: Cache Android Rust release dependencies
+        if: matrix.abi
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-${{ matrix.target }}-ndk29
+          cache-bin: 'false'
+          save-if: ${{ github.ref_type == 'branch' }}
+      - name: Set up Java 17
+        if: matrix.abi
+        uses: actions/setup-java@v5
+        with: {distribution: temurin, java-version: '17'}
+      - name: Set up Gradle
+        if: matrix.abi
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.9'
+          add-job-summary: never
+          add-job-summary-as-pr-comment: never
+      - name: Set up Android SDK
+        if: matrix.abi
+        uses: android-actions/setup-android@v4
+        with: {packages: platform-tools}
+      - name: Set up pinned Android build tools
+        if: matrix.abi
+        run: bash .github/scripts/install-android-sdk.sh
+      - name: Build Android native libraries
+        if: matrix.abi
+        run: |
+          bash .github/scripts/install-cargo-ndk.sh
+          targets=(-t "$ABI")
+          if [[ "$ABI" == universal ]]; then
+            targets=(-t arm64-v8a -t armeabi-v7a -t x86 -t x86_64)
+          fi
+          cargo ndk --platform 24 --link-libcxx-shared "${targets[@]}" \
+            -o android/app/src/main/jniLibs build --locked --release --lib
+      - name: Assemble Android APK
+        if: matrix.abi
+        env:
+          EMWS_ANDROID_CODE: ${{ github.run_number }}
+        run: bash .github/scripts/assemble-apk.sh "$ABI"
+      - name: Sign and verify Android APK
+        if: matrix.abi
+        env:
+          KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          variant="app-$ABI"
+          if [[ "$ABI" == universal ]]; then
+            variant=app
+          fi
+          bash .github/scripts/sign-apk.sh "android/app/build/outputs/apk/release/$variant-release-unsigned.apk" "$RUNNER_TEMP/emwebshare.apk"
+          python3 - "$RUNNER_TEMP/emwebshare.apk" "$ABI" <<'PY'
+          import sys
+          from zipfile import ZipFile
+
+          path, abi = sys.argv[1:]
+          expected_abis = {'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'} if abi == 'universal' else {abi}
+          with ZipFile(path) as apk:
+              libs = {name for name in apk.namelist() if name.startswith('lib/') and name.endswith('.so')}
+          actual_abis = {name.split('/')[1] for name in libs}
+          if actual_abis != expected_abis:
+              sys.exit(f'Expected APK ABIs {sorted(expected_abis)}, found {sorted(actual_abis)}')
+          required = {f'lib/{target}/{name}' for target in expected_abis
+                      for name in ('libemwebshare.so', 'libc++_shared.so')}
+          if missing := required - libs:
+              sys.exit(f'APK is missing native libraries: {sorted(missing)}')
+          PY
       - name: Import macOS signing certificate
         if: startsWith(matrix.target, 'x86_64-apple-darwin') || startsWith(matrix.target, 'aarch64-apple-darwin')
         env:
@@ -165,6 +246,7 @@ jobs:
           echo "MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
 
       - name: Compile desktop app
+        if: ${{ !matrix.abi }}
         run: cargo build --locked --release --bin emwebshare --target "$TARGET"
       - name: Sign Windows executable
         if: matrix.target == 'x86_64-pc-windows-gnu'
@@ -207,22 +289,10 @@ jobs:
           path: ${{ steps.package.outputs.path }}
           if-no-files-found: error
 
-  android:
-    name: Android
-    needs: prepare
-    uses: ./.github/workflows/build_android.yml
-    with:
-      version: ${{ needs.prepare.outputs.version }}
-    secrets:
-      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-
   publish:
     name: Publish GitHub release
     if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: [prepare, build, android]
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     concurrency: emwebshare-release
     permissions:
