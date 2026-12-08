@@ -1607,15 +1607,14 @@ fn sent_time(msg: &Message, local: Option<time::OffsetDateTime>) -> String {
 }
 
 fn bubble(ui: &mut egui::Ui, msg: &Message, local: Option<time::OffsetDateTime>, outgoing: bool) {
+    use crate::native_text;
     use crate::signal::Glyph;
     let font = egui::FontId::proportional(14.);
     let compact = ui.available_width() < 500.;
     let max_width = ui.available_width() * if compact { 0.82 } else { 0.55 };
-    let natural = ui
-        .painter()
-        .layout(msg.message.clone(), font, INK, (max_width - 28.).max(1.))
-        .size()
-        .x;
+    let content = (max_width - 28.).max(1.);
+    let measured = native_text::layout(ui.ctx(), &msg.message, font.clone(), INK, content, None);
+    let natural = measured.size().x;
     let extra_width = if compact { 52. } else { 94. };
     let min_width = match (compact, outgoing) {
         (true, true) => 254.,
@@ -1691,17 +1690,28 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, local: Option<time::OffsetDateTime>,
                             (ui.available_width() - ui.spacing().item_spacing.x - time_width - 5.)
                                 .max(1.);
                         let name_font = crate::signal::emphasis(13.);
-                        let name = elide_with_font(
-                            ui.painter(),
-                            name.lines().next().unwrap_or("User"),
-                            &name_font,
-                            name_width,
-                        );
-                        ui.add(
-                            egui::Label::new(RichText::new(name).font(name_font).color(PRIMARY))
+                        let first_line = name.lines().next().unwrap_or("User");
+                        if native_text::needs_shaping(first_line) {
+                            let block = native_text::layout(
+                                ui.ctx(),
+                                first_line,
+                                name_font,
+                                PRIMARY,
+                                name_width,
+                                Some(1),
+                            );
+                            native_text::show(ui, name, &block).on_hover_text(name);
+                        } else {
+                            let name =
+                                elide_with_font(ui.painter(), first_line, &name_font, name_width);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(name).font(name_font).color(PRIMARY),
+                                )
                                 .selectable(false),
-                        )
-                        .on_hover_text(&msg.username);
+                            )
+                            .on_hover_text(&msg.username);
+                        }
                         let gap = start + 47. - ui.cursor().left();
                         if gap > 0. && ui.available_width() >= time_width + gap {
                             ui.add_space(gap);
@@ -1711,11 +1721,21 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, local: Option<time::OffsetDateTime>,
                                 .selectable(false),
                         );
                     });
-                    ui.add(
-                        egui::Label::new(RichText::new(&msg.message).size(14.))
-                            .wrap()
-                            .selectable(false),
-                    );
+                    if native_text::needs_shaping(&msg.message) {
+                        let available = ui.available_width();
+                        let block = if available < content {
+                            native_text::layout(ui.ctx(), &msg.message, font, INK, available, None)
+                        } else {
+                            measured
+                        };
+                        native_text::show(ui, &msg.message, &block);
+                    } else {
+                        ui.add(
+                            egui::Label::new(RichText::new(&msg.message).size(14.))
+                                .wrap()
+                                .selectable(false),
+                        );
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                         let (target, _) =
                             ui.allocate_exact_size(egui::vec2(44., 35.), egui::Sense::hover());

@@ -79,6 +79,7 @@ function showNotification(msg, isError) {
     d.className = 'notification' + (isError ? ' error' : '');
     var text = document.createElement('button');
     text.type = 'button'; text.className = 'notification-copy'; text.textContent = msg;
+    text.dir = 'auto';
     text.setAttribute('aria-label', msg + '. Copy notice.');
     text.title = 'Copy notice';
     var close = document.createElement('button');
@@ -216,7 +217,7 @@ function renderFileList(result) {
     document.getElementById('download-list').innerHTML = result.files.map(function (file) {
         var name = escapeHtml(file.name);
         return '<div class="download-item">' + fileBadge(file.name) + '<div class="file-info">' +
-            '<span class="file-name" title="' + name + '">' + name + '</span>' +
+            '<span class="file-name" dir="auto" title="' + name + '">' + name + '</span>' +
             '<span class="file-size">' + formatSize(file.size) + '</span></div>' +
             '<a class="download-btn" aria-label="Download ' + name + '" download="' + name +
             '" href="/api/download?file=' + encodeURIComponent(file.name) + '">Download</a></div>';
@@ -285,6 +286,7 @@ function transferRow(filename, incoming) {
     var title = row.querySelector('.progress-info > span');
     title.title = filename;
     title.textContent = filename;
+    title.dir = 'auto';
     var meter = row.querySelector('.progress-bar-container');
     meter.setAttribute('aria-label', (incoming ? 'Incoming: ' : 'Uploading: ') + filename);
     var fill = row.querySelector('.progress-bar-fill');
@@ -362,6 +364,7 @@ function renderWaitingUploads() {
         var row = document.createElement('li');
         var name = document.createElement('span');
         name.textContent = name.title = file.name;
+        name.dir = 'auto';
         var cancel = document.createElement('button');
         cancel.type = 'button';
         cancel.className = 'cancel-btn';
@@ -717,11 +720,11 @@ function chatBubble(m) {
     div.innerHTML =
         '<div class="chat-msg-header">' +
             (hasUser
-                ? '<span class="chat-username">' + escapeHtml(m.username) + '</span>'
+                ? '<bdi class="chat-username">' + escapeHtml(m.username) + '</bdi>'
                 : '<span class="chat-anon">User</span>') +
             (m.time ? '<span class="chat-time">' + escapeHtml(m.time) + '</span>' : '') +
         '</div>' +
-        '<div class="chat-text">' + escapeHtml(m.message) + '</div>';
+        '<div class="chat-text" dir="auto">' + escapeHtml(m.message) + '</div>';
 
     bubbleText.set(div, m.message);
     return div;

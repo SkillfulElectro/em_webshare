@@ -115,19 +115,17 @@ impl Toasts {
         };
         let text_inset = 32.;
         let chrome = text_inset + 12. + DISMISS_WIDTH;
-        let galley = ctx.fonts(|fonts| {
-            let mut job = egui::text::LayoutJob::simple(
-                displayed.clone(),
-                egui::FontId::proportional(14.5),
-                crate::widgets::INK,
-                (available.width() - chrome).min(390.),
-            );
-            job.wrap.max_rows = 3;
-            fonts.layout_job(job)
-        });
+        let text = crate::native_text::layout(
+            ctx,
+            &displayed,
+            egui::FontId::proportional(14.5),
+            crate::widgets::INK,
+            (available.width() - chrome).min(390.),
+            Some(3),
+        );
         let size = egui::vec2(
-            galley.size().x + chrome,
-            (galley.size().y + 24.).max(DISMISS_WIDTH),
+            text.size().x + chrome,
+            (text.size().y + 24.).max(DISMISS_WIDTH),
         );
         let card = egui::Rect::from_min_size(
             egui::pos2(
@@ -166,7 +164,7 @@ impl Toasts {
                 Self::paint_card(
                     ui,
                     card,
-                    galley,
+                    text,
                     text_inset,
                     tone,
                     (copy_label, live.copy_status == Some(true)),
@@ -205,7 +203,7 @@ impl Toasts {
     fn paint_card(
         ui: &mut egui::Ui,
         card: egui::Rect,
-        galley: std::sync::Arc<egui::Galley>,
+        text: crate::native_text::Text,
         text_inset: f32,
         tone: Tone,
         (copy_label, copied): (String, bool),
@@ -243,13 +241,12 @@ impl Toasts {
         } else {
             painter.circle_filled(leading, 5., accent);
         }
-        ui.painter_at(copy_rect).galley(
+        text.paint(
+            &ui.painter_at(copy_rect),
             egui::pos2(
                 card.left() + text_inset,
-                card.center().y - galley.size().y / 2.,
+                card.center().y - text.size().y / 2.,
             ),
-            galley,
-            crate::widgets::INK,
         );
         crate::widgets::focus_ring(ui, &copy, 6.);
         crate::widgets::focus_ring(ui, &close, 6.);

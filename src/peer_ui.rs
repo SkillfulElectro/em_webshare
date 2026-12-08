@@ -603,17 +603,14 @@ fn room_row(
         (title, signal::emphasis(14.), -9., widgets::INK),
         (detail, egui::FontId::proportional(11.), 11., widgets::MUTED),
     ] {
-        painter.text(
+        crate::native_text::single_line(
+            &painter,
             rect.left_center() + egui::vec2(text_inset, y),
             egui::Align2::LEFT_CENTER,
-            widgets::elide_with_font(
-                &painter,
-                text,
-                &font,
-                (rect.width() - text_inset - 48.).max(1.),
-            ),
+            text,
             font,
             color,
+            (rect.width() - text_inset - 48.).max(1.),
         );
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
@@ -1047,7 +1044,18 @@ fn select_file(
                     widgets::file_badge(ui, &file.name);
                     ui.vertical(|ui| {
                         ui.set_max_width((ui.available_width() - 104.).max(72.));
-                        ui.add(egui::Label::new(egui::RichText::new(&file.name).strong()).wrap());
+                        if crate::native_text::needs_shaping(&file.name) {
+                            crate::native_text::label(
+                                ui,
+                                &file.name,
+                                signal::emphasis(13.),
+                                widgets::INK,
+                            );
+                        } else {
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(&file.name).strong()).wrap(),
+                            );
+                        }
                         ui.weak(crate::ui::file_size(file.size));
                     });
                     if ui.button(action).clicked() {

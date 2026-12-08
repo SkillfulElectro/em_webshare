@@ -18,6 +18,7 @@ if-addrs = "0.15"
 walkdir = "2"
 anyhow = "1"
 base64 = "0.22"
+cosmic-text = { version = "0.19", default-features = false, features = ["fontconfig", "swash"] }
 async-stream = "0.3"
 futures-util = { version = "0.3", default-features = false }
 h3 = "0.0.8"

@@ -41,7 +41,28 @@ const EMPHASIS: &str = "Signal Emphasis";
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     // Noto Sans is bundled under the SIL OFL; keep egui's symbol fallbacks.
-    for (name, bytes) in [
+    for (name, bytes) in bundled_fonts() {
+        fonts
+            .font_data
+            .insert(name.into(), egui::FontData::from_owned(bytes).into());
+    }
+    let proportional = fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default();
+    // The default symbol fonts don't include U+2713, used on Copy buttons.
+    proportional.push("Noto Sans Symbols 2".into());
+    let mut emphasis = proportional.clone();
+    proportional.insert(0, "Noto Sans Regular".into());
+    emphasis.splice(0..0, ["Noto Sans Bold".into(), "Noto Sans Regular".into()]);
+    fonts
+        .families
+        .insert(egui::FontFamily::Name(EMPHASIS.into()), emphasis);
+    ctx.set_fonts(fonts);
+}
+
+pub(crate) fn bundled_fonts() -> impl Iterator<Item = (&'static str, Vec<u8>)> {
+    [
         (
             "Noto Sans Regular",
             include_bytes!(concat!(env!("OUT_DIR"), "/NotoSans-Regular.deflate")).as_slice(),
@@ -58,25 +79,14 @@ pub fn install_fonts(ctx: &egui::Context) {
             ))
             .as_slice(),
         ),
-    ] {
-        let font = miniz_oxide::inflate::decompress_to_vec(bytes).expect("unpack bundled typeface");
-        fonts
-            .font_data
-            .insert(name.into(), egui::FontData::from_owned(font).into());
-    }
-    let proportional = fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default();
-    // The default symbol fonts don't include U+2713, used on Copy buttons.
-    proportional.push("Noto Sans Symbols 2".into());
-    let mut emphasis = proportional.clone();
-    proportional.insert(0, "Noto Sans Regular".into());
-    emphasis.splice(0..0, ["Noto Sans Bold".into(), "Noto Sans Regular".into()]);
-    fonts
-        .families
-        .insert(egui::FontFamily::Name(EMPHASIS.into()), emphasis);
-    ctx.set_fonts(fonts);
+    ]
+    .into_iter()
+    .map(|(name, bytes)| {
+        (
+            name,
+            miniz_oxide::inflate::decompress_to_vec(bytes).expect("unpack bundled typeface"),
+        )
+    })
 }
 
 pub fn emphasis(size: f32) -> FontId {

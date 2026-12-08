@@ -762,9 +762,19 @@ impl Dashboard {
                                 }
                                 ui.vertical(|ui| {
                                     ui.set_max_width(ui.available_width());
-                                    ui.add(
-                                        egui::Label::new(RichText::new(&f.name).strong()).wrap(),
-                                    );
+                                    if crate::native_text::needs_shaping(&f.name) {
+                                        crate::native_text::label(
+                                            ui,
+                                            &f.name,
+                                            signal::emphasis(13.),
+                                            widgets::INK,
+                                        );
+                                    } else {
+                                        ui.add(
+                                            egui::Label::new(RichText::new(&f.name).strong())
+                                                .wrap(),
+                                        );
+                                    }
                                     ui.colored_label(widgets::MUTED, file_size(f.size));
                                 });
                             },

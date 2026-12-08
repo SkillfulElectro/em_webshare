@@ -541,21 +541,24 @@ impl Sponsors {
         };
         let title_pos = egui::pos2(text_left, inner.center().y - 9.);
         let title_font = signal::emphasis(14.);
-        painter.text(
+        crate::native_text::single_line(
+            &painter,
             title_pos,
             egui::Align2::LEFT_CENTER,
-            theme::elide_with_font(&painter, &title, &title_font, text_width),
+            &title,
             title_font,
             theme::INK,
+            text_width,
         );
-        let label = theme::elide_text(&painter, subtitle, 12., (text_width - 16.).max(1.));
         let label_pos = egui::pos2(text_left, inner.center().y + 11.);
-        let bounds = painter.text(
+        let bounds = crate::native_text::single_line(
+            &painter,
             label_pos,
             egui::Align2::LEFT_CENTER,
-            label,
+            subtitle,
             egui::FontId::proportional(12.),
             theme::FOCUS,
+            (text_width - 16.).max(1.),
         );
         Glyph::External.paint(
             &painter,

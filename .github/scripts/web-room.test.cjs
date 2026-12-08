@@ -245,6 +245,26 @@ test('an old send completion cannot clear a draft in a new room', async () => {
     assert.equal(send.disabled, false);
 });
 
+test('multilingual chat isolates names and preserves the original text on send and copy', async () => {
+    const { context, requests } = room({ renderChat: true });
+    const username = 'علی 👩🏽‍💻';
+    const message = 'سلام دنیا! <نمونه> 123\nمرحبا بالعالم\n你好 日本語 한국어 Tiếng Việt नमस्ते தமிழ் 👩🏽‍💻 🇮🇷';
+    context.chatUsername = username;
+    context.document.getElementById('chat-input').value = message;
+    context.sendChatMessage();
+    assert.deepEqual(JSON.parse(requests[0].body), { username, message });
+    requests[0].reply(null, 201);
+    await settle();
+    const bubble = context.chatBubble({ username, message, time: '12:34' });
+    assert.ok(bubble.innerHTML.includes('<bdi class="chat-username">' + username + '</bdi>'));
+    assert.ok(bubble.innerHTML.includes('<div class="chat-text" dir="auto">سلام دنیا! &lt;نمونه&gt; 123\n'));
+    assert.ok(bubble.innerHTML.includes('你好 日本語 한국어 Tiếng Việt नमस्ते தமிழ் 👩🏽‍💻 🇮🇷'));
+    context.copyText = async text => { assert.equal(text, message); return true; };
+    context.showNotification = () => {};
+    context.copyChatBubble(bubble);
+    await settle();
+});
+
 test('the login dialog cancels a scheduled stream reconnect', async () => {
     const { context, requests, streams, timers, elements } = room();
     context.connectSSE();
