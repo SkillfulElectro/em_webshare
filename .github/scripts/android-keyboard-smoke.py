@@ -137,16 +137,22 @@ def dock_buttons(png, active=0, *, keyboard=False):
         raise AssertionError("expected a centered row with only the active tab highlighted")
     centers = [round(active_x + (index - active) * tab_width) for index in range(4)]
     icon_radius = round(11 * scale)
-    for center_x in centers:
-        # The icons are light strokes above the label baselines.
-        if sum(min(pixels[x, y]) >= 110
+    for index, center_x in enumerate(centers):
+        # Inactive icons are light strokes on the dark tray; the active icon is
+        # a dark stroke on the lime pill.
+        if index == active:
+            stroke = lambda pixel: max(pixel) <= 70
+        else:
+            stroke = lambda pixel: min(pixel) >= 110
+        if sum(stroke(pixels[x, y])
                for x in range(max(0, center_x - icon_radius), min(width, center_x + icon_radius + 1))
                 for y in range(center_y - round(20 * scale), center_y - round(2 * scale))) < 8:
             raise AssertionError(f"missing tab icon near x={center_x}")
     inactive = next(x for index, x in enumerate(centers) if index != active)
     tray = pixels[inactive, center_y + round(24 * scale)]
-    if not (18 <= tray[0] <= 34 and 34 <= tray[1] <= 52 and 27 <= tray[2] <= 46):
-        raise AssertionError(f"missing Signal tray behind the tabs: {tray}")
+    # The tray is a dark neutral gradient in both themes.
+    if not (all(14 <= channel <= 60 for channel in tray) and tray[2] >= tray[0] - 2):
+        raise AssertionError(f"missing dark tray behind the tabs: {tray}")
     return [(x, center_y) for x in centers]
 
 
@@ -738,6 +744,8 @@ def main(apk, clipboard_probe):
     adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
     # Also exercise launching and changing tabs with Android's Remove animations setting.
     adb("shell", "settings", "put", "global", "animator_duration_scale", "0")
+    # The checks below read light text on the dark theme.
+    adb("shell", "cmd", "uimode", "night", "yes")
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
     adb("install", "-r", apk)
