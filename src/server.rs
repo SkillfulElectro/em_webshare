@@ -633,7 +633,7 @@ async fn browser_download_suggests_the_original_unicode_filename() -> anyhow::Re
     let room = Room::new(dir.path())?;
     let app = routes(Api {
         room,
-        password: String::new(),
+        password: "".into(),
         token: "session".into(),
         https: false,
         pem: "".into(),
