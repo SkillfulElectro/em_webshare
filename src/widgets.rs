@@ -1056,7 +1056,7 @@ pub fn bottom_nav(
     if height <= 0. || safe.width() <= 0. {
         return None;
     }
-    let width = (safe.width() - 32.).clamp(1., 358.).min(safe.width());
+    let width = (safe.width() - 32.).clamp(1., 400.).min(safe.width());
     let size = egui::vec2(width, height);
     let bar = egui::Rect::from_min_size(
         egui::pos2(
@@ -1093,89 +1093,113 @@ pub fn bottom_nav(
         .inner
 }
 
+/// The active tab grows to this many inactive-tab widths and shows its label.
+pub const NAV_ACTIVE_WEIGHT: f32 = 2.;
+
 fn paint_bottom_nav(
     ui: &mut egui::Ui,
     bar: egui::Rect,
     items: &[(NavIcon, bool, bool); 4],
 ) -> Option<usize> {
-    let tab_width = (bar.width() - 14.).max(1.) / items.len() as f32;
+    let inner = (bar.width() - 14.).max(1.);
     let painter = ui.painter();
     crate::signal::vertical_gradient(painter, bar, 34, NAV_TOP(), NAV_BOTTOM());
     let highlight = painter.add(egui::Shape::Noop);
-    let tab_rect = |index: f32| {
-        egui::Rect::from_min_size(
-            egui::pos2(bar.left() + 7. + index * tab_width, bar.top()),
-            egui::vec2(tab_width, bar.height()),
-        )
+    let duration = if crate::motion::enabled() {
+        crate::motion::SECONDS as f32
+    } else {
+        0.
     };
-    let highlight_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(0., 6.));
+    // Weights animate so the lime pill glides between tabs as they trade widths.
+    let weights: Vec<f32> = items
+        .iter()
+        .enumerate()
+        .map(|(index, &(_, active, _))| {
+            let goal = if active { NAV_ACTIVE_WEIGHT } else { 1. };
+            ui.ctx()
+                .animate_value_with_time(ui.id().with(("tab-weight", index)), goal, duration)
+        })
+        .collect();
+    let total: f32 = weights.iter().sum();
+    let mut left = bar.left() + 7.;
+    let cells: Vec<egui::Rect> = weights
+        .iter()
+        .map(|weight| {
+            let width = inner * weight / total.max(1.);
+            let cell = egui::Rect::from_min_size(
+                egui::pos2(left, bar.top()),
+                egui::vec2(width, bar.height()),
+            );
+            left += width;
+            cell
+        })
+        .collect();
+    let highlight_rect = |cell: egui::Rect| cell.shrink2(egui::vec2(3., 6.));
     let tab_radius = (bar.height() / 2. - 6.).max(0.) as u8;
+    let active_width = inner * NAV_ACTIVE_WEIGHT / (items.len() as f32 - 1. + NAV_ACTIVE_WEIGHT);
     let widest_label = items.iter().fold(0_f32, |width, &(icon, _, _)| {
         let galley = painter.layout_no_wrap(
             icon.label().to_owned(),
-            egui::FontId::proportional(11.),
+            egui::FontId::proportional(13.),
             NAV_INK(),
         );
         width.max(galley.size().x)
     });
-    // Use the same type size for every label, with visible space between tabs.
-    let font_size = 11. * ((tab_width - 10.) / widest_label.max(1.)).clamp(0.7, 1.);
+    // Keep the icon, gap and label inside the pill even with a narrow window.
+    let font_size = 13. * ((active_width - 16. - 30.) / widest_label.max(1.)).clamp(0.7, 1.);
     let mut clicked = None;
     for (index, &(icon, active, badge)) in items.iter().enumerate() {
         let label = icon.label();
-        let cell = tab_rect(index as f32);
-        let inner = highlight_rect(cell);
+        let cell = cells[index];
+        let inner_cell = highlight_rect(cell);
         let response = ui.interact(cell, ui.id().with(("tabs", index)), egui::Sense::click());
         nav_widget_info(&response, icon, active, badge);
         if !cfg!(target_os = "android") && !active && response.hovered() && !response.clicked() {
-            painter.rect_filled(inner, tab_radius, NAV_HOVER());
+            painter.rect_filled(inner_cell, tab_radius, NAV_HOVER());
         }
         if response.has_focus() {
             painter.rect_stroke(
-                inner,
+                inner_cell,
                 tab_radius,
                 egui::Stroke::new(2.0_f32, ACCENT()),
                 egui::StrokeKind::Inside,
             );
         }
-        let icon_center = cell.center() - egui::vec2(0., 9.);
+        let grown = ((weights[index] - 1.) / (NAV_ACTIVE_WEIGHT - 1.)).clamp(0., 1.);
+        let fade = ((grown - 0.5) * 2.).clamp(0., 1.);
         let color = if active { NAV_ON_ACCENT() } else { NAV_INK() };
-        let tab_painter = painter.with_clip_rect(cell);
-        icon.paint(
-            &tab_painter,
-            icon_center,
-            if active { NAV_ON_ACCENT() } else { NAV_INK() },
-        );
-        tab_painter.text(
-            cell.center() + egui::vec2(0., 15.),
-            egui::Align2::CENTER_CENTER,
-            label,
+        let galley = painter.layout_no_wrap(
+            label.to_owned(),
             egui::FontId::proportional(font_size),
-            color,
+            color.gamma_multiply(fade),
         );
+        let gap = 8.;
+        let shift = grown * (galley.size().x + gap) / 2.;
+        let icon_center = egui::pos2(cell.center().x - shift, cell.center().y);
+        let tab_painter = painter.with_clip_rect(cell);
+        icon.paint(&tab_painter, icon_center, color);
+        if fade > 0. {
+            tab_painter.galley(
+                egui::pos2(
+                    icon_center.x + 11. + gap,
+                    cell.center().y - galley.size().y / 2.,
+                ),
+                galley,
+                color,
+            );
+        }
         if badge {
-            tab_painter.circle_filled(icon_center + egui::vec2(12., -7.), 3., NAV_BADGE());
+            tab_painter.circle_filled(icon_center + egui::vec2(11., -9.), 3., NAV_BADGE());
         }
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         if response.clicked() {
             clicked = Some(index);
         }
     }
-    if let Some(selected) = clicked.or_else(|| items.iter().position(|&(_, active, _)| active)) {
-        // Animate in tab units so the highlight stays aligned when the viewport resizes.
-        let duration = if crate::motion::enabled() {
-            crate::motion::SECONDS as f32
-        } else {
-            0.
-        };
-        let goal = selected as f32;
-        let current =
-            ui.ctx()
-                .animate_value_with_time(ui.id().with("dock-highlight"), goal, duration);
-        let position = if duration > 0. { current } else { goal };
+    if let Some(selected) = items.iter().position(|&(_, active, _)| active) {
         painter.set(
             highlight,
-            egui::Shape::rect_filled(highlight_rect(tab_rect(position)), tab_radius, ACCENT()),
+            egui::Shape::rect_filled(highlight_rect(cells[selected]), tab_radius, ACCENT()),
         );
     }
     clicked

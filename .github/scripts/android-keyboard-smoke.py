@@ -77,12 +77,20 @@ def check_system_clipboard(expected, *, pattern=False):
     raise AssertionError("the clipboard probe did not get window focus")
 
 
-def tap_dock_after_copy(point):
+def tap_dock_after_copy(tab):
     # On Android 13+, SystemUI's clipboard preview sits over the bottom dock.
     # Let it time out before tapping there so we don't launch Quick Share.
     if int(adb("shell", "getprop", "ro.build.version.sdk").strip()) >= 33:
         time.sleep(7)
+    # The active tab is wider, so find this tab where the dock is now.
+    point = dock_buttons(screenshot("dock"))[tab]
     adb("shell", "input", "tap", *map(str, point))
+
+
+def tap_tab(tab, *, keyboard=False):
+    point = dock_buttons(screenshot("dock"), keyboard=keyboard)[tab]
+    adb("shell", "input", "tap", *map(str, point))
+    return point
 
 
 def words(png=None, *, psm="11"):
@@ -113,7 +121,7 @@ def phrase_point(png, phrase):
     return None
 
 
-def dock_buttons(png, active=0, *, keyboard=False):
+def dock_buttons(png, active=None, *, keyboard=False):
     """Locate the four floating tabs from the single selected pill."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width, height = image.size
@@ -131,22 +139,37 @@ def dock_buttons(png, active=0, *, keyboard=False):
     _, left, right = max(rows, key=lambda row: row[2] - row[1])
     center_y = (rows[0][0] + rows[-1][0]) // 2
     scale = (rows[0][0] - rows[-1][0] + 1) / 56  # 68pt dock, inset 6pt vertically
-    tab_width = right - left + 1  # The pill occupies one full tab cell.
     active_x = (left + right) / 2
-    if abs(active_x + (1.5 - active) * tab_width - (width - 1) / 2) > 6 * scale:
+    # The active tab is two units wide (minus 3pt of inset each side); the other
+    # three are one unit. Adjacent inactive centres are one unit apart and an
+    # inactive centre is 1.5 units from the active one.
+    unit = (right - left + 1) / 2 + 3 * scale
+    if active is None:
+        # The row is centred, so the pill's offset from the middle gives its tab.
+        active = min(3, max(0, round((active_x - (width - 1) / 2) / unit + 1.5)))
+    centers = []
+    for index in range(4):
+        if index < active:
+            centers.append(round(active_x - 1.5 * unit - (active - 1 - index) * unit))
+        elif index == active:
+            centers.append(round(active_x))
+        else:
+            centers.append(round(active_x + 1.5 * unit + (index - active - 1) * unit))
+    if abs(active_x + (1.5 - active) * unit - (width - 1) / 2) > 6 * scale:
         raise AssertionError("expected a centered row with only the active tab highlighted")
-    centers = [round(active_x + (index - active) * tab_width) for index in range(4)]
     icon_radius = round(11 * scale)
     for index, center_x in enumerate(centers):
-        # Inactive icons are light strokes on the dark tray; the active icon is
-        # a dark stroke on the lime pill.
+        # Inactive icons are light strokes on the dark tray; the active icon and
+        # its label are dark strokes on the lime pill.
         if index == active:
             stroke = lambda pixel: max(pixel) <= 70
+            reach = round(unit - 8 * scale)  # stay inside the lime pill
         else:
             stroke = lambda pixel: min(pixel) >= 110
+            reach = icon_radius
         if sum(stroke(pixels[x, y])
-               for x in range(max(0, center_x - icon_radius), min(width, center_x + icon_radius + 1))
-                for y in range(center_y - round(20 * scale), center_y - round(2 * scale))) < 8:
+               for x in range(max(0, center_x - reach), min(width, center_x + reach + 1))
+                for y in range(center_y - round(12 * scale), center_y + round(12 * scale))) < 8:
             raise AssertionError(f"missing tab icon near x={center_x}")
     inactive = next(x for index, x in enumerate(centers) if index != active)
     tray = pixels[inactive, center_y + round(24 * scale)]
@@ -486,7 +509,7 @@ def composer_words(png, send):
 
 
 def check_chat_keyboard(chat_tab, connect_tab):
-    adb("shell", "input", "tap", *map(str, chat_tab))
+    chat_tab = tap_tab(1)
     for _ in range(5):
         time.sleep(0.5)
         labels = words(screenshot("chat"))
@@ -603,11 +626,11 @@ def check_chat_keyboard(chat_tab, connect_tab):
     else:
         raise AssertionError("the first message's Copy tile was not visible")
     check_system_clipboard("Hello")
-    tap_dock_after_copy(connect_tab)
+    tap_dock_after_copy(2)
 
 
 def check_host_clipboard(files_tab):
-    tap_dock_after_copy(files_tab)
+    tap_dock_after_copy(0)
     for _ in range(6):
         time.sleep(0.5)
         point = host_start_button(screenshot("host-before-start"), files_tab[1] - 36)
@@ -676,7 +699,7 @@ def check_multilingual_room_chat(chat_tab):
                 raise AssertionError(f"multilingual message was not accepted: {reply.status}")
     finally:
         adb("forward", "--remove", f"tcp:{port}")
-    tap_dock_after_copy(chat_tab)
+    tap_dock_after_copy(1)
     for _ in range(8):
         time.sleep(0.6)
         png = screenshot("chat-multilingual")
@@ -738,6 +761,37 @@ def check_multilingual_room_chat(chat_tab):
             raise AssertionError("sending the multilingual draft changed its logical text")
     finally:
         adb("forward", "--remove", f"tcp:{port}")
+
+
+def light_fraction(png):
+    """Share of the page area, below the status bar, painted with light surfaces."""
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    width, height = image.size
+    pixels = image.load()
+    light = total = 0
+    for y in range(round(height * .10), round(height * .70), 4):
+        for x in range(0, width, 4):
+            total += 1
+            light += min(pixels[x, y]) >= 200
+    return light / total
+
+
+def check_light_theme():
+    """Follow Android's appearance both ways while the app keeps running."""
+    if shown(input_state(), True):
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1)
+    for night, expect_light in (("no", True), ("yes", False)):
+        adb("shell", "cmd", "uimode", "night", night)
+        for _ in range(10):
+            time.sleep(0.5)
+            png = screenshot(f"night-{night}")
+            if (light_fraction(png) > .4) == expect_light:
+                break
+        else:
+            raise AssertionError(f"the app did not follow Android night mode {night!r}")
+        dock_buttons(png)
+        print(f"app follows Android night mode {night!r}", flush=True)
 
 
 def main(apk, clipboard_probe):
@@ -947,6 +1001,7 @@ def main(apk, clipboard_probe):
     check_system_clipboard("Plain HTTP requires explicit approval")
     check_host_clipboard(files_tab)
     check_multilingual_room_chat(chat_tab)
+    check_light_theme()
     print("Android keyboard, focus, and clipboard checks passed", flush=True)
 
 
