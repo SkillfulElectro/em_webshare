@@ -8,8 +8,15 @@ def ndkHome = providers.environmentVariable('ANDROID_NDK_HOME').orNull
 android {
     namespace 'com.FC.EmWebShare'
     compileSdk 35
-    // Use the same NDK as cargo-ndk so Gradle can find llvm-strip.
-    if (ndkHome) ndkPath = ndkHome
+    // AGP validates the NDK revision even when given an explicit path.
+    // Use the same installation as cargo-ndk so Gradle can run llvm-strip.
+    if (ndkHome) {
+        def ndkProperties = new Properties()
+        new File(ndkHome, 'source.properties').withInputStream { ndkProperties.load(it) }
+        ndkVersion = ndkProperties.getProperty('Pkg.Revision').trim()
+        ndkPath = ndkHome
+    }
+    sourceSets.main.assets.srcDir rootProject.file('../branding/licenses')
     defaultConfig {
         applicationId 'com.FC.EmWebShare'
         minSdk 24

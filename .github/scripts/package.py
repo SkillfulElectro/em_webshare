@@ -16,6 +16,7 @@ def mac_bundle(root, executable, version):
     (contents / 'Resources').mkdir()
     shutil.copy2(executable, contents / 'MacOS/emwebshare')
     shutil.copy2('branding/emwebshare.icns', contents / 'Resources/emwebshare.icns')
+    shutil.copy2('branding/licenses/OFL-NotoSans.txt', contents / 'Resources/OFL-NotoSans.txt')
     with (contents / 'Info.plist').open('wb') as info:
         plistlib.dump({
             'CFBundleIdentifier': 'com.FC.EmWebShare',
@@ -110,6 +111,8 @@ def main():
             else:
                 archive.write(binary, 'emwebshare')
                 archive.write('branding/emwebshare.png', 'emwebshare.png')
+            if not os.environ.get('ABI'):
+                archive.write('branding/licenses/OFL-NotoSans.txt', 'OFL-NotoSans.txt')
     print(output)
     if github_output := os.environ.get('GITHUB_OUTPUT'):
         with open(github_output, 'a', encoding='utf-8') as outputs:

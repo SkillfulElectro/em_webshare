@@ -79,17 +79,68 @@ fn update_details(
 }
 
 fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
-    ui.collapsing("SHA-256 fingerprint", |ui| {
-        if let Ok(fingerprint) = crate::tls::fingerprint(pem) {
-            ui.label(RichText::new(fingerprint).monospace());
-        }
-    });
+    signal::disclosure(
+        ui,
+        "SHA-256 fingerprint",
+        None,
+        30.,
+        10.,
+        false,
+        false,
+        |ui| {
+            if let Ok(fingerprint) = crate::tls::fingerprint(pem) {
+                widgets::certificate_fingerprint(ui, fingerprint);
+            }
+        },
+    );
     ui.horizontal_wrapped(|ui| {
-        if ui.button("Save certificate…").clicked() {
+        if ui
+            .add(egui::Button::new("Save certificate…").wrap())
+            .clicked()
+        {
             *notice = export_certificate(pem);
         }
-        copy_button(ui, "Copy public CA certificate", pem, notice);
+        copy_button(ui, "Copy certificate", pem, notice);
     });
+}
+
+#[cfg(test)]
+#[test]
+fn certificate_controls_fit_narrow_screens() {
+    for (width, scale) in [(180., 1.), (224., 1.5), (310., 3.)] {
+        let ctx = egui::Context::default();
+        widgets::theme(&ctx);
+        ctx.set_pixels_per_point(scale);
+        let pem = format!(
+            "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+            "A".repeat(64)
+        );
+        let mut draft = pem.clone();
+        let fingerprint = ["AB"; 32].join(":");
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 220.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    widgets::form_scroll_area().show(ui, |ui| {
+                        let right = ui.max_rect().right();
+                        let fingerprint = widgets::certificate_fingerprint(ui, fingerprint.clone());
+                        assert!(fingerprint.rect.right() <= right + 1.);
+                        let editor = widgets::certificate_field(ui, &mut draft);
+                        assert!(editor.rect.right() <= right + 1.);
+                        certificate_actions(ui, &mut String::new(), &pem);
+                        assert!(ui.min_rect().right() <= right + 1.);
+                    });
+                });
+            },
+        );
+        assert_eq!(draft, pem);
+    }
 }
 
 pub(crate) fn file_size(bytes: u64) -> String {
@@ -267,9 +318,16 @@ impl Dashboard {
                 );
             }
             if self.settings.https {
-                ui.collapsing("Host certificate", |ui| {
-                    certificate_actions(ui, &mut self.notice, &server.public_ca);
-                });
+                signal::disclosure(
+                    ui,
+                    "Host certificate",
+                    Some(Glyph::Shield),
+                    30.,
+                    10.,
+                    false,
+                    false,
+                    |ui| certificate_actions(ui, &mut self.notice, &server.public_ca),
+                );
             }
             if ui
                 .button(RichText::new("Stop sharing").color(widgets::DANGER))
@@ -548,7 +606,9 @@ impl Dashboard {
                     }
                     ui.monospace(format!("…{short}"));
                 });
-                certificate_actions(ui, &mut self.notice, &ca.certificate);
+                ui.push_id(&fingerprint, |ui| {
+                    certificate_actions(ui, &mut self.notice, &ca.certificate);
+                });
                 if authorities.len() > 1
                     && ui
                         .button(RichText::new("Remove").color(widgets::DANGER))
@@ -1399,7 +1459,7 @@ fn copy_button(ui: &mut egui::Ui, label: &str, text: &str, notice: &mut String) 
     } else {
         label.into()
     };
-    if ui.button(button).clicked() {
+    if ui.add(egui::Button::new(button).wrap()).clicked() {
         match widgets::copy_text(ui.ctx(), text) {
             Ok(()) => {
                 ui.data_mut(|data| data.insert_temp(id, now + 1.2));

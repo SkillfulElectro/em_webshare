@@ -588,7 +588,7 @@ def check_chat_keyboard(chat_tab, connect_tab):
     tap_dock_after_copy(connect_tab)
 
 
-def check_copy_address(files_tab):
+def check_host_clipboard(files_tab):
     tap_dock_after_copy(files_tab)
     for _ in range(6):
         time.sleep(0.5)
@@ -608,6 +608,30 @@ def check_copy_address(files_tab):
     else:
         raise AssertionError("could not find the host's Copy address button")
     check_system_clipboard(r"https://(?:[0-9]{1,3}\.){3}[0-9]{1,3}:8000/?", pattern=True)
+    # The Android 13+ clipboard preview can also overlap controls in Files.
+    if int(adb("shell", "getprop", "ro.build.version.sdk").strip()) >= 33:
+        time.sleep(7)
+    for _ in range(6):
+        point = phrase_point(screenshot("host-certificate-closed"), ("host", "certificate"))
+        if point:
+            adb("shell", "input", "tap", *map(str, point))
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("could not find the running host's certificate section")
+    for _ in range(6):
+        png = screenshot("host-certificate-open")
+        point = phrase_point(png, ("copy", "certificate"))
+        if point and phrase_point(png, ("save", "certificate")):
+            adb("shell", "input", "tap", *map(str, point))
+            break
+        time.sleep(0.5)
+    else:
+        raise AssertionError("the running host's certificate actions were not visible")
+    check_system_clipboard(
+        r"-----BEGIN CERTIFICATE-----\r?\n(?:[A-Za-z0-9+/=]+\r?\n)+-----END CERTIFICATE-----\r?\n?",
+        pattern=True,
+    )
 
 
 def main(apk, clipboard_probe):
@@ -802,7 +826,7 @@ def main(apk, clipboard_probe):
     else:
         raise AssertionError("the approval toast was not visible for copying")
     check_system_clipboard("Plain HTTP requires explicit approval")
-    check_copy_address(files_tab)
+    check_host_clipboard(files_tab)
     print("Android keyboard, focus, and clipboard checks passed", flush=True)
 
 

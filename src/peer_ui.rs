@@ -803,16 +803,7 @@ impl Connection {
             true,
             needs_ca,
             |ui| {
-                if widgets::multiline_field(
-                    ui,
-                    "peer-ca",
-                    egui::TextEdit::multiline(&mut self.ca)
-                        .desired_width(ui.available_width())
-                        .margin(egui::Margin::symmetric(12, 8))
-                        .hint_text("Public CA certificate (PEM)"),
-                )
-                .changed()
-                {
+                if widgets::certificate_field(ui, &mut self.ca).changed() {
                     self.offered = None;
                 }
             },
@@ -837,7 +828,7 @@ impl Connection {
             ui.label(format!("Trust this host for {}?", offered.address));
             ui.weak("Match this fingerprint with the one shown on the host before trusting it.");
             if let Ok(fingerprint) = crate::tls::fingerprint(&offered.ca) {
-                ui.label(egui::RichText::new(fingerprint).monospace());
+                widgets::certificate_fingerprint(ui, fingerprint);
             }
             ui.horizontal_wrapped(|ui| {
                 approved = crate::widgets::primary(ui, "Trust and connect", true).clicked();

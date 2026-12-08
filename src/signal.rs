@@ -40,15 +40,15 @@ const EMPHASIS: &str = "Signal Emphasis";
 
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    // Tuffy 1.28 is public domain: https://tulrich.com/fonts/
+    // Noto Sans is bundled under the SIL OFL; keep egui's symbol fallbacks.
     for (name, bytes) in [
         (
-            "Tuffy Regular",
-            include_bytes!("../branding/Tuffy-Regular.ttf").as_slice(),
+            "Noto Sans Regular",
+            include_bytes!("../branding/NotoSans-Regular.ttf").as_slice(),
         ),
         (
-            "Tuffy Bold",
-            include_bytes!("../branding/Tuffy-Bold.ttf").as_slice(),
+            "Noto Sans Bold",
+            include_bytes!("../branding/NotoSans-Bold.ttf").as_slice(),
         ),
     ] {
         fonts
@@ -60,8 +60,8 @@ pub fn install_fonts(ctx: &egui::Context) {
         .entry(egui::FontFamily::Proportional)
         .or_default();
     let mut emphasis = proportional.clone();
-    proportional.insert(0, "Tuffy Regular".into());
-    emphasis.splice(0..0, ["Tuffy Bold".into(), "Tuffy Regular".into()]);
+    proportional.insert(0, "Noto Sans Regular".into());
+    emphasis.splice(0..0, ["Noto Sans Bold".into(), "Noto Sans Regular".into()]);
     fonts
         .families
         .insert(egui::FontFamily::Name(EMPHASIS.into()), emphasis);
@@ -70,6 +70,22 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 pub fn emphasis(size: f32) -> FontId {
     FontId::new(size, egui::FontFamily::Name(EMPHASIS.into()))
+}
+
+#[cfg(test)]
+#[test]
+fn native_type_keeps_accented_text_and_symbol_fallbacks() {
+    let ctx = egui::Context::default();
+    install_fonts(&ctx);
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        ctx.fonts(|fonts| {
+            for font in [FontId::proportional(13.), emphasis(15.)] {
+                for glyph in ['é', 'Ω', 'Ж', '…', '✓'] {
+                    assert!(fonts.has_glyph(&font, glyph), "missing glyph {glyph}");
+                }
+            }
+        });
+    });
 }
 
 /// A two-stop texture lets egui round the corners and clip the gradient as one shape.

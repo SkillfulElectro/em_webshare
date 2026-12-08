@@ -71,6 +71,29 @@ pub fn multiline_field(ui: &mut egui::Ui, id: &str, field: egui::TextEdit<'_>) -
     text_field_with_mode(ui, id, field, false, true)
 }
 
+pub fn certificate_field(ui: &mut egui::Ui, pem: &mut String) -> egui::Response {
+    let font = egui::FontId::monospace(13.);
+    let mut layout_pem = |ui: &egui::Ui, text: &str, width: f32| {
+        let mut job = egui::text::LayoutJob::simple(text.into(), font.clone(), INK, width);
+        // PEM body lines have no spaces. Soft-wrap without changing the bytes
+        // or adding a nested scroll area that competes with the form and IME.
+        job.wrap.break_anywhere = true;
+        ui.fonts(|fonts| fonts.layout_job(job))
+    };
+    let field = egui::TextEdit::multiline(pem)
+        .font(font.clone())
+        .desired_width(ui.available_width())
+        .desired_rows(3)
+        .margin(egui::Margin::symmetric(12, 8))
+        .hint_text(RichText::new("Public CA certificate (PEM)").size(13.))
+        .layouter(&mut layout_pem);
+    multiline_field(ui, "peer-ca", field)
+}
+
+pub fn certificate_fingerprint(ui: &mut egui::Ui, fingerprint: String) -> egui::Response {
+    ui.add(egui::Label::new(RichText::new(fingerprint).monospace()).wrap())
+}
+
 #[cfg(any(target_os = "android", test))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct KeyboardField {
