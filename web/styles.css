@@ -157,10 +157,11 @@ input:not([type=file]), textarea {
 }
 #chat-messages:empty::before { content: 'No messages yet.'; margin-block: auto; color: var(--muted); }
 .chat-msg { flex: none; max-width: min(100%, 70ch); background: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding: .55rem .8rem; cursor: pointer; }
-.chat-copy { margin-inline-start: auto; display: inline-flex; align-items: center; justify-content: center; width: 32px; min-width: 32px; min-height: 32px; padding: 0; border: 0; outline: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--muted); }
+.chat-copy, .chat-copy:not(:disabled):hover, .chat-copy:not(:disabled):active { border: 0; outline: 0; box-shadow: none; background: transparent; }
+.chat-copy { margin-inline-start: auto; display: inline-flex; align-items: center; justify-content: center; width: 32px; min-width: 32px; min-height: 32px; padding: 0; border-radius: 10px; color: var(--primary); }
 .chat-copy .icon { width: 17px; height: 17px; }
-.chat-copy:hover, .chat-copy:focus-visible { background: var(--selected); color: var(--primary); outline: 0; }
-.chat-msg:hover { background: var(--hover); }
+.chat-copy:not(:disabled):hover { background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--primary-hover); }
+.chat-copy:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .chat-username { color: var(--primary); font-weight: 650; overflow-wrap: anywhere; }
 .chat-msg-header { flex-wrap: wrap; margin-bottom: .2rem; font-size: .87rem; }
 .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; }

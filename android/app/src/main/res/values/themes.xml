@@ -1,0 +1,6 @@
+<resources>
+    <!-- The window background is the launch screen before Android 12; it follows the system appearance through the colour resources. -->
+    <style name="Theme.EMWebShare" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash_window</item>
+    </style>
+</resources>

@@ -1834,19 +1834,14 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, local: Option<time::OffsetDateTime>,
                             }
                             active
                         });
-                        ui.painter().rect(
-                            tile,
-                            8,
-                            if show_feedback {
-                                SELECTED()
-                            } else if response.hovered() {
-                                HOVER()
-                            } else {
-                                crate::signal::COPY_TILE()
-                            },
-                            egui::Stroke::NONE,
-                            egui::StrokeKind::Inside,
-                        );
+                        // Transparent at rest and borderless: hover is the only fill.
+                        if response.hovered() && !show_feedback {
+                            ui.painter().rect_filled(
+                                tile,
+                                8,
+                                PRIMARY().gamma_multiply(if is_light() { 0.14 } else { 0.2 }),
+                            );
+                        }
                         if show_feedback {
                             Glyph::Check.paint(ui.painter(), tile.center(), 19., PRIMARY());
                             if copied {
@@ -1854,7 +1849,12 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, local: Option<time::OffsetDateTime>,
                                     .request_repaint_after(std::time::Duration::from_secs(1));
                             }
                         } else {
-                            Glyph::Copy.paint(ui.painter(), tile.center(), 17., PRIMARY());
+                            let tint = if response.hovered() {
+                                PRIMARY_HOVER()
+                            } else {
+                                PRIMARY()
+                            };
+                            Glyph::Copy.paint(ui.painter(), tile.center(), 17., tint);
                         }
                         focus_ring(ui, &response, 8.);
                     });

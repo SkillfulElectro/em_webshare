@@ -1,23 +1,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="400" android:viewportHeight="400">
-    <group android:translateX="-50" android:translateY="-60">
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <group android:pivotX="128" android:pivotY="128" android:scaleX="1.0" android:scaleY="1.0">
         <path
-            android:strokeColor="#ffffff"
-            android:strokeWidth="30"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M212 186V156Q212 96 272 96H364Q424 96 424 156V232L412 310L352 266"/>
-        <path
-            android:strokeColor="#ffffff"
-            android:strokeWidth="30"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M156 196H280Q348 196 348 264V324Q348 392 280 392H166L100 440L88 362V264Q88 196 156 196Z"/>
-        <path
-            android:strokeColor="#ffffff"
-            android:strokeWidth="30"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M218 242V318M186 286L218 318L250 286M182 348H254"/>
+            android:fillColor="#FFFFFF"
+            android:pathData="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
+        <group android:pivotX="128" android:pivotY="128" android:rotation="180">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
+        </group>
     </group>
 </vector>

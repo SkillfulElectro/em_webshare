@@ -11,7 +11,7 @@
          talks plain HTTP to a room on the local network, so cleartext must be
          allowed or Android 9+ rejects every connection with
          "Cleartext HTTP traffic not permitted". -->
-    <application android:label="EMWebShare" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Material.NoActionBar">
+    <application android:label="EMWebShare" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="true" android:theme="@style/Theme.EMWebShare">
         <service android:name=".SharingService" android:exported="false" android:foregroundServiceType="connectedDevice" android:stopWithTask="true" />
         <activity android:name=".ShareActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|density|uiMode">
             <meta-data android:name="android.app.lib_name" android:value="emwebshare" />

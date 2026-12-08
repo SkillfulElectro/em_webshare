@@ -1,28 +1,17 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="512"
-    android:viewportHeight="512">
-    <!-- Keep the bubbles inside the adaptive icon's safe circle. -->
-    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.62" android:scaleY="0.62" android:translateY="-8">
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <!-- Keep the outer tips inside the adaptive icon's safe circle. -->
+    <group android:pivotX="128" android:pivotY="128" android:scaleX="0.64" android:scaleY="0.64">
         <path
             android:fillColor="#D4F44E"
-            android:strokeColor="#4B3BFF"
-            android:strokeWidth="28"
-            android:strokeLineJoin="round"
-            android:pathData="M272 96H364Q424 96 424 156V232L412 310L346 262H272Q212 262 212 202V156Q212 96 272 96Z"/>
-        <path android:fillColor="#16161A" android:pathData="M271 146a9 9 0 1 0 18 0a9 9 0 1 0-18 0M309 146a9 9 0 1 0 18 0a9 9 0 1 0-18 0M347 146a9 9 0 1 0 18 0a9 9 0 1 0-18 0"/>
-        <path
-            android:fillColor="#FFFFFF"
-            android:strokeColor="#4B3BFF"
-            android:strokeWidth="32"
-            android:strokeLineJoin="round"
-            android:pathData="M156 196H280Q348 196 348 264V324Q348 392 280 392H166L100 440L88 362V264Q88 196 156 196Z"/>
-        <path
-            android:strokeColor="#4B3BFF"
-            android:strokeWidth="16"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M218 242V318M186 286L218 318L250 286M182 348H254"/>
+            android:pathData="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
+        <group android:pivotX="128" android:pivotY="128" android:rotation="180">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
+        </group>
     </group>
 </vector>

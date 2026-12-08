@@ -69,6 +69,7 @@ public final class SharingService extends Service {
         String detail = hosting ? "Hosting a LAN room" : "LAN connection active";
         if (peers > 0) detail = (hosting ? detail + " · " : "") + peers + (peers == 1 ? " peer session" : " peer sessions");
         Notification notification = builder.setSmallIcon(R.drawable.ic_share_status)
+                .setColor(getColor(R.color.notification_accent))
                 .setContentTitle("EMWebShare").setContentText(detail)
                 .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .setOnlyAlertOnce(true).setOngoing(true).setShowWhen(false).build();

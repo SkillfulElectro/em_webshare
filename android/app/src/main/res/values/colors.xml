@@ -1,3 +1,7 @@
 <resources>
     <color name="launcher_background">#4B3BFF</color>
+    <color name="splash_bg">#F3EFE6</color>
+    <color name="splash_a">#4B3BFF</color>
+    <color name="splash_b">#A29BFF</color>
+    <color name="notification_accent">#4B3BFF</color>
 </resources>
