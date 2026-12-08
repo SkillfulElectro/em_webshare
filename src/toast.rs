@@ -263,11 +263,17 @@ impl Toasts {
 }
 
 fn abbreviated(text: &str) -> String {
-    if let Some((end, _)) = text.char_indices().nth(MAX_CHARS) {
-        format!("{}…", &text[..end])
-    } else {
-        text.to_owned()
-    }
+    use unicode_segmentation::UnicodeSegmentation as _;
+
+    let Some((cutoff, _)) = text.char_indices().nth(MAX_CHARS) else {
+        return text.to_owned();
+    };
+    let end = text
+        .grapheme_indices(true)
+        .take_while(|(start, _)| *start <= cutoff)
+        .last()
+        .map_or(0, |(start, _)| start);
+    format!("{}…", &text[..end])
 }
 
 /// Guess the tone from the wording, so existing notices keep their meaning.

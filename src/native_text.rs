@@ -1,13 +1,17 @@
-//! Read-only UI text. Keep egui's editor and its platform IME integration separate
-//! from shaping: a visual glyph order is not a valid selection or clipboard order.
+//! Shaped UI labels and editor font fallback. Keep egui's editor and its platform
+//! IME separate from display shaping: visual glyph order is not clipboard order.
 
+use ab_glyph::{Font as _, FontRef};
 use cosmic_text::{
-    fontdb, Attrs, Buffer, Ellipsize, EllipsizeHeightLimit, FontSystem, Metrics, PhysicalGlyph,
-    Shaping, SwashCache, Weight, Wrap,
+    fontdb, Attrs, Buffer, Ellipsize, EllipsizeHeightLimit, Family, FontSystem, Metrics,
+    PhysicalGlyph, Shaping, SwashCache, Weight, Wrap,
 };
 use eframe::egui::{self, Color32, FontId, Galley, Painter, Pos2, Rect, Vec2};
 use parking_lot::Mutex;
+use std::collections::HashSet;
 use std::sync::Arc;
+use unicode_properties::{EmojiStatus, UnicodeEmoji as _};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// Leave ordinary Signal typography on egui's existing path.
 pub(crate) fn needs_shaping(text: &str) -> bool {
@@ -20,6 +24,15 @@ pub(crate) fn needs_shaping(text: &str) -> bool {
 struct Engine {
     fonts: FontSystem,
     raster: SwashCache,
+    emoji_family: Option<&'static str>,
+}
+
+fn engine(ctx: &egui::Context) -> Arc<Mutex<Engine>> {
+    let id = egui::Id::new("native-text-engine");
+    ctx.data_mut(|data| {
+        data.get_temp_mut_or_insert_with(id, || Arc::new(Mutex::new(Engine::default())))
+            .clone()
+    })
 }
 
 impl Default for Engine {
@@ -37,9 +50,15 @@ impl Default for Engine {
         #[cfg(not(target_os = "android"))]
         db.load_system_fonts();
         for (_, bytes) in crate::signal::bundled_fonts() {
-            db.load_font_data(bytes);
+            db.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
         }
         db.set_sans_serif_family("Noto Sans");
+        let emoji_family = ["Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji"]
+            .into_iter()
+            .find(|family| {
+                db.faces()
+                    .any(|face| face.families.iter().any(|(name, _)| name == family))
+            });
         Self {
             fonts: FontSystem::new_with_locale_and_db(
                 std::env::var("LC_ALL")
@@ -56,8 +75,40 @@ impl Default for Engine {
                 db,
             ),
             raster: SwashCache::new(),
+            emoji_family,
         }
     }
+}
+
+fn emoji_presentation(cluster: &str) -> bool {
+    !cluster.contains('\u{fe0e}')
+        && cluster.chars().next().is_some_and(|base| {
+            base.is_emoji_char()
+                && (cluster.contains(['\u{fe0f}', '\u{20e3}', '\u{200d}'])
+                    || matches!(
+                        base.emoji_status(),
+                        EmojiStatus::EmojiPresentation
+                            | EmojiStatus::EmojiPresentationAndEmojiComponent
+                            | EmojiStatus::EmojiPresentationAndModifierBase
+                            | EmojiStatus::EmojiPresentationAndModifierAndEmojiComponent
+                    ))
+        })
+}
+
+fn emoji_spans(text: &str) -> impl Iterator<Item = (&str, bool)> {
+    let mut mode = None;
+    let starts = text
+        .grapheme_indices(true)
+        .filter_map(move |(start, cluster)| {
+            let presentation = emoji_presentation(cluster);
+            (mode.replace(presentation) != Some(presentation)).then_some((start, presentation))
+        });
+    let mut starts = starts.peekable();
+    std::iter::from_fn(move || {
+        let (start, presentation) = starts.next()?;
+        let end = starts.peek().map_or(text.len(), |&(next, _)| next);
+        Some((&text[start..end], presentation))
+    })
 }
 
 struct Line {
@@ -75,8 +126,9 @@ pub(crate) struct Shaped {
     scale: f32,
 }
 
-#[derive(Clone, Copy, Hash)]
+#[derive(Clone, Copy)]
 struct LayoutKey<'a> {
+    engine: &'a Arc<Mutex<Engine>>,
     text: &'a str,
     size: u32,
     scale: u32,
@@ -85,14 +137,21 @@ struct LayoutKey<'a> {
     rows: Option<usize>,
 }
 
+impl std::hash::Hash for LayoutKey<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (
+            self.text, self.size, self.scale, self.width, self.bold, self.rows,
+        )
+            .hash(state);
+    }
+}
+
 #[derive(Default)]
-struct TextLayout(Option<Arc<Mutex<Engine>>>);
+struct TextLayout;
 
 impl egui::cache::ComputerMut<LayoutKey<'_>, Arc<Shaped>> for TextLayout {
     fn compute(&mut self, key: LayoutKey<'_>) -> Arc<Shaped> {
-        let engine = self
-            .0
-            .get_or_insert_with(|| Arc::new(Mutex::new(Engine::default())));
+        let engine = key.engine;
         let scale = f32::from_bits(key.scale);
         let size = f32::from_bits(key.size) * scale;
         let width = f32::from_bits(key.width);
@@ -111,8 +170,38 @@ impl egui::cache::ComputerMut<LayoutKey<'_>, Arc<Shaped>> for TextLayout {
         } else {
             Weight::NORMAL
         });
-        buffer.set_text(key.text, &attrs, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut engine.lock().fonts, false);
+        {
+            let mut engine = engine.lock();
+            if let Some(family) = engine
+                .emoji_family
+                .filter(|_| key.text.graphemes(true).any(emoji_presentation))
+            {
+                // A regular text font may also provide a monochrome glyph (e.g. 😀).
+                // Prefer the system emoji font for the whole grapheme, including ZWJ.
+                let emoji = attrs
+                    .clone()
+                    .family(Family::Name(family))
+                    .weight(Weight::NORMAL);
+                buffer.set_rich_text(
+                    emoji_spans(key.text).map(|(text, is_emoji)| {
+                        (
+                            text,
+                            if is_emoji {
+                                emoji.clone()
+                            } else {
+                                attrs.clone()
+                            },
+                        )
+                    }),
+                    &attrs,
+                    Shaping::Advanced,
+                    None,
+                );
+            } else {
+                buffer.set_text(key.text, &attrs, Shaping::Advanced, None);
+            }
+            buffer.shape_until_scroll(&mut engine.fonts, false);
+        }
         let mut size_px = Vec2::ZERO;
         let lines = buffer
             .layout_runs()
@@ -178,13 +267,13 @@ const PAD: i32 = 3;
 
 impl egui::cache::ComputerMut<RasterKey<'_>, egui::TextureHandle> for TextRaster {
     fn compute(&mut self, key: RasterKey<'_>) -> egui::TextureHandle {
-        let Engine { fonts, raster } = &mut *key.layout.engine.lock();
+        let Engine { fonts, raster, .. } = &mut *key.layout.engine.lock();
         let line = &key.layout.lines[key.row];
         let width = (line.width.ceil() as i32 + 2 * PAD).max(1) as usize;
         let height = (line.height.ceil() as i32 + 2 * PAD).max(1) as usize;
         let mut image = egui::ColorImage::new([width, height], Color32::TRANSPARENT);
         let [r, g, b, a] = key.color.to_srgba_unmultiplied();
-        let color = cosmic_text::Color::rgba(r, g, b, a);
+        let color = cosmic_text::Color::rgb(r, g, b);
         if raster.image_cache.len() > 2048 {
             raster.image_cache.clear();
         }
@@ -192,11 +281,13 @@ impl egui::cache::ComputerMut<RasterKey<'_>, egui::TextureHandle> for TextRaster
             raster.with_pixels(fonts, glyph.cache_key, color, |x, y, pixel| {
                 let x = (x + glyph.x + PAD) as usize;
                 let y = (y + glyph.y + PAD) as usize;
-                if x < width && y < height && pixel.a() != 0 {
+                // Swash supplies coverage or a color bitmap; apply the label alpha to both.
+                let alpha = ((u16::from(pixel.a()) * u16::from(a) + 127) / 255) as u8;
+                if x < width && y < height && alpha != 0 {
                     let dst = &mut image.pixels[y * width + x];
                     let src =
-                        Color32::from_rgba_unmultiplied(pixel.r(), pixel.g(), pixel.b(), pixel.a());
-                    *dst = src + dst.gamma_multiply(1. - f32::from(pixel.a()) / 255.);
+                        Color32::from_rgba_unmultiplied(pixel.r(), pixel.g(), pixel.b(), alpha);
+                    *dst = src + dst.gamma_multiply(1. - f32::from(alpha) / 255.);
                 }
             });
         }
@@ -223,6 +314,9 @@ impl Text {
     }
 
     pub(crate) fn paint(&self, painter: &Painter, pos: Pos2) {
+        if !painter.is_visible() {
+            return;
+        }
         match self {
             Self::Galley(galley) => painter.galley(pos, galley.clone(), Color32::WHITE),
             Self::Shaped(layout, color) => {
@@ -277,10 +371,12 @@ pub(crate) fn layout(
     rows: Option<usize>,
 ) -> Text {
     if needs_shaping(text) && ctx.input(|input| input.max_texture_side) > 16 {
+        let engine = engine(ctx);
         let scale = ctx.pixels_per_point();
         let max_width = ctx.input(|input| input.max_texture_side) as f32 - 2. * PAD as f32;
         let width = (width * scale).round().clamp(1., max_width);
         let key = LayoutKey {
+            engine: &engine,
             text,
             size: font.size.to_bits(),
             scale: scale.to_bits(),
@@ -294,6 +390,102 @@ pub(crate) fn layout(
     let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, color, width);
     job.wrap.max_rows = rows.unwrap_or(usize::MAX);
     Text::Galley(ctx.fonts(|fonts| fonts.layout_job(job)))
+}
+
+#[derive(Clone, Default)]
+struct EditorFonts {
+    searched: HashSet<char>,
+    installed: HashSet<fontdb::ID>,
+    bytes: usize,
+}
+
+/// Give egui's existing editor outline glyphs for scripts its fonts lack.
+/// This preserves its IME and selection behavior; bidi layout and color glyphs
+/// are still handled only by the display path and the browser's editor.
+pub(crate) fn add_editor_fallbacks(ctx: &egui::Context, text: &str, font: &FontId) {
+    use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+
+    if !needs_shaping(text) {
+        return;
+    }
+    const MAX_BYTES: usize = 32 * 1024 * 1024;
+    let id = egui::Id::new("native-editor-fonts");
+    let mut state = ctx
+        .data_mut(|data| data.remove_temp::<EditorFonts>(id))
+        .unwrap_or_default();
+    // A system font collection can be tens of MB. Keep the editor's resource
+    // usage bounded even when a large, multi-script string is pasted.
+    if state.searched.len() > 4096 {
+        state.searched.clear();
+    }
+    let mut candidates = ctx.fonts(|fonts| {
+        let mut unique = HashSet::new();
+        text.chars()
+            .filter(|ch| !ch.is_whitespace() && !ch.is_control() && !state.searched.contains(ch))
+            .filter(|ch| unique.insert(*ch))
+            .filter(|ch| !fonts.has_glyph(font, *ch))
+            .take(64)
+            .collect::<Vec<_>>()
+    });
+    if !candidates.is_empty() && state.bytes < MAX_BYTES {
+        let engine = engine(ctx);
+        let mut engine = engine.lock();
+        let mut buffer = Buffer::new_empty(Metrics::new(font.size, font.size * 1.45));
+        let mut new_fonts = Vec::new();
+        for ch in candidates.drain() {
+            state.searched.insert(ch);
+            buffer.set_text(
+                ch.encode_utf8(&mut [0; 4]),
+                &Attrs::new(),
+                Shaping::Advanced,
+                None,
+            );
+            buffer.shape_until_scroll(&mut engine.fonts, false);
+            let Some(glyph) = buffer
+                .layout_runs()
+                .next()
+                .and_then(|line| line.glyphs.first())
+            else {
+                continue;
+            };
+            if glyph.glyph_id == 0 || state.installed.contains(&glyph.font_id) {
+                continue;
+            }
+            let data = engine
+                .fonts
+                .db()
+                .with_face_data(glyph.font_id, |bytes, index| {
+                    if bytes.len() > MAX_BYTES - state.bytes {
+                        return None;
+                    }
+                    let face = FontRef::try_from_slice_and_index(bytes, index).ok()?;
+                    face.outline(face.glyph_id(ch))?;
+                    Some(egui::FontData {
+                        index,
+                        ..egui::FontData::from_owned(bytes.to_vec())
+                    })
+                })
+                .flatten();
+            if let Some(data) = data {
+                state.bytes += data.font.len();
+                state.installed.insert(glyph.font_id);
+                new_fonts.push(FontInsert {
+                    name: format!("System text {:?}", glyph.font_id),
+                    data,
+                    families: vec![InsertFontFamily {
+                        family: egui::FontFamily::Proportional,
+                        priority: FontPriority::Lowest,
+                    }],
+                });
+            }
+        }
+        drop(engine);
+        for font in new_fonts {
+            ctx.add_font(font);
+            ctx.request_repaint();
+        }
+    }
+    ctx.data_mut(|data| data.insert_temp(id, state));
 }
 
 pub(crate) fn label(ui: &mut egui::Ui, text: &str, font: FontId, color: Color32) -> egui::Response {
@@ -327,4 +519,82 @@ pub(crate) fn single_line(
     let rect = align.anchor_size(pos, block.size());
     block.paint(painter, rect.min);
     rect
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_emoji_without_splitting_sequences_or_changing_text() {
+        let text = "سلام 123 👩🏽‍💻🇮🇷 1️⃣ © ©️ ☀︎";
+        assert_eq!(
+            emoji_spans(text).collect::<Vec<_>>(),
+            vec![
+                ("سلام 123 ", false),
+                ("👩🏽‍💻🇮🇷", true),
+                (" ", false),
+                ("1️⃣", true),
+                (" © ", false),
+                ("©️", true),
+                (" ☀︎", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn shapes_and_paints_multilingual_text_with_system_fonts() {
+        if !std::env::var("EMWS_TEST_SYSTEM_FONTS").is_ok_and(|value| value == "true") {
+            return;
+        }
+        let ctx = egui::Context::default();
+        crate::signal::install_fonts(&ctx);
+        let font = FontId::proportional(16.);
+        let text =
+            "سلام دنیا 123\nمرحبا بالعالم (test)\n你好 日本語 한국어\nTiếng Việt नमस्ते தமிழ்\n😀 👩🏽‍💻 🇮🇷";
+        let render = || {
+            ctx.run(egui::RawInput::default(), |ctx| {
+                let block = layout(ctx, text, font.clone(), Color32::WHITE, 360., None);
+                let Text::Shaped(shaped, _) = &block else {
+                    panic!("expected shaped text")
+                };
+                assert_eq!(shaped.lines.len(), 5);
+                assert!(shaped.lines[0].rtl && shaped.lines[1].rtl && !shaped.lines[2].rtl);
+                // Persian's logical beginning is drawn to the right of its next glyphs.
+                let first = &shaped.lines[0].glyphs;
+                assert!(first[0].x > first[1].x);
+                for line in &shaped.lines {
+                    assert!(!line.glyphs.is_empty());
+                    assert!(line.glyphs.iter().all(|g| g.cache_key.glyph_id != 0));
+                }
+                block.paint(
+                    &ctx.layer_painter(egui::LayerId::background()),
+                    egui::pos2(6., 6.),
+                );
+            })
+        };
+        let output = render();
+        let rows = output
+            .textures_delta
+            .set
+            .iter()
+            .filter_map(|(_, delta)| match &delta.image {
+                egui::ImageData::Color(image) => Some(image),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 5);
+        assert!(rows.iter().all(|row| row.pixels.iter().any(|p| p.a() != 0)));
+        assert!(
+            rows[4]
+                .pixels
+                .iter()
+                .any(|p| p.a() == 255 && p.r() > p.b().saturating_add(32)),
+            "emoji should have color"
+        );
+        assert!(
+            render().textures_delta.set.is_empty(),
+            "a repaint should reuse the row textures"
+        );
+    }
 }

@@ -44,7 +44,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     for (name, bytes) in bundled_fonts() {
         fonts
             .font_data
-            .insert(name.into(), egui::FontData::from_owned(bytes).into());
+            .insert(name.into(), egui::FontData::from_static(bytes).into());
     }
     let proportional = fonts
         .families
@@ -61,15 +61,22 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-pub(crate) fn bundled_fonts() -> impl Iterator<Item = (&'static str, Vec<u8>)> {
+pub(crate) fn bundled_fonts() -> impl Iterator<Item = (&'static str, &'static [u8])> {
+    use std::sync::OnceLock;
+
+    static REGULAR: OnceLock<Vec<u8>> = OnceLock::new();
+    static BOLD: OnceLock<Vec<u8>> = OnceLock::new();
+    static SYMBOLS: OnceLock<Vec<u8>> = OnceLock::new();
     [
         (
             "Noto Sans Regular",
             include_bytes!(concat!(env!("OUT_DIR"), "/NotoSans-Regular.deflate")).as_slice(),
+            &REGULAR,
         ),
         (
             "Noto Sans Bold",
             include_bytes!(concat!(env!("OUT_DIR"), "/NotoSans-Bold.deflate")).as_slice(),
+            &BOLD,
         ),
         (
             "Noto Sans Symbols 2",
@@ -78,14 +85,15 @@ pub(crate) fn bundled_fonts() -> impl Iterator<Item = (&'static str, Vec<u8>)> {
                 "/NotoSansSymbols2-Regular.deflate"
             ))
             .as_slice(),
+            &SYMBOLS,
         ),
     ]
     .into_iter()
-    .map(|(name, bytes)| {
-        (
-            name,
-            miniz_oxide::inflate::decompress_to_vec(bytes).expect("unpack bundled typeface"),
-        )
+    .map(|(name, bytes, inflated)| {
+        let font = inflated.get_or_init(|| {
+            miniz_oxide::inflate::decompress_to_vec(bytes).expect("unpack bundled typeface")
+        });
+        (name, font.as_slice())
     })
 }
 

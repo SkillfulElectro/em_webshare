@@ -1921,9 +1921,11 @@ fn copy_message(ctx: &egui::Context, text: &str) -> bool {
 }
 
 fn message_editor(ui: &mut egui::Ui, draft: &mut String, height: f32) -> (egui::Response, bool) {
+    let font = egui::FontId::proportional(14.);
+    crate::native_text::add_editor_fallbacks(ui.ctx(), draft, &font);
     let edit = egui::TextEdit::multiline(draft)
         .desired_rows(1)
-        .font(egui::FontId::proportional(14.))
+        .font(font)
         .min_size(egui::vec2(0., height))
         .margin(egui::Margin::ZERO)
         .desired_width(ui.available_width())
@@ -2035,12 +2037,12 @@ fn desktop_chat_enter_edits_or_sends_only_when_the_message_has_focus() {
         frame(
             true,
             vec![
-                Event::Ime(ImeEvent::Commit("あ".into())),
+                Event::Ime(ImeEvent::Commit("あ سلام नमस्ते 👩🏽‍💻".into())),
                 press(),
                 release()
             ]
         ),
-        (false, "Hello\nあ".into())
+        (false, "Hello\nあ سلام नमस्ते 👩🏽‍💻".into())
     );
     assert!(frame(true, vec![press(), release()]).0);
     assert!(!frame(false, vec![press(), release()]).0);
@@ -2048,6 +2050,9 @@ fn desktop_chat_enter_edits_or_sends_only_when_the_message_has_focus() {
 
 pub fn display_name(ui: &mut egui::Ui, username: &mut String) -> bool {
     use crate::signal::Glyph;
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let editor_font = egui::TextStyle::Body.resolve(ui.style());
+    crate::native_text::add_editor_fallbacks(ui.ctx(), username, &editor_font);
     card()
         .inner_margin(egui::Margin::symmetric(9, 8))
         .corner_radius(14)
@@ -2055,14 +2060,16 @@ pub fn display_name(ui: &mut egui::Ui, username: &mut String) -> bool {
             crate::signal::row(ui, 36., |ui| {
                 let (badge, _) =
                     ui.allocate_exact_size(egui::Vec2::splat(36.), egui::Sense::hover());
-                let initial = username.trim().chars().next().unwrap_or('U');
+                let initial = username.trim().graphemes(true).next().unwrap_or("U");
                 ui.painter().rect_filled(badge, 10, SELECTED);
-                ui.painter().text(
+                crate::native_text::single_line(
+                    ui.painter(),
                     badge.center(),
                     egui::Align2::CENTER_CENTER,
-                    initial.to_uppercase().to_string(),
+                    &initial.to_uppercase(),
                     egui::FontId::proportional(15.),
                     PRIMARY,
+                    badge.width() - 4.,
                 );
                 let width = (ui.available_width() - ui.spacing().item_spacing.x - 36.).max(24.);
                 let result = ui

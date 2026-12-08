@@ -37,6 +37,8 @@ In the app, open **About → Updates** to check for updates, change startup chec
 
 If you change networks, restart sharing to refresh the addresses. Your firewall or VPN must allow LAN connections.
 
+Chat keeps Unicode text and emoji intact across native and browser rooms. Native chat history and file names use system fonts, with shaping for right-to-left and other complex scripts. On Ubuntu, `fonts-noto-core`, `fonts-noto-cjk`, and `fonts-noto-color-emoji` provide broad coverage. Use the browser room if you need full bidirectional editing or color emoji while composing; the native editor still uses egui’s text layout.
+
 ## Build from source
 
 ### Desktop
@@ -62,7 +64,7 @@ In [Build all platforms](https://github.com/SkillfulElectro/em_webshare/actions/
 
 macOS builds are compressed `EMWebShare-macOS-<architecture>-v<version>.dmg` disk images containing the signed app and an Applications shortcut. The other targets produce level-9 Deflate ZIPs named `EMWebShare-<platform>-<architecture>-v<version>.zip`.
 
-After all nine builds pass, the Publish job creates the tagged release. Publishing an existing version stages and verifies the replacement assets before swapping them into the same release and pointing its tag at the new build. Use a new version if the app needs to notify existing installs. The job verifies uploads from GitHub's asset checksums and then updates the root [`version.json`](version.json) on the default branch. The feed tracks the highest stable and prerelease versions independently; an empty channel is `null`. The Publish job needs `contents: write` and repository rules that allow tag and feed updates.
+After all nine packages pass validation, the Publish job creates the tagged release. Publishing an existing version stages and verifies the replacement assets before swapping them into the same release and pointing its tag at the new build. Use a new version if the app needs to notify existing installs. The job verifies uploads from GitHub's asset checksums and then updates the root [`version.json`](version.json) on the default branch. The feed tracks the highest stable and prerelease versions independently; an empty channel is `null`. The Publish job needs `contents: write` and repository rules that allow tag and feed updates.
 
 The workflow reads these repository secrets:
 
