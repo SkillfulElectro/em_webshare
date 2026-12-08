@@ -626,13 +626,19 @@ def check_host_clipboard(files_tab):
         time.sleep(0.5)
     else:
         raise AssertionError("could not find the running host's certificate section")
-    for _ in range(6):
-        png = screenshot("host-certificate-open")
+    time.sleep(0.5)
+    for attempt in range(6):
+        png = screenshot(f"host-certificate-open-{attempt}")
         point = phrase_point(png, ("copy", "certificate"))
         if point and phrase_point(png, ("save", "certificate")):
             adb("shell", "input", "tap", *map(str, point))
             break
-        time.sleep(0.5)
+        # Multiple advertised addresses can push the controls under the dock.
+        width, height = Image.open(io.BytesIO(png)).size
+        x = str(round(width * .10))
+        adb("shell", "input", "swipe", x, str(round(height * .68)),
+            x, str(round(height * .46)), "600")
+        time.sleep(0.7)
     else:
         raise AssertionError("the running host's certificate actions were not visible")
     check_system_clipboard(
@@ -789,6 +795,9 @@ def main(apk, clipboard_probe):
         button = connect_button(png)
         if button:
             positions["connect"] = button[1]
+        certificate = phrase_point(png, ("host", "certificate"))
+        if certificate:
+            positions["certificate"] = certificate[1]
         return positions
 
     for _ in range(5):

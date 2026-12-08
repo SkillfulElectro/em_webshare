@@ -79,6 +79,31 @@ fn update_details(
 }
 
 fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(6., 4.);
+        ui.style_mut()
+            .text_styles
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.));
+        ui.columns(2, |columns| {
+            columns[0].with_layout(
+                egui::Layout::top_down_justified(egui::Align::Center),
+                |ui| {
+                    if ui
+                        .add(egui::Button::new("Save certificate…").wrap())
+                        .clicked()
+                    {
+                        *notice = export_certificate(pem);
+                    }
+                },
+            );
+            columns[1].with_layout(
+                egui::Layout::top_down_justified(egui::Align::Center),
+                |ui| {
+                    copy_button(ui, "Copy certificate", pem, notice);
+                },
+            );
+        });
+    });
     signal::disclosure(
         ui,
         "SHA-256 fingerprint",
@@ -93,15 +118,6 @@ fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
             }
         },
     );
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .add(egui::Button::new("Save certificate…").wrap())
-            .clicked()
-        {
-            *notice = export_certificate(pem);
-        }
-        copy_button(ui, "Copy certificate", pem, notice);
-    });
 }
 
 #[cfg(test)]
