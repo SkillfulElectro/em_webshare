@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
     <title>EMWebShare | Room workspace</title>
+    <script>try{var t=localStorage.getItem('emwebshare_theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch(e){}</script>
     <link rel="stylesheet" href="theme.css">
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" type="image/png" href="/icon.png">
@@ -12,6 +13,16 @@
     <script defer src="sponsor.js"></script>
 </head>
 <body>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+        <symbol id="emws-mark" viewBox="50 60 400 400">
+            <g fill="none" stroke="currentColor" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M212 186V156Q212 96 272 96H364Q424 96 424 156V232L412 310L352 266"/>
+                <path d="M156 196H280Q348 196 348 264V324Q348 392 280 392H166L100 440L88 362V264Q88 196 156 196Z"/>
+                <path d="M218 242V318M186 286L218 318L250 286M182 348H254"/>
+            </g>
+            <g fill="currentColor"><circle cx="280" cy="146" r="12"/><circle cx="318" cy="146" r="12"/><circle cx="356" cy="146" r="12"/></g>
+        </symbol>
+    </svg>
 
     <dialog id="password-modal" class="modal" aria-labelledby="password-title">
         <div class="modal-content">
@@ -29,32 +40,10 @@
         </div>
     </dialog>
 
-    <dialog id="project-info" class="modal" aria-labelledby="project-info-title">
-        <div class="modal-content">
-            <img class="project-logo" src="/icon.png" width="64" height="64" alt="">
-            <h2 id="project-info-title">About EMWebShare</h2>
-            <p>Share files and chat over a local network. If EMWebShare is useful to you, give it a star on GitHub.</p>
-            <div class="project-links modal-buttons">
-                <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare" target="_blank" rel="noopener noreferrer">Star on GitHub</a>
-                <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare#support-emwebshare" target="_blank" rel="noopener noreferrer">Donate or sponsor</a>
-                <a class="download-btn" href="/source" target="_blank" rel="noopener noreferrer">Source code</a>
-                <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare/blob/HEAD/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
-                <a class="download-btn" href="/cert.crt" id="cert-download-link" hidden>Host certificate</a>
-            </div>
-            <form class="modal-buttons" method="dialog"><button autofocus>Close</button></form>
-        </div>
-    </dialog>
-
     <div class="container">
         <header class="room-header">
-            <img class="room-logo" src="/icon.png" width="32" height="32" alt="">
-            <button type="button" id="project-info-button" aria-label="About EMWebShare" title="About EMWebShare" aria-haspopup="dialog" aria-controls="project-info">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                    <circle cx="12" cy="12" r="10" stroke-width="1.6"/>
-                    <circle cx="12" cy="8" r="1.1" fill="currentColor" stroke="none"/>
-                    <path d="M12 11v5.5" stroke-width="1.8"/>
-                </svg>
-            </button>
+            <svg class="mark room-logo" width="32" height="32" aria-hidden="true" focusable="false"><use href="#emws-mark"/></svg>
+            <span class="room-title">EMWebShare</span>
         </header>
 
         <main>
@@ -140,13 +129,32 @@
             </div>
         </div>
     </section>
+    <section id="about-page" class="about-page" aria-labelledby="about-title">
+        <svg class="mark about-logo" width="72" height="72" aria-hidden="true" focusable="false"><use href="#emws-mark"/></svg>
+        <h2 id="about-title">About EMWebShare</h2>
+        <p>Share files and chat over a local network. If EMWebShare is useful to you, give it a star on GitHub.</p>
+        <h3>Appearance</h3>
+        <div id="appearance" class="segmented" role="group" aria-label="Appearance">
+            <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
+            <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+            <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        </div>
+        <div class="project-links">
+            <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare" target="_blank" rel="noopener noreferrer">Star on GitHub</a>
+            <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare#support-emwebshare" target="_blank" rel="noopener noreferrer">Donate or sponsor</a>
+            <a class="download-btn" href="/source" target="_blank" rel="noopener noreferrer">Source code</a>
+            <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare/blob/HEAD/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
+            <a class="download-btn" href="/cert.crt" id="cert-download-link" hidden>Host certificate</a>
+        </div>
+    </section>
         </main>
     </div>
     <nav id="tab-bar" aria-label="Room sections">
-        <button type="button" data-tab="files" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Files</span></button>
-        <button type="button" data-tab="send" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V4M7 8l5-4.5L17 8M5 20h14"/></svg><span>Send</span></button>
-        <button type="button" data-tab="chat" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg><span>Chat</span></button>
-        <button type="button" data-tab="info" aria-pressed="false" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1" fill="currentColor" stroke="none"/></svg><span>Info</span></button>
+        <button type="button" class="wide-only" data-tab="room" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Room</span></button>
+        <button type="button" class="narrow-only" data-tab="files" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Files</span></button>
+        <button type="button" class="narrow-only" data-tab="send" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V4M7 8l5-4.5L17 8M5 20h14"/></svg><span>Send</span></button>
+        <button type="button" class="narrow-only" data-tab="chat" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg><span>Chat</span></button>
+        <button type="button" data-tab="info" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1" fill="currentColor" stroke="none"/></svg><span>Info</span></button>
     </nav>
     <div id="notification-container" role="status"></div>
 

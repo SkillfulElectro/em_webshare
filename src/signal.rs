@@ -649,22 +649,25 @@ pub fn tile(ui: &mut egui::Ui, glyph: Glyph, size: f32) {
     glyph.paint(ui.painter(), rect.center(), size * 0.55, PRIMARY());
 }
 
+/// The outline mark, tinted with the current theme like a status-bar icon.
 pub fn project_logo(ui: &mut egui::Ui, size: f32) {
-    let id = egui::Id::new("emwebshare-project-logo");
+    let id = egui::Id::new("emwebshare-project-mark");
     let cached = ui.data(|data| data.get_temp::<egui::TextureHandle>(id));
     let texture = cached.unwrap_or_else(|| {
-        let icon = crate::icon();
+        let mark =
+            eframe::icon_data::from_png_bytes(include_bytes!("../branding/emwebshare-mark.png"))
+                .expect("the bundled mark is a valid PNG");
         let image = egui::ColorImage::from_rgba_unmultiplied(
-            [icon.width as usize, icon.height as usize],
-            &icon.rgba,
+            [mark.width as usize, mark.height as usize],
+            &mark.rgba,
         );
         let texture = ui
             .ctx()
-            .load_texture("EMWebShare logo", image, egui::TextureOptions::LINEAR);
+            .load_texture("EMWebShare mark", image, egui::TextureOptions::LINEAR);
         ui.data_mut(|data| data.insert_temp(id, texture.clone()));
         texture
     });
-    ui.add(egui::Image::new((texture.id(), egui::Vec2::splat(size))));
+    ui.add(egui::Image::new((texture.id(), egui::Vec2::splat(size))).tint(PRIMARY()));
 }
 
 pub fn rule(ui: &mut egui::Ui) {

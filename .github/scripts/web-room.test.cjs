@@ -265,6 +265,12 @@ test('multilingual chat isolates names and preserves the original text on send a
     await settle();
 });
 
+test('every chat message carries its own copy button', () => {
+    const { context } = room({ renderChat: true });
+    const bubble = context.chatBubble({ username: 'Alex', message: 'hi', time: '09:41' });
+    assert.match(bubble.innerHTML, /<button type="button" class="chat-copy" aria-label="Copy message"/);
+});
+
 test('the login dialog cancels a scheduled stream reconnect', async () => {
     const { context, requests, streams, timers, elements } = room();
     context.connectSSE();

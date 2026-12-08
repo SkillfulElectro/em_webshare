@@ -1844,7 +1844,7 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, local: Option<time::OffsetDateTime>,
                             } else {
                                 crate::signal::COPY_TILE()
                             },
-                            (1., crate::signal::COPY_OUTLINE()),
+                            egui::Stroke::NONE,
                             egui::StrokeKind::Inside,
                         );
                         if show_feedback {

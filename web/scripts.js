@@ -590,6 +590,8 @@ function initChat() {
     });
     messages.addEventListener('keydown', function (event) {
         if (event.key !== 'Enter' && event.key !== ' ') return;
+        // The copy button copies through its own click.
+        if (event.target.closest('.chat-copy')) return;
         var bubble = event.target.closest('.chat-msg');
         if (!bubble) return;
         event.preventDefault();
@@ -718,6 +720,10 @@ function chatBubble(m) {
                 ? '<bdi class="chat-username">' + escapeHtml(m.username) + '</bdi>'
                 : '<span class="chat-anon">User</span>') +
             (m.time ? '<span class="chat-time">' + escapeHtml(m.time) + '</span>' : '') +
+            '<button type="button" class="chat-copy" aria-label="Copy message" title="Copy message">' +
+                '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+                '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/></svg>' +
+            '</button>' +
         '</div>' +
         '<div class="chat-text" dir="auto">' + escapeHtml(m.message) + '</div>';
 
@@ -735,17 +741,6 @@ function appendChatMessages(messages) {
 }
 
 document.addEventListener('DOMContentLoaded', function () {
-    var certificateCheck;
-    document.getElementById('project-info-button').onclick = function () {
-        document.getElementById('project-info').showModal();
-        if (certificateCheck) return;
-        certificateCheck = fetch('/cert.crt', { method: 'HEAD' })
-            .then(function (r) {
-                document.getElementById('cert-download-link').hidden = !r.ok;
-                if (!r.ok && r.status !== 404) certificateCheck = null;
-            })
-            .catch(function () { certificateCheck = null; });
-    };
     loadFileList(false);
     connectSSE();
     initChat();
@@ -789,27 +784,64 @@ document.addEventListener('DOMContentLoaded', function () {
     };
 });
 
+function checkCertificateLink() {
+    fetch('/cert.crt', { method: 'HEAD' })
+        .then(function (r) { document.getElementById('cert-download-link').hidden = !r.ok; })
+        .catch(function () {});
+}
+
 (function initTabs() {
     var bar = document.getElementById('tab-bar');
     if (!bar || typeof bar.querySelectorAll !== 'function') return;
     var buttons = bar.querySelectorAll('button');
+    var narrow = window.matchMedia ? window.matchMedia('(max-width: 680px)') : { matches: false };
+    var current = narrow.matches ? 'files' : 'room';
     function show(tab) {
+        current = tab;
         document.body.setAttribute('data-tab', tab);
         buttons.forEach(function (button) {
             button.setAttribute('aria-pressed', String(button.dataset.tab === tab));
         });
     }
-    var current = 'files';
+    function settle() {
+        // The Room tab only exists on wide screens, and Files/Send/Chat only on narrow ones.
+        var valid = narrow.matches ? ['files', 'send', 'chat', 'info'] : ['room', 'info'];
+        if (valid.indexOf(current) < 0) show(narrow.matches ? 'files' : 'room');
+    }
     show(current);
+    if (narrow.addEventListener) narrow.addEventListener('change', settle);
     buttons.forEach(function (button) {
         button.addEventListener('click', function () {
-            if (button.dataset.tab === 'info') {
-                document.getElementById('project-info').showModal();
-                return;
-            }
-            current = button.dataset.tab;
-            show(current);
+            show(button.dataset.tab);
+            if (button.dataset.tab === 'info') checkCertificateLink();
             window.scrollTo(0, 0);
+        });
+    });
+})();
+
+(function initAppearance() {
+    var group = document.getElementById('appearance');
+    if (!group || typeof group.querySelectorAll !== 'function') return;
+    var buttons = group.querySelectorAll('button');
+    function apply(choice) {
+        var root = document.documentElement;
+        if (choice === 'dark' || choice === 'light') root.setAttribute('data-theme', choice);
+        else root.removeAttribute('data-theme');
+        buttons.forEach(function (button) {
+            button.setAttribute('aria-pressed', String(button.dataset.themeChoice === choice));
+        });
+    }
+    var saved = 'system';
+    try { saved = localStorage.getItem('emwebshare_theme') || 'system'; } catch (e) {}
+    apply(saved);
+    buttons.forEach(function (button) {
+        button.addEventListener('click', function () {
+            var choice = button.dataset.themeChoice;
+            apply(choice);
+            try {
+                if (choice === 'system') localStorage.removeItem('emwebshare_theme');
+                else localStorage.setItem('emwebshare_theme', choice);
+            } catch (e) {}
         });
     });
 })();
