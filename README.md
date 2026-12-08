@@ -37,7 +37,7 @@ In the app, open **About → Updates** to check for updates, change startup chec
 
 If you change networks, restart sharing to refresh the addresses. Your firewall or VPN must allow LAN connections.
 
-Chat keeps Unicode text and emoji intact across native and browser rooms. Native chat history and file names use system fonts, with shaping for right-to-left and other complex scripts. On Ubuntu, `fonts-noto-core`, `fonts-noto-cjk`, and `fonts-noto-color-emoji` provide broad coverage. Use the browser room if you need full bidirectional editing or color emoji while composing; the native editor still uses egui’s text layout.
+Chat keeps Unicode text and emoji intact across native and browser rooms. Native message drafts, chat history, and shared filenames use system fonts to shape right-to-left and other complex scripts. Android uses its system renderer for color emoji. The characters and emoji you see depend on the fonts installed on your device. On Ubuntu, `fonts-noto-core`, `fonts-noto-cjk`, and `fonts-noto-color-emoji` provide broad coverage.
 
 ## Build from source
 
