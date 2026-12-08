@@ -1009,7 +1009,7 @@ impl Dashboard {
             track,
             24,
             widgets::RAISED(),
-            egui::Stroke::new(1.0_f32, signal::LINE()),
+            egui::Stroke::new(1.0_f32, widgets::LINE()),
             egui::StrokeKind::Inside,
         );
         let inner = track.shrink(4.);
