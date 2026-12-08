@@ -29,9 +29,9 @@ android {
         abi {
             enable (selectedAbi != 'universal')
             reset()
-            if (selectedAbi && selectedAbi != 'universal') include selectedAbi
+            if (selectedAbi && selectedAbi != 'universal' && selectedAbi != 'all') include selectedAbi
             else include 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
-            universalApk false
+            universalApk (selectedAbi == 'all')
         }
     }
 }

@@ -1,5 +1,6 @@
-"""Package one release target without changing the signed payload."""
+"""Package release builds without changing the signed payload."""
 
+from hashlib import file_digest
 import os
 from pathlib import Path
 import plistlib
@@ -108,8 +109,54 @@ def mac_dmg(output, executable, version):
         subprocess.run(['hdiutil', 'verify', str(output)], check=True, timeout=120)
 
 
+def apk_libraries(path, abis):
+    with ZipFile(path) as apk:
+        libraries = [name for name in apk.namelist() if name.startswith('lib/') and name.endswith('.so')]
+        actual = {name.split('/')[1] for name in libraries}
+        if actual != abis or len(libraries) != len(set(libraries)):
+            raise ValueError(f'{path.name}: expected ABIs {sorted(abis)} with no duplicate libraries; found {sorted(actual)}')
+        required = {f'lib/{abi}/{name}' for abi in abis for name in ('libemwebshare.so', 'libc++_shared.so')}
+        if missing := required.difference(libraries):
+            raise ValueError(f'{path.name}: missing native libraries {sorted(missing)}')
+        digests = {}
+        for name in libraries:
+            with apk.open(name) as library:
+                digests[name] = file_digest(library, 'sha256').digest()
+        return digests
+
+
+def package_android(version):
+    abis = ('arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64')
+    variants = (*abis, 'universal')
+    unsigned = Path('android/app/build/outputs/apk/release')
+    with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as work:
+        signed = {abi: Path(work, f'EMWebShare-Android-{abi}-v{version}.apk') for abi in variants}
+        sign = ['bash', '.github/scripts/sign-apk.sh']
+        for abi in variants:
+            sign.extend([unsigned / f'app-{abi}-release-unsigned.apk', signed[abi]])
+        subprocess.run(sign, check=True)
+
+        # Universal must ship exactly the same native binaries as the standalone APKs.
+        libraries = {}
+        for abi in abis:
+            libraries.update(apk_libraries(signed[abi], {abi}))
+        if apk_libraries(signed['universal'], set(abis)) != libraries:
+            raise ValueError('Universal APK native libraries differ from the standalone APKs')
+
+        Path('dist').mkdir(exist_ok=True)
+        for apk in signed.values():
+            output = Path('dist', f'{apk.stem}.zip')
+            with ZipFile(output, 'w', ZIP_DEFLATED, compresslevel=9) as archive:
+                archive.write(apk, apk.name)
+            print(output)
+
+
 def main():
     version = os.environ['EMWS_VERSION']
+    if sys.argv[1:] == ['android']:
+        package_android(version)
+        return
+
     stem = f"EMWebShare-{os.environ['PACKAGE']}-v{version}"
     target = os.environ['TARGET']
     binary = Path('target', target, 'release', 'emwebshare')
@@ -120,16 +167,13 @@ def main():
         mac_dmg(output, binary, version)
     else:
         with ZipFile(output, 'w', ZIP_DEFLATED, compresslevel=9) as archive:
-            if os.environ.get('ABI'):
-                archive.write(Path(os.environ['RUNNER_TEMP'], 'emwebshare.apk'), stem + '.apk')
-            elif target.endswith('windows-gnu'):
+            if target.endswith('windows-gnu'):
                 archive.write(binary.with_suffix('.exe'), 'EMWebShare.exe')
             else:
                 archive.write(binary, 'emwebshare')
                 archive.write('branding/emwebshare.png', 'emwebshare.png')
-            if not os.environ.get('ABI'):
-                for license_file in LICENSE_FILES:
-                    archive.write(license_file, license_file.name)
+            for license_file in LICENSE_FILES:
+                archive.write(license_file, license_file.name)
     print(output)
     if github_output := os.environ.get('GITHUB_OUTPUT'):
         with open(github_output, 'a', encoding='utf-8') as outputs:
