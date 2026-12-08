@@ -83,12 +83,23 @@ def tap_dock_after_copy(tab):
     if int(adb("shell", "getprop", "ro.build.version.sdk").strip()) >= 33:
         time.sleep(7)
     # The active tab is wider, so find this tab where the dock is now.
-    point = dock_buttons(screenshot("dock"))[tab]
+    point = find_dock()[tab]
     adb("shell", "input", "tap", *map(str, point))
 
 
+def find_dock(*, keyboard=False, tries=20):
+    """Locate the tabs, waiting out a system toast that can cover them."""
+    for attempt in range(tries):
+        try:
+            return dock_buttons(screenshot("dock"), keyboard=keyboard)
+        except AssertionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.5)
+
+
 def tap_tab(tab, *, keyboard=False):
-    point = dock_buttons(screenshot("dock"), keyboard=keyboard)[tab]
+    point = find_dock(keyboard=keyboard)[tab]
     adb("shell", "input", "tap", *map(str, point))
     return point
 
