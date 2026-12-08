@@ -790,7 +790,16 @@ def check_light_theme():
                 break
         else:
             raise AssertionError(f"the app did not follow Android night mode {night!r}")
-        dock_buttons(png)
+        # A notice from the earlier steps can cover a tab until it times out.
+        for _ in range(20):
+            try:
+                dock_buttons(png)
+                break
+            except AssertionError:
+                time.sleep(0.5)
+                png = screenshot(f"night-{night}-dock")
+        else:
+            dock_buttons(png)
         print(f"app follows Android night mode {night!r}", flush=True)
 
 
