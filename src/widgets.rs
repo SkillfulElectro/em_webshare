@@ -639,38 +639,51 @@ fn tapping_a_text_field_requests_the_keyboard_without_locking_the_ui() {
 #[cfg(any(target_os = "android", test))]
 fn word_at(text: &str, index: usize) -> Option<egui::text::CCursorRange> {
     use egui::text::{CCursor, CCursorRange};
-    let chars: Vec<_> = text.chars().collect();
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut index = index.min(chars.len());
-    if !chars.get(index).is_some_and(|&c| word(c)) && index > 0 && word(chars[index - 1]) {
-        index -= 1;
-    }
-    let c = *chars.get(index)?;
-    if c.is_whitespace() {
-        return None;
-    }
-    let mut start = index;
-    let mut end = index + 1;
-    if word(c) {
-        while start > 0 && word(chars[start - 1]) {
-            start -= 1;
+    use unicode_segmentation::UnicodeSegmentation as _;
+
+    let selection = |start, end| CCursorRange::two(CCursor::new(start), CCursor::new(end));
+    // Keep egui's character offsets in logical order. Unicode word breaks keep
+    // combining marks with their base; emoji and punctuation select one grapheme.
+    let mut start = 0;
+    let mut previous_word = None;
+    for part in text.split_word_bounds() {
+        let end = start + part.chars().count();
+        let is_word = part.chars().any(|ch| ch.is_alphanumeric() || ch == '_');
+        if index < end {
+            if is_word {
+                return Some(selection(start, end));
+            }
+            if index == start && previous_word.is_some() {
+                return previous_word;
+            }
+            let mut offset = start;
+            for cluster in part.graphemes(true) {
+                let next = offset + cluster.chars().count();
+                if index < next {
+                    return (!cluster.chars().all(char::is_whitespace))
+                        .then(|| selection(offset, next));
+                }
+                offset = next;
+            }
         }
-        while end < chars.len() && word(chars[end]) {
-            end += 1;
-        }
+        previous_word = is_word.then(|| selection(start, end));
+        start = end;
     }
-    Some(CCursorRange::two(CCursor::new(start), CCursor::new(end)))
+    previous_word
 }
 
 #[cfg(test)]
 #[test]
 fn long_press_selects_the_word_under_the_caret() {
-    let selected = |index| {
-        let [start, end] = word_at("héllo world", index).unwrap().sorted();
+    let selected = |text, index| {
+        let [start, end] = word_at(text, index).unwrap().sorted();
         start.index..end.index
     };
-    assert_eq!(selected(5), 0..5);
-    assert_eq!(selected(8), 6..11);
+    assert_eq!(selected("héllo world", 5), 0..5);
+    assert_eq!(selected("héllo world", 8), 6..11);
+    assert_eq!(selected("a\u{0301} سلام", 1), 0..2);
+    assert_eq!(selected("a\u{0301} سلام", 4), 3..7);
+    assert_eq!(selected("👩🏽‍💻!", 2), 0..4);
     assert!(word_at("", 0).is_none());
 }
 

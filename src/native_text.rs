@@ -6,6 +6,7 @@ use cosmic_text::{
     fontdb, Attrs, Buffer, Ellipsize, EllipsizeHeightLimit, Family, FontSystem, Metrics,
     PhysicalGlyph, Shaping, SwashCache, Weight, Wrap,
 };
+use eframe::egui::emath::GuiRounding as _;
 use eframe::egui::{self, Color32, FontId, Galley, Painter, Pos2, Rect, Vec2};
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -287,7 +288,7 @@ impl egui::cache::ComputerMut<RasterKey<'_>, egui::TextureHandle> for TextRaster
                     let dst = &mut image.pixels[y * width + x];
                     let src =
                         Color32::from_rgba_unmultiplied(pixel.r(), pixel.g(), pixel.b(), alpha);
-                    *dst = src + dst.gamma_multiply(1. - f32::from(alpha) / 255.);
+                    *dst = dst.blend(src);
                 }
             });
         }
@@ -322,7 +323,7 @@ impl Text {
             Self::Shaped(layout, color) => {
                 let ctx = painter.ctx();
                 let scale = layout.scale;
-                let pos = painter.round_pos_to_pixels(pos);
+                let pos = pos.round_to_pixels(scale);
                 let textures = ctx.tex_manager();
                 for (row, line) in layout.lines.iter().enumerate() {
                     if line.glyphs.is_empty() {
@@ -418,7 +419,7 @@ pub(crate) fn add_editor_fallbacks(ctx: &egui::Context, text: &str, font: &FontI
     if state.searched.len() > 4096 {
         state.searched.clear();
     }
-    let mut candidates = ctx.fonts(|fonts| {
+    let candidates = ctx.fonts(|fonts| {
         let mut unique = HashSet::new();
         text.chars()
             .filter(|ch| !ch.is_whitespace() && !ch.is_control() && !state.searched.contains(ch))
@@ -432,7 +433,7 @@ pub(crate) fn add_editor_fallbacks(ctx: &egui::Context, text: &str, font: &FontI
         let mut engine = engine.lock();
         let mut buffer = Buffer::new_empty(Metrics::new(font.size, font.size * 1.45));
         let mut new_fonts = Vec::new();
-        for ch in candidates.drain() {
+        for ch in candidates {
             state.searched.insert(ch);
             buffer.set_text(
                 ch.encode_utf8(&mut [0; 4]),
