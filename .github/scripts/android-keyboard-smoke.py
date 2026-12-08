@@ -27,8 +27,6 @@ SIGNAL_PRIMARY = {
     (162, 155, 255), (184, 178, 255), (140, 132, 245),
     (75, 59, 255), (97, 82, 255), (58, 43, 224),
 }
-# Copy tile fill in the dark and light themes.
-SIGNAL_COPY = {(59, 55, 119), (246, 245, 255)}
 
 
 def screen_size():
@@ -481,16 +479,38 @@ def chat_send_button(png, dock_y):
 
 
 def chat_copy_button(png, send_y, *, incoming=False):
-    """Locate the bottommost Copy tile, belonging to the latest message."""
+    """Locate the bottommost Copy icon, belonging to the latest message.
+
+    The icon has no tile: it is drawn in the primary colour straight on the
+    bubble, so look for primary-coloured pixels on the bubble's right side."""
     image = Image.open(io.BytesIO(png)).convert("RGB")
     width = image.width
     pixels = image.load()
     start = width // 2 if incoming else width * 3 // 4
-    for y in range(send_y - round(width * .07), 0, -1):
-        span = [x for x in range(start, width) if pixels[x, y] in SIGNAL_COPY]
-        # Near the rounded bottom the fill is uninterrupted by the glyph.
-        if len(span) >= round(width * .035) and span[-1] - span[0] < width * .10:
-            return (span[0] + span[-1]) // 2, y - round(width * .02)
+    targets = ((162, 155, 255), (75, 59, 255))
+
+    def row_hits(y):
+        return [
+            x for x in range(start, width)
+            if any(all(abs(a - b) <= 32 for a, b in zip(pixels[x, y], t)) for t in targets)
+        ]
+
+    for y in range(send_y - round(width * .12), 0, -1):
+        hits = row_hits(y)
+        if len(hits) < 2:
+            continue
+        top, xs, gap = y, list(hits), 0
+        for above in range(y - 1, max(0, y - round(width * .08)), -1):
+            more = row_hits(above)
+            if more:
+                top, gap = above, 0
+                xs += more
+            else:
+                gap += 1
+                if gap > 2:
+                    break
+        if max(xs) - min(xs) < width * .10:
+            return (min(xs) + max(xs)) // 2, (top + y) // 2
     return None
 
 
