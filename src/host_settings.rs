@@ -49,6 +49,38 @@ impl Protocol {
     }
 }
 
+/// How the native app picks between its dark and light palettes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Appearance {
+    /// Follow the system's dark or light setting.
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl Appearance {
+    pub const ALL: [Appearance; 3] = [Self::System, Self::Dark, Self::Light];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+
+    /// Whether this choice means the light palette, given the system's preference.
+    pub fn is_light(self, system_light: bool) -> bool {
+        match self {
+            Self::System => system_light,
+            Self::Dark => false,
+            Self::Light => true,
+        }
+    }
+}
+
 // Only non-secret values belong here. Host and peer passwords are session-only.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -61,6 +93,7 @@ pub struct HostSettings {
     /// The display name used in chat, shared by the host page and this app.
     #[serde(default)]
     pub username: String,
+    pub appearance: Appearance,
 }
 
 impl Default for HostSettings {
@@ -72,6 +105,7 @@ impl Default for HostSettings {
             protocol: Protocol::Auto,
             sound: false,
             username: String::new(),
+            appearance: Appearance::System,
         }
     }
 }
@@ -109,6 +143,7 @@ fn restores_host_controls_and_defaults_missing_fields() -> Result<()> {
     assert_eq!(settings.port, 0);
     assert!(settings.https);
     assert_eq!(settings.protocol, Protocol::Auto);
+    assert_eq!(settings.appearance, Appearance::System);
     settings.https = false;
     settings.compact = true;
     // A plain room can only offer HTTP/1.1, so that is what round-trips.
@@ -116,6 +151,7 @@ fn restores_host_controls_and_defaults_missing_fields() -> Result<()> {
     assert_eq!(settings.protocol.sanitized(settings.https), Protocol::Auto);
     settings.protocol = Protocol::Http1;
     settings.sound = true;
+    settings.appearance = Appearance::Light;
     settings.save(dir.path())?;
     assert_eq!(settings, HostSettings::load(dir.path())?);
     // A room from an older build keeps loading, and an unknown value falls back to Auto.
@@ -153,4 +189,13 @@ fn http3_requires_encryption_and_fixed_modes_serve_one_transport() {
     for protocol in [Protocol::Http1, Protocol::Http2] {
         assert!(protocol.tcp() && !protocol.quic());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn appearance_follows_the_system_only_when_asked() {
+    assert!(Appearance::System.is_light(true));
+    assert!(!Appearance::System.is_light(false));
+    assert!(!Appearance::Dark.is_light(true));
+    assert!(Appearance::Light.is_light(false));
 }

@@ -243,6 +243,25 @@ extern "system" fn Java_com_FC_EmWebShare_ShareActivity_animationsChanged(
     }
 }
 
+static NIGHT_MODE: AtomicBool = AtomicBool::new(true);
+
+#[no_mangle]
+extern "system" fn Java_com_FC_EmWebShare_ShareActivity_nightModeChanged(
+    _: JNIEnv,
+    _: jni::objects::JClass,
+    night: jni::sys::jboolean,
+) {
+    let night = night != 0;
+    if NIGHT_MODE.swap(night, Ordering::Relaxed) != night {
+        repaint();
+    }
+}
+
+/// Whether Android is in its dark theme. Dark until the Activity reports otherwise.
+pub fn night_mode() -> bool {
+    NIGHT_MODE.load(Ordering::Relaxed)
+}
+
 pub fn animations_enabled() -> bool {
     ANIMATIONS_ENABLED.load(Ordering::Relaxed)
 }

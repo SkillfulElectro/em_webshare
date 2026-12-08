@@ -168,8 +168,8 @@ impl Connections {
         let reveal_active = std::mem::take(&mut self.reveal_active);
         let mut close = None;
         let switcher = egui::Frame::new()
-            .fill(egui::Color32::from_rgb(19, 34, 29))
-            .stroke(egui::Stroke::new(1.0_f32, widgets::LINE))
+            .fill(widgets::SWITCHER())
+            .stroke(egui::Stroke::new(1.0_f32, widgets::LINE()))
             .inner_margin(egui::Margin::same(4))
             .corner_radius(14)
             .show(ui, |ui| {
@@ -278,7 +278,7 @@ impl Connections {
                     egui::RichText::new(format!("{} SAVED", self.saved.len()))
                         .font(signal::emphasis(10.))
                         .extra_letter_spacing(0.8)
-                        .color(egui::Color32::from_rgb(142, 169, 158)),
+                        .color(widgets::MUTED()),
                 );
             });
         });
@@ -345,15 +345,15 @@ impl Connections {
             ui.with_layout(
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| match hosts.as_deref() {
-                    Some([]) => widgets::status_pill(ui, "Scanning…", widgets::PRIMARY, 11., 91.),
+                    Some([]) => widgets::status_pill(ui, "Scanning…", widgets::PRIMARY(), 11., 91.),
                     Some(hosts) => widgets::status_pill(
                         ui,
                         format!("{} found", hosts.len()),
-                        widgets::PRIMARY,
+                        widgets::PRIMARY(),
                         11.,
                         91.,
                     ),
-                    None => widgets::status_pill(ui, "Unavailable", widgets::MUTED, 11., 91.),
+                    None => widgets::status_pill(ui, "Unavailable", widgets::MUTED(), 11., 91.),
                 },
             );
         });
@@ -373,8 +373,8 @@ impl Connections {
             }
         } else {
             widgets::card()
-                .fill(signal::SUBTLE)
-                .stroke((1., signal::DISCOVERY_OUTLINE))
+                .fill(signal::SUBTLE())
+                .stroke((1., signal::DISCOVERY_OUTLINE()))
                 .corner_radius(14)
                 .inner_margin(if wide {
                     egui::Margin::symmetric(23, 17)
@@ -389,7 +389,7 @@ impl Connections {
                             ui,
                             Glyph::Wifi,
                             if wide { 42. } else { 25. },
-                            widgets::FOCUS,
+                            widgets::FOCUS(),
                         );
                         ui.vertical(|ui| {
                             let (title, hint) = if hosts.is_some() {
@@ -409,7 +409,7 @@ impl Connections {
                                 egui::Label::new(
                                     egui::RichText::new(hint)
                                         .size(if wide { 13. } else { 11. })
-                                        .color(widgets::MUTED),
+                                        .color(widgets::MUTED()),
                                 )
                                 .wrap(),
                             );
@@ -490,20 +490,20 @@ fn connection_tab(
     );
     let painter = ui.painter().with_clip_rect(rect);
     let color = if selected {
-        widgets::PRIMARY
+        widgets::PRIMARY()
     } else {
-        widgets::INK
+        widgets::INK()
     };
     if selected || response.hovered() || close.hovered() {
         painter.rect(
             rect,
             10,
             if selected {
-                egui::Color32::from_rgb(37, 67, 53)
+                widgets::ROOM_PILL()
             } else {
-                widgets::RAISED
+                widgets::RAISED()
             },
-            (1., egui::Color32::from_rgb(64, 101, 84)),
+            (1., widgets::ROOM_PILL_OUTLINE()),
             egui::StrokeKind::Inside,
         );
     }
@@ -523,13 +523,13 @@ fn connection_tab(
     widgets::focus_ring(ui, &response, 10.);
     let tile = egui::Rect::from_center_size(close.rect.center(), egui::Vec2::splat(26.));
     if close.hovered() && can_close {
-        painter.rect_filled(tile, 7, widgets::HOVER);
+        painter.rect_filled(tile, 7, widgets::HOVER());
     }
     Glyph::Close.paint(
         &painter,
         tile.center(),
         17.,
-        if can_close { color } else { widgets::MUTED },
+        if can_close { color } else { widgets::MUTED() },
     );
     widgets::focus_ring(ui, &close, 8.);
     (
@@ -542,20 +542,20 @@ fn add_connection(ui: &mut egui::Ui, size: egui::Vec2) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = ui.painter().with_clip_rect(rect);
     if response.hovered() {
-        painter.rect_filled(rect, 10, widgets::RAISED);
+        painter.rect_filled(rect, 10, widgets::RAISED());
     }
     let label = "Connection";
     let font = egui::FontId::proportional(13.);
-    let galley = painter.layout_no_wrap(label.into(), font, widgets::MUTED);
+    let galley = painter.layout_no_wrap(label.into(), font, widgets::MUTED());
     let text_left = rect.center().x + (25. - galley.size().x) / 2.;
     Glyph::Plus.paint(
         &painter,
         egui::pos2(text_left - 15., rect.center().y),
         20.,
-        widgets::MUTED,
+        widgets::MUTED(),
     );
     let text_top = rect.center().y - galley.size().y / 2.;
-    painter.galley(egui::pos2(text_left, text_top), galley, widgets::MUTED);
+    painter.galley(egui::pos2(text_left, text_top), galley, widgets::MUTED());
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "+ Connection"));
     widgets::focus_ring(ui, &response, 10.);
@@ -579,29 +579,34 @@ fn room_row(
         rect,
         if wide { 20 } else { 17 },
         if response.hovered() {
-            widgets::RAISED
+            widgets::RAISED()
         } else {
-            widgets::SURFACE
+            widgets::SURFACE()
         },
-        (1., widgets::LINE),
+        (1., widgets::LINE()),
         egui::StrokeKind::Inside,
     );
     let tile = egui::Rect::from_center_size(
         rect.left_center() + egui::vec2(if wide { 39. } else { 32. }, 0.),
         egui::Vec2::splat(40.),
     );
-    painter.rect_filled(tile, 10, egui::Color32::from_rgb(37, 61, 51));
-    glyph.paint(&painter, tile.center(), 20., widgets::PRIMARY);
+    painter.rect_filled(tile, 10, widgets::SELECTED());
+    glyph.paint(&painter, tile.center(), 20., widgets::PRIMARY());
     Glyph::Chevron.paint(
         &painter,
         rect.right_center() - egui::vec2(if wide { 31. } else { 24. }, 0.),
         18.,
-        widgets::MUTED,
+        widgets::MUTED(),
     );
     let text_inset = if wide { 75. } else { 65. };
     for (text, font, y, color) in [
-        (title, signal::emphasis(14.), -9., widgets::INK),
-        (detail, egui::FontId::proportional(11.), 11., widgets::MUTED),
+        (title, signal::emphasis(14.), -9., widgets::INK()),
+        (
+            detail,
+            egui::FontId::proportional(11.),
+            11.,
+            widgets::MUTED(),
+        ),
     ] {
         crate::native_text::single_line(
             &painter,
@@ -744,7 +749,7 @@ impl Connection {
         let address_label = ui.label(
             egui::RichText::new("Room address")
                 .size(if wide { 13. } else { 12. })
-                .color(widgets::MUTED),
+                .color(widgets::MUTED()),
         );
         if widgets::text_field(
             ui,
@@ -754,7 +759,7 @@ impl Connection {
                 .hint_text(
                     egui::RichText::new("https://192.168.1.10:8000")
                         .size(14.)
-                        .color(widgets::MUTED),
+                        .color(widgets::MUTED()),
                 )
                 .desired_width(ui.available_width()),
             false,
@@ -769,7 +774,7 @@ impl Connection {
         let password_label = ui.label(
             egui::RichText::new("Password · optional")
                 .size(if wide { 13. } else { 12. })
-                .color(widgets::MUTED),
+                .color(widgets::MUTED()),
         );
         widgets::text_field(
             ui,
@@ -780,7 +785,7 @@ impl Connection {
                 .hint_text(
                     egui::RichText::new("Enter room password")
                         .size(14.)
-                        .color(widgets::MUTED),
+                        .color(widgets::MUTED()),
                 )
                 .desired_width(ui.available_width()),
             true,
@@ -895,7 +900,7 @@ impl Connection {
         widgets::status_pill(
             ui,
             format!("Connected · {}", peer.transport()),
-            widgets::PRIMARY,
+            widgets::PRIMARY(),
             12.,
             91.,
         );
@@ -935,7 +940,6 @@ impl Connection {
             });
         });
         ui.separator();
-        ui.heading("Room chat");
         widgets::display_name(ui, &mut self.username);
         // This page already has kinetic outer scrolling. A bounded message
         // viewport avoids an unbounded nested scroller burying the composer.
@@ -1034,8 +1038,8 @@ fn select_file(
     let mut selected = None;
     for file in &files[start..(start + PAGE_SIZE).min(files.len())] {
         egui::Frame::new()
-            .fill(widgets::RAISED)
-            .stroke(egui::Stroke::new(1.0_f32, widgets::LINE))
+            .fill(widgets::RAISED())
+            .stroke(egui::Stroke::new(1.0_f32, widgets::LINE()))
             .corner_radius(10)
             .inner_margin(10)
             .show(ui, |ui| {
@@ -1049,7 +1053,7 @@ fn select_file(
                                 ui,
                                 &file.name,
                                 signal::emphasis(13.),
-                                widgets::INK,
+                                widgets::INK(),
                             );
                         } else {
                             ui.add(

@@ -1,6 +1,6 @@
 use crate::{
     documents::{self, Documents},
-    host_settings::{HostSettings, Protocol},
+    host_settings::{Appearance, HostSettings, Protocol},
     server::{self, Running},
     share::{Draft, Room},
     signal::{self, Glyph},
@@ -62,7 +62,9 @@ fn update_details(
                         close.clicked()
                     })
                     .inner;
-                ui.add(egui::Label::new(RichText::new(&release.url).color(widgets::FOCUS)).wrap());
+                ui.add(
+                    egui::Label::new(RichText::new(&release.url).color(widgets::FOCUS())).wrap(),
+                );
                 ui.separator();
                 ui.label(RichText::new("Release notes").strong());
                 ui.label(
@@ -116,7 +118,7 @@ fn certificate_actions(ui: &mut egui::Ui, notice: &mut String, pem: &str) {
 fn certificate_controls_fit_narrow_screens() {
     for (width, scale) in [(180., 1.), (224., 1.5), (310., 3.)] {
         let ctx = egui::Context::default();
-        widgets::theme(&ctx);
+        widgets::apply_appearance(&ctx, false);
         ctx.set_pixels_per_point(scale);
         let pem = format!(
             "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
@@ -185,6 +187,20 @@ fn export_certificate(pem: &str) -> String {
     format!("{name}: choose where to save it")
 }
 
+/// The system's appearance. Android reports it through its own hook because
+/// winit does not on that platform; other platforms report it in the input.
+fn system_prefers_light(ctx: &egui::Context) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        let _ = ctx;
+        !crate::android_host::night_mode()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        ctx.input(|input| input.raw.system_theme) == Some(egui::Theme::Light)
+    }
+}
+
 pub struct Dashboard {
     sponsors: crate::sponsor::Sponsors,
     peer: crate::peer_ui::Connections,
@@ -220,7 +236,6 @@ pub struct Dashboard {
 
 impl Dashboard {
     pub fn new(cc: &eframe::CreationContext<'_>, dir: PathBuf) -> anyhow::Result<Self> {
-        widgets::theme(&cc.egui_ctx);
         let (tx, notices) = mpsc::channel();
         let room = Room::new(&dir.join("sessions"))?;
         let (settings, notice) = match HostSettings::load(&dir) {
@@ -230,6 +245,12 @@ impl Dashboard {
                 format!("Could not read host settings: {e}"),
             ),
         };
+        widgets::apply_appearance(
+            &cc.egui_ctx,
+            settings
+                .appearance
+                .is_light(system_prefers_light(&cc.egui_ctx)),
+        );
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -294,11 +315,11 @@ impl Dashboard {
         let form_top = ui.cursor().top();
         ui.spacing_mut().item_spacing.y = if wide { 11. } else { 4. };
         let (label, color) = if self.running.is_some() {
-            ("Sharing", PRIMARY)
+            ("Sharing", PRIMARY())
         } else if self.starting.is_some() {
-            ("Starting…", widgets::FOCUS)
+            ("Starting…", widgets::FOCUS())
         } else {
-            ("Not sharing", MUTED)
+            ("Not sharing", MUTED())
         };
         signal::host_header(ui, label, color, wide);
         if let Some((server, _)) = &self.running {
@@ -308,7 +329,7 @@ impl Dashboard {
                     if self.settings.https { "HTTPS" } else { "HTTP" },
                     server.serving_label()
                 ))
-                .color(PRIMARY)
+                .color(PRIMARY())
                 .strong(),
             );
             for url in &server.urls {
@@ -336,7 +357,7 @@ impl Dashboard {
                 );
             }
             if ui
-                .button(RichText::new("Stop sharing").color(widgets::DANGER))
+                .button(RichText::new("Stop sharing").color(widgets::DANGER()))
                 .clicked()
             {
                 server.shutdown();
@@ -364,7 +385,7 @@ impl Dashboard {
                 let label = ui.label(
                     RichText::new("Port")
                         .size(if wide { 12.5 } else { 12. })
-                        .color(MUTED),
+                        .color(MUTED()),
                 );
                 if widgets::text_field(
                     ui,
@@ -386,14 +407,14 @@ impl Dashboard {
                 let label = ui.label(
                     RichText::new("Password · optional")
                         .size(if wide { 12.5 } else { 12. })
-                        .color(MUTED),
+                        .color(MUTED()),
                 );
                 widgets::text_field(
                     ui,
                     "host-password",
                     egui::TextEdit::singleline(&mut self.password)
                         .password(true)
-                        .hint_text(RichText::new("Set room password").size(12.5).color(MUTED))
+                        .hint_text(RichText::new("Set room password").size(12.5).color(MUTED()))
                         .desired_width(ui.available_width()),
                     true,
                 )
@@ -494,7 +515,7 @@ impl Dashboard {
                 .selected_text(
                     RichText::new(label)
                         .size(if compact { 11. } else { 13. })
-                        .color(MUTED),
+                        .color(MUTED()),
                 )
                 .width(if compact { 145. } else { 0. })
                 .icon(|ui, rect, _, open, position| {
@@ -510,7 +531,7 @@ impl Dashboard {
                             center + egui::vec2(0., 2. * direction),
                             center + egui::vec2(4., -2. * direction),
                         ],
-                        (1.7, MUTED),
+                        (1.7, MUTED()),
                     ));
                 })
                 .show_ui(ui, |ui| {
@@ -616,7 +637,7 @@ impl Dashboard {
                 });
                 if authorities.len() > 1
                     && ui
-                        .button(RichText::new("Remove").color(widgets::DANGER))
+                        .button(RichText::new("Remove").color(widgets::DANGER()))
                         .clicked()
                 {
                     remove = Some(index);
@@ -642,7 +663,7 @@ impl Dashboard {
                 if ui.button("Keep current").clicked() {
                     self.confirm_rotation = false;
                 }
-                ui.button(RichText::new("Create certificate").color(widgets::DANGER))
+                ui.button(RichText::new("Create certificate").color(widgets::DANGER()))
                     .clicked()
             })
             .inner
@@ -684,7 +705,7 @@ impl Dashboard {
             ui.label(
                 RichText::new(format!("{count} {noun}"))
                     .size(11.)
-                    .color(MUTED),
+                    .color(MUTED()),
             );
         });
         if wide {
@@ -744,8 +765,8 @@ impl Dashboard {
                 egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4))
             } else {
                 egui::Frame::new()
-                    .fill(widgets::RAISED)
-                    .stroke(egui::Stroke::new(1.0_f32, widgets::LINE))
+                    .fill(widgets::RAISED())
+                    .stroke(egui::Stroke::new(1.0_f32, widgets::LINE()))
                     .inner_margin(10)
                     .corner_radius(10)
             };
@@ -767,7 +788,7 @@ impl Dashboard {
                                             ui,
                                             &f.name,
                                             signal::emphasis(13.),
-                                            widgets::INK,
+                                            widgets::INK(),
                                         );
                                     } else {
                                         ui.add(
@@ -775,7 +796,7 @@ impl Dashboard {
                                                 .wrap(),
                                         );
                                     }
-                                    ui.colored_label(widgets::MUTED, file_size(f.size));
+                                    ui.colored_label(widgets::MUTED(), file_size(f.size));
                                 });
                             },
                         );
@@ -783,7 +804,7 @@ impl Dashboard {
                     let actions = |ui: &mut egui::Ui| {
                         let save = ui.button("Save as…").clicked();
                         let remove = ui
-                            .button(RichText::new("Remove").color(widgets::DANGER))
+                            .button(RichText::new("Remove").color(widgets::DANGER()))
                             .clicked();
                         (save, remove)
                     };
@@ -836,7 +857,7 @@ impl Dashboard {
                         ui.label(
                             RichText::new("Local file sharing and chat")
                                 .size(if wide { 13. } else { 12. })
-                                .color(MUTED),
+                                .color(MUTED()),
                         );
                     });
                 });
@@ -846,7 +867,7 @@ impl Dashboard {
                     ui.add_space(5.);
                 }
                 signal::row(ui, 20., |ui| {
-                    ui.label(RichText::new("Installed version").size(13.).color(MUTED));
+                    ui.label(RichText::new("Installed version").size(13.).color(MUTED()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(crate::updates::VERSION).font(signal::emphasis(13.)),
@@ -920,7 +941,7 @@ impl Dashboard {
                     if self.updates.checking() {
                         widgets::spinner(ui, 22.);
                     } else {
-                        signal::glyph(ui, Glyph::Shield, 23., PRIMARY);
+                        signal::glyph(ui, Glyph::Shield, 23., PRIMARY());
                     }
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 5.;
@@ -941,7 +962,7 @@ impl Dashboard {
                             ui.label(
                                 RichText::new("No newer version available")
                                     .size(12.)
-                                    .color(MUTED),
+                                    .color(MUTED()),
                             );
                         }
                     });
@@ -976,6 +997,49 @@ impl Dashboard {
         if check {
             self.updates.check(ui.ctx(), &self.runtime);
         }
+    }
+
+    fn appearance_choice(&mut self, ui: &mut egui::Ui) {
+        signal::heading(ui, "Appearance", 18.);
+        ui.add_space(2.);
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.;
+            let width = (ui.available_width() - 16.) / 3.;
+            for choice in Appearance::ALL {
+                let selected = self.settings.appearance == choice;
+                let button = egui::Button::new(
+                    RichText::new(choice.label())
+                        .color(if selected {
+                            widgets::ON_PRIMARY()
+                        } else {
+                            widgets::INK()
+                        })
+                        .size(14.),
+                )
+                .min_size(egui::vec2(width, 40.))
+                .corner_radius(20)
+                .fill(if selected {
+                    widgets::PRIMARY()
+                } else {
+                    widgets::RAISED()
+                });
+                let response = ui.add(button);
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::SelectableLabel,
+                        true,
+                        selected,
+                        choice.label(),
+                    )
+                });
+                if response.clicked() && !selected {
+                    self.settings.appearance = choice;
+                    changed = true;
+                }
+            }
+        });
+        self.settings_dirty |= changed;
     }
 
     fn update_preferences(&mut self, ui: &mut egui::Ui) {
@@ -1018,9 +1082,8 @@ impl Dashboard {
                 self.outgoing.retain(|id| *id >= first);
             }
         }
-        signal::row(ui, if wide { 54. } else { 32. }, |ui| {
-            signal::heading(ui, "Room 1", if wide { 28. } else { 23. });
-            if wide {
+        if wide {
+            signal::row(ui, 54., |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.allocate_ui_with_layout(
                         egui::vec2(256., 54.),
@@ -1032,9 +1095,7 @@ impl Dashboard {
                         },
                     );
                 });
-            }
-        });
-        if wide {
+            });
             ui.add_space(8.);
         } else {
             ui.spacing_mut().item_spacing.y = 8.;
@@ -1046,7 +1107,7 @@ impl Dashboard {
         };
         if wide {
             card()
-                .fill(signal::SUBTLE)
+                .fill(signal::SUBTLE())
                 .inner_margin(egui::Margin::symmetric(23, 9))
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
@@ -1118,6 +1179,9 @@ impl Dashboard {
                     Self::about_identity(ui, true);
                     ui.add_space(20.);
                     self.update_controls(ui, true);
+                    ui.add_space(12.);
+                    self.appearance_choice(ui);
+                    ui.add_space(8.);
                     self.update_preferences(ui);
                 } else {
                     Self::project_links(ui, true);
@@ -1129,6 +1193,9 @@ impl Dashboard {
             self.update_controls(ui, false);
             ui.add_space(10.);
             Self::project_links(ui, false);
+            ui.add_space(8.);
+            self.appearance_choice(ui);
+            ui.add_space(8.);
             self.update_preferences(ui);
         }
     }
@@ -1169,7 +1236,7 @@ impl Dashboard {
 
 impl eframe::App for Dashboard {
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        widgets::CANVAS.to_normalized_gamma_f32()
+        widgets::CANVAS().to_normalized_gamma_f32()
     }
 
     #[cfg(target_os = "android")]
@@ -1195,6 +1262,10 @@ impl eframe::App for Dashboard {
         }
         #[cfg(target_os = "android")]
         let _ = widgets::take_keyboard_field(ctx);
+        widgets::apply_appearance(
+            ctx,
+            self.settings.appearance.is_light(system_prefers_light(ctx)),
+        );
         self.updates.poll();
         self.peer.poll();
         let startup = self.starting.as_ref().and_then(|rx| match rx.try_recv() {
@@ -1317,7 +1388,7 @@ impl eframe::App for Dashboard {
                 egui::Order::Foreground,
                 egui::Id::new("signal-window-outline"),
             ))
-            .rect_stroke(safe, 12, (1., widgets::LINE), egui::StrokeKind::Inside);
+            .rect_stroke(safe, 12, (1., widgets::LINE()), egui::StrokeKind::Inside);
         }
         if !self.update_open {
             if let Some(index) = widgets::bottom_nav(ctx, safe, &nav_items(self.tab)) {

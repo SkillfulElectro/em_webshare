@@ -119,7 +119,7 @@ impl Toasts {
             ctx,
             &displayed,
             egui::FontId::proportional(14.5),
-            crate::widgets::INK,
+            crate::widgets::INK(),
             (available.width() - chrome).min(390.),
             Some(3),
         );
@@ -222,17 +222,17 @@ impl Toasts {
         }
 
         let accent = match tone {
-            Tone::Info => crate::widgets::FOCUS,
-            Tone::Success => crate::widgets::PRIMARY,
-            Tone::Warning => crate::widgets::WARNING,
-            Tone::Error => crate::widgets::DANGER,
+            Tone::Info => crate::widgets::FOCUS(),
+            Tone::Success => crate::widgets::PRIMARY(),
+            Tone::Warning => crate::widgets::WARNING(),
+            Tone::Error => crate::widgets::DANGER(),
         };
         let painter = ui.painter();
-        painter.rect_filled(card, 8., crate::widgets::SURFACE);
+        painter.rect_filled(card, 8., crate::widgets::SURFACE());
         painter.rect_stroke(
             card,
             8.,
-            (1., crate::widgets::OUTLINE),
+            (1., crate::widgets::OUTLINE()),
             egui::StrokeKind::Inside,
         );
         let leading = egui::pos2(card.left() + 18., card.center().y);
@@ -254,7 +254,7 @@ impl Toasts {
         for diagonal in [egui::vec2(6., 6.), egui::vec2(6., -6.)] {
             painter.line_segment(
                 [center - diagonal, center + diagonal],
-                (1.8, crate::widgets::MUTED),
+                (1.8, crate::widgets::MUTED()),
             );
         }
 

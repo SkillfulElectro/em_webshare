@@ -51,6 +51,7 @@ public final class ShareActivity extends NativeActivity {
     private static native void documentsFinished();
     private static native void safeInsetsChanged(int left, int top, int right, int bottom);
     private static native void animationsChanged(boolean enabled);
+    private static native void nightModeChanged(boolean night);
     private static native void reportNotice(String message);
     private static native void keyboardEdit(long activation, int action, String text, int before, int after);
     private static native void imeHiddenBySystem();
@@ -113,8 +114,20 @@ public final class ShareActivity extends NativeActivity {
         super.onStop();
     }
 
+    private void reportNightMode() {
+        int mode = getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        nightModeChanged(mode == android.content.res.Configuration.UI_MODE_NIGHT_YES);
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        reportNightMode();
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        reportNightMode();
         // Returning from Accessibility settings must update egui as well.
         boolean enabled = Build.VERSION.SDK_INT >= 26
                 ? android.animation.ValueAnimator.areAnimatorsEnabled()

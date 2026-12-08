@@ -558,8 +558,6 @@ function initChat() {
     var usernameInput = document.getElementById('chat-username-input');
     var chatInput     = document.getElementById('chat-input');
     var sendBtn       = document.getElementById('chat-send-btn');
-    var toggle        = document.getElementById('chat-toggle');
-    var body          = document.getElementById('chat-body');
     var messages      = document.getElementById('chat-messages');
 
     usernameInput.value = chatUsername;
@@ -604,13 +602,6 @@ function initChat() {
             e.preventDefault();
             if (!e.repeat) sendChatMessage();
         }
-    };
-
-    var chatOpen = true;
-    toggle.onclick = function () {
-        chatOpen = !chatOpen;
-        toggle.setAttribute('aria-expanded', String(chatOpen));
-        body.inert = !chatOpen;
     };
 }
 
@@ -797,3 +788,28 @@ document.addEventListener('DOMContentLoaded', function () {
         enqueueUploads(e.dataTransfer.files);
     };
 });
+
+(function initTabs() {
+    var bar = document.getElementById('tab-bar');
+    if (!bar || typeof bar.querySelectorAll !== 'function') return;
+    var buttons = bar.querySelectorAll('button');
+    function show(tab) {
+        document.body.setAttribute('data-tab', tab);
+        buttons.forEach(function (button) {
+            button.setAttribute('aria-pressed', String(button.dataset.tab === tab));
+        });
+    }
+    var current = 'files';
+    show(current);
+    buttons.forEach(function (button) {
+        button.addEventListener('click', function () {
+            if (button.dataset.tab === 'info') {
+                document.getElementById('project-info').showModal();
+                return;
+            }
+            current = button.dataset.tab;
+            show(current);
+            window.scrollTo(0, 0);
+        });
+    });
+})();

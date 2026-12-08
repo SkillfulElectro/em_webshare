@@ -435,24 +435,28 @@ pub(crate) fn show(
                                 let bottom = from + egui::vec2(0., size.y - 1.);
                                 painter.line_segment(
                                     [bottom, bottom + egui::vec2(size.x, 0.)],
-                                    (1., FOCUS),
+                                    (1., FOCUS()),
                                 );
                             } else {
-                                painter.rect_filled(Rect::from_min_size(from, size), 0., SELECTED);
+                                painter.rect_filled(
+                                    Rect::from_min_size(from, size),
+                                    0.,
+                                    SELECTED(),
+                                );
                             }
                         }
                     }
                 }
             }
         }
-        native_text::Text::Shaped(shaped.clone(), INK).paint(&painter, rect.min);
+        native_text::Text::Shaped(shaped.clone(), INK()).paint(&painter, rect.min);
     } else {
         painter.text(
             rect.min,
             egui::Align2::LEFT_TOP,
             "Write a message…",
             egui::FontId::proportional(14.),
-            MUTED,
+            MUTED(),
         );
     }
     if focused {
@@ -467,7 +471,7 @@ pub(crate) fn show(
             rect.min + egui::vec2(x, y + 1.),
             egui::vec2(1., line_height - 2.),
         );
-        painter.vline(caret_rect.left(), caret_rect.y_range(), (1., FOCUS));
+        painter.vline(caret_rect.left(), caret_rect.y_range(), (1., FOCUS()));
         ui.output_mut(|out| {
             out.mutable_text_under_cursor = response.hovered();
             out.ime = Some(egui::output::IMEOutput {

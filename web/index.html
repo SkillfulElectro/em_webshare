@@ -125,31 +125,29 @@
             </div>
 
     <section id="chat-panel" class="card" aria-label="Room chat">
-        <button type="button" id="chat-toggle" aria-expanded="true" aria-controls="chat-body">
-            <span id="chat-toggle-inner">
-                <span id="chat-toggle-title">Room chat</span>
-                <span id="chat-chevron" aria-hidden="true">⌄</span>
-            </span>
-        </button>
-        <div id="chat-body">
-            <div id="chat-inner">
-                <div id="chat-user-row">
-                    <label for="chat-username-input">Display name</label>
-                    <input id="chat-username-input" type="text" dir="auto" placeholder="User"
-                           autocomplete="off" spellcheck="false"/>
-                </div>
-                <div id="chat-messages" role="log" aria-label="Messages" tabindex="0"></div>
-                <div id="chat-input-row">
-                    <textarea id="chat-input" rows="2" dir="auto" aria-label="Message"
-                              placeholder="Message…"
-                              autocomplete="off" spellcheck="true"></textarea>
-                    <button id="chat-send-btn" class="icon-btn send" aria-label="Send message" title="Send message"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11.5 21 3l-8.5 18-2.3-7.2L3 11.5z"/><path d="m10.2 13.8 4.3-4.3"/></svg></button>
-                </div>
+        <div id="chat-inner">
+            <div id="chat-user-row">
+                <label for="chat-username-input">Display name</label>
+                <input id="chat-username-input" type="text" dir="auto" placeholder="User"
+                       autocomplete="off" spellcheck="false"/>
+            </div>
+            <div id="chat-messages" role="log" aria-label="Messages" tabindex="0"></div>
+            <div id="chat-input-row">
+                <textarea id="chat-input" rows="2" dir="auto" aria-label="Message"
+                          placeholder="Message…"
+                          autocomplete="off" spellcheck="true"></textarea>
+                <button id="chat-send-btn" class="icon-btn send" aria-label="Send message" title="Send message"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11.5 21 3l-8.5 18-2.3-7.2L3 11.5z"/><path d="m10.2 13.8 4.3-4.3"/></svg></button>
             </div>
         </div>
     </section>
         </main>
     </div>
+    <nav id="tab-bar" aria-label="Room sections">
+        <button type="button" data-tab="files" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Files</span></button>
+        <button type="button" data-tab="send" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V4M7 8l5-4.5L17 8M5 20h14"/></svg><span>Send</span></button>
+        <button type="button" data-tab="chat" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg><span>Chat</span></button>
+        <button type="button" data-tab="info" aria-pressed="false" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1" fill="currentColor" stroke="none"/></svg><span>Info</span></button>
+    </nav>
     <div id="notification-container" role="status"></div>
 
 </body>

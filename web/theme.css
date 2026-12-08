@@ -1,19 +1,42 @@
-/* Color roles for browser rooms. */
+/* Color roles for browser rooms. Dark by default; light follows the browser. */
 :root {
-    --canvas: #101619;
-    --surface: #192226;
-    --raised: #263337;
-    --hover: #35474a;
-    --line: #36464a;
-    --outline: #799192;
-    --ink: #edf5ef;
-    --muted: #b2c5bf;
-    --primary: #91ebae;
-    --primary-hover: #aff3c5;
-    --primary-pressed: #75d697;
-    --on-primary: #102718;
-    --selected: #254537;
-    --focus: #94dbea;
+    color-scheme: dark light;
+    --canvas: #101014;
+    --surface: #1a1a21;
+    --raised: #25252e;
+    --hover: #32323e;
+    --line: #2f2f3a;
+    --outline: #6a6a80;
+    --ink: #f2f0ea;
+    --muted: #b0adbd;
+    --primary: #a29bff;
+    --primary-hover: #b8b2ff;
+    --primary-pressed: #8c84f5;
+    --on-primary: #120e3d;
+    --selected: #2e2b5c;
+    --focus: #c4bfff;
     --warning: #f1c983;
     --danger: #ffaca5;
+    --accent: #d4f44e;
+    --on-accent: #16161a;
+}
+@media (prefers-color-scheme: light) {
+    :root {
+        --canvas: #f3efe6;
+        --surface: #ffffff;
+        --raised: #efeadd;
+        --hover: #e4decd;
+        --line: #ddd6c4;
+        --outline: #8d856f;
+        --ink: #16161a;
+        --muted: #5e5b53;
+        --primary: #4b3bff;
+        --primary-hover: #6152ff;
+        --primary-pressed: #3a2be0;
+        --on-primary: #ffffff;
+        --selected: #e6e3ff;
+        --focus: #4b3bff;
+        --warning: #8a5a00;
+        --danger: #b3261e;
+    }
 }

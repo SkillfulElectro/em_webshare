@@ -462,9 +462,9 @@ impl Sponsors {
             rect,
             20.,
             if narrow {
-                crate::signal::SUBTLE
+                crate::signal::SUBTLE()
             } else {
-                theme::SURFACE
+                theme::SURFACE()
             },
         );
         if let Some(background) = background {
@@ -481,26 +481,26 @@ impl Sponsors {
                     egui::pos2(link_rect.right(), inner.bottom()),
                 ),
                 8.,
-                crate::widgets::SURFACE.gamma_multiply(0.75),
+                crate::widgets::SURFACE().gamma_multiply(0.75),
             );
         }
         painter.rect_stroke(
             rect,
             20.,
-            (1., crate::widgets::LINE),
+            (1., crate::widgets::LINE()),
             egui::StrokeKind::Inside,
         );
         if visit.hovered() {
             let hover = if background.is_some() {
-                crate::widgets::RAISED.gamma_multiply(0.35)
+                crate::widgets::RAISED().gamma_multiply(0.35)
             } else {
-                crate::widgets::RAISED
+                crate::widgets::RAISED()
             };
             painter.rect_filled(link_rect.shrink(2.), 8., hover);
         }
         visit.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Link, true, &title));
         crate::widgets::focus_ring(ui, &visit, 8.);
-        painter.rect_filled(art_rect, 10., theme::SELECTED);
+        painter.rect_filled(art_rect, 10., theme::SELECTED());
         if let Some(texture) = texture {
             painter.add(
                 egui::epaint::RectShape::filled(art_rect, 10., egui::Color32::WHITE).with_texture(
@@ -509,7 +509,7 @@ impl Sponsors {
                 ),
             );
         } else {
-            Glyph::Heart.paint(&painter, art_rect.center(), 21., theme::PRIMARY);
+            Glyph::Heart.paint(&painter, art_rect.center(), 21., theme::PRIMARY());
         }
         let ready = self.feed.is_none();
         let inset = (control - 28.) / 2.;
@@ -547,7 +547,7 @@ impl Sponsors {
             egui::Align2::LEFT_CENTER,
             &title,
             title_font,
-            theme::INK,
+            theme::INK(),
             text_width,
         );
         let label_pos = egui::pos2(text_left, inner.center().y + 11.);
@@ -557,14 +557,14 @@ impl Sponsors {
             egui::Align2::LEFT_CENTER,
             subtitle,
             egui::FontId::proportional(12.),
-            theme::FOCUS,
+            theme::FOCUS(),
             (text_width - 16.).max(1.),
         );
         Glyph::External.paint(
             &painter,
             egui::pos2(bounds.right() + 9., label_pos.y),
             12.,
-            theme::FOCUS,
+            theme::FOCUS(),
         );
 
         if visit.hovered() {
