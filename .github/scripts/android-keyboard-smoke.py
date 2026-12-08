@@ -574,7 +574,9 @@ def check_chat_keyboard(chat_tab, connect_tab):
     # behind by Cut. The earlier keyboard-open paste exercises the other tile.
     for _ in range(5):
         png = screenshot("chat-closed-copy")
-        send = chat_send_button(png, dock_buttons(png, active=1)[1][1])
+        # The probe's system paste toast briefly covers the dock after it exits.
+        # The dock position was already verified with the keyboard closed.
+        send = chat_send_button(png, active_tab[1])
         if send is not None:
             latest = chat_copy_button(png, send[1])
             first = chat_copy_button(png, latest[1]) if latest else None

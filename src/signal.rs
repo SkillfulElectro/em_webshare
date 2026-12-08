@@ -50,6 +50,10 @@ pub fn install_fonts(ctx: &egui::Context) {
             "Noto Sans Bold",
             include_bytes!("../branding/NotoSans-Bold.ttf").as_slice(),
         ),
+        (
+            "Noto Sans Symbols 2",
+            include_bytes!("../branding/NotoSansSymbols2-Regular.ttf").as_slice(),
+        ),
     ] {
         fonts
             .font_data
@@ -59,6 +63,8 @@ pub fn install_fonts(ctx: &egui::Context) {
         .families
         .entry(egui::FontFamily::Proportional)
         .or_default();
+    // The default symbol fonts don't include U+2713, used on Copy buttons.
+    proportional.push("Noto Sans Symbols 2".into());
     let mut emphasis = proportional.clone();
     proportional.insert(0, "Noto Sans Regular".into());
     emphasis.splice(0..0, ["Noto Sans Bold".into(), "Noto Sans Regular".into()]);
