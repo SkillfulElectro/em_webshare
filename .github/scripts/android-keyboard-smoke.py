@@ -21,9 +21,14 @@ from PIL import Image, ImageOps
 
 PACKAGE = "com.FC.EmWebShare"
 CLIPBOARD_PROBE = "org.emwebshare.clipboardprobe/.ClipboardProbe"
-SIGNAL_PILL = (42, 73, 59)
-SIGNAL_PRIMARY = {(188, 245, 207), (207, 249, 221), (166, 232, 189)}
-SIGNAL_COPY = (35, 57, 48)
+SIGNAL_PILL = (212, 244, 78)
+# Normal, hover and pressed primary fills in the dark and light themes.
+SIGNAL_PRIMARY = {
+    (162, 155, 255), (184, 178, 255), (140, 132, 245),
+    (75, 59, 255), (97, 82, 255), (58, 43, 224),
+}
+# Copy tile fill in the dark and light themes.
+SIGNAL_COPY = {(46, 43, 92), (230, 227, 255)}
 
 
 def screen_size():
@@ -442,7 +447,7 @@ def chat_copy_button(png, send_y, *, incoming=False):
     pixels = image.load()
     start = width // 2 if incoming else width * 3 // 4
     for y in range(send_y - round(width * .07), 0, -1):
-        span = [x for x in range(start, width) if pixels[x, y] == SIGNAL_COPY]
+        span = [x for x in range(start, width) if pixels[x, y] in SIGNAL_COPY]
         # Near the rounded bottom the fill is uninterrupted by the glyph.
         if len(span) >= round(width * .035) and span[-1] - span[0] < width * .10:
             return (span[0] + span[-1]) // 2, y - round(width * .02)
