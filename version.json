@@ -1,5 +1,5 @@
 {
-  "release": "1.0.7",
+  "release": "1.0.8",
   "prerelease": null,
-  "release_notes": "- Fixed multilingual text and emoji while composing native chat messages. Android uses its system color emoji renderer.\n- Shared filenames keep their Unicode text across transfers; browser transfer notices show and copy the complete name.\n- Includes the v1.0.7 Android text-rendering fix, chat and file-transfer improvements, and single-build-per-architecture Android packaging."
+  "release_notes": "- New EMWebShare 2.0 look with dark and light themes and an Appearance chooser; the bottom tab bar follows the theme.\n- New interlocking-shapes logo, Android launch screen and themed notification icon.\n- Android-style expanding tab bar; the Room chat title is gone.\n- Browser room: wordmark header, full-screen About page with Appearance, a copy button on every message.\n- Copy button in chat has no tile or outline, only a hover highlight.\n- Redesigned project website with a dark/light toggle."
 }
