@@ -130,32 +130,48 @@ pub mod palette {
         }
     }
 
-    // The floating tab bar stays a dark pill with a lime tab in both appearances.
+    // The floating tab bar follows the appearance: a dark pill in the dark
+    // theme and a light one in the light theme, with the lime tab in both.
     pub fn ACCENT() -> Color32 {
         rgb(0xD4F44E)
     }
     pub fn NAV_TOP() -> Color32 {
         if is_light() {
-            rgb(0x24242B)
+            rgb(0xFFFFFF)
         } else {
             rgb(0x2C2C36)
         }
     }
     pub fn NAV_BOTTOM() -> Color32 {
         if is_light() {
-            rgb(0x16161A)
+            rgb(0xEFEADD)
         } else {
             rgb(0x23232C)
         }
     }
+    pub fn NAV_OUTLINE() -> Color32 {
+        if is_light() {
+            rgb(0xDDD6C4)
+        } else {
+            Color32::TRANSPARENT
+        }
+    }
     pub fn NAV_INK() -> Color32 {
-        rgb(0xB9B6C6)
+        if is_light() {
+            rgb(0x5E5B53)
+        } else {
+            rgb(0xB9B6C6)
+        }
     }
     pub fn NAV_ON_ACCENT() -> Color32 {
         rgb(0x16161A)
     }
     pub fn NAV_HOVER() -> Color32 {
-        rgb(0x34343F)
+        if is_light() {
+            rgb(0xE4DECD)
+        } else {
+            rgb(0x34343F)
+        }
     }
     pub fn NAV_BADGE() -> Color32 {
         rgb(0xFF8A5C)
@@ -228,6 +244,9 @@ pub mod palette {
             }
             assert!(contrast(NAV_INK(), NAV_BOTTOM()) >= 4.5);
             assert!(contrast(NAV_ON_ACCENT(), ACCENT()) >= 7.);
+            // The light pill: its idle icons against both ends of its gradient.
+            let (ink, top, bottom) = (rgb(0x5E5B53), rgb(0xFFFFFF), rgb(0xEFEADD));
+            assert!(contrast(ink, top) >= 4.5 && contrast(ink, bottom) >= 4.5);
         }
     }
 }

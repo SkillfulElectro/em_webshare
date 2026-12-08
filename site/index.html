@@ -4,10 +4,10 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Share files and chat directly over your local network. No account, no cloud. Free apps for Android, macOS, Windows and Linux.">
-    <meta name="theme-color" content="#101014" media="(prefers-color-scheme: dark)">
-    <meta name="theme-color" content="#F3EFE6" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#101014">
     <title>EMWebShare — Local file sharing and chat</title>
     <link rel="icon" href="emwebshare.svg" type="image/svg+xml">
+    <script>try{if(localStorage.getItem('emwebshare_site_theme')==='light')document.documentElement.dataset.theme='light';}catch(e){}</script>
     <link rel="stylesheet" href="site.css">
 </head>
 <body>
@@ -18,6 +18,7 @@
     <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 11H18V20H6ZM8 11V8A4 4 0 0 1 16 8V11"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14A8 8 0 1 1 10 4A6 6 0 0 0 20 14Z"/></symbol>
     <symbol id="i-code" viewBox="0 0 24 24"><path d="M9 8L4 12L9 16M15 8L20 12L15 16"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 8A4 4 0 1 0 12 16A4 4 0 1 0 12 8M12 2V4M12 20V22M4.9 4.9L6.3 6.3M17.7 17.7L19.1 19.1M2 12H4M20 12H22M4.9 19.1L6.3 17.7M17.7 6.3L19.1 4.9"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9H20V20H9ZM5 15V4H15"/></symbol>
 </svg>
 
@@ -29,7 +30,13 @@
         <a href="#download">Download</a>
         <a href="https://github.com/SkillfulElectro/em_webshare">GitHub</a>
     </nav>
-    <a class="button primary" href="#download">Download</a>
+    <div class="top-actions">
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to light theme" title="Switch theme">
+            <svg class="ic moon" aria-hidden="true"><use href="#i-moon"/></svg>
+            <svg class="ic sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <a class="button primary" href="#download">Download</a>
+    </div>
 </header>
 
 <main>
@@ -106,5 +113,23 @@
     <a class="brand small" href="#top"><img src="emwebshare.svg" width="28" height="28" alt="">EMWebShare</a>
     <p><a href="https://github.com/SkillfulElectro/em_webshare/blob/HEAD/LICENSE">License</a> · <a href="https://github.com/SkillfulElectro/em_webshare">Source</a></p>
 </footer>
+<script>
+(function () {
+    var root = document.documentElement, button = document.getElementById('theme-toggle');
+    var meta = document.querySelector('meta[name="theme-color"]');
+    function show() {
+        var light = root.dataset.theme === 'light';
+        button.setAttribute('aria-label', light ? 'Switch to dark theme' : 'Switch to light theme');
+        if (meta) meta.setAttribute('content', light ? '#F3EFE6' : '#101014');
+    }
+    button.addEventListener('click', function () {
+        var light = root.dataset.theme !== 'light';
+        if (light) root.dataset.theme = 'light'; else delete root.dataset.theme;
+        try { localStorage.setItem('emwebshare_site_theme', light ? 'light' : 'dark'); } catch (e) {}
+        show();
+    });
+    show();
+})();
+</script>
 </body>
 </html>

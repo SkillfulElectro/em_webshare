@@ -167,12 +167,19 @@ def dock_buttons(png, active=None, *, keyboard=False):
     if abs(active_x + (1.5 - active) * unit - (width - 1) / 2) > 6 * scale:
         raise AssertionError("expected a centered row with only the active tab highlighted")
     icon_radius = round(11 * scale)
+    # The tray follows the appearance: dark in the dark theme, light in the light one.
+    probe = next(x for index, x in enumerate(centers) if index != active)
+    sample = pixels[probe, center_y + round(24 * scale)]
+    light_tray = min(sample) >= 215
     for index, center_x in enumerate(centers):
         # Inactive icons are light strokes on the dark tray; the active icon and
         # its label are dark strokes on the lime pill.
         if index == active:
             stroke = lambda pixel: max(pixel) <= 70
             reach = round(unit - 8 * scale)  # stay inside the lime pill
+        elif light_tray:
+            stroke = lambda pixel: max(pixel) <= 150
+            reach = icon_radius
         else:
             stroke = lambda pixel: min(pixel) >= 110
             reach = icon_radius
@@ -180,10 +187,11 @@ def dock_buttons(png, active=None, *, keyboard=False):
                for x in range(max(0, center_x - reach), min(width, center_x + reach + 1))
                 for y in range(center_y - round(12 * scale), center_y + round(12 * scale))) < 8:
             raise AssertionError(f"missing tab icon near x={center_x}")
-    inactive = next(x for index, x in enumerate(centers) if index != active)
-    tray = pixels[inactive, center_y + round(24 * scale)]
-    # The tray is a dark neutral gradient in both themes.
-    if not (all(14 <= channel <= 60 for channel in tray) and tray[2] >= tray[0] - 2):
+    tray = sample
+    if light_tray:
+        if not all(215 <= channel <= 255 for channel in tray):
+            raise AssertionError(f"missing light tray behind the tabs: {tray}")
+    elif not (all(14 <= channel <= 60 for channel in tray) and tray[2] >= tray[0] - 2):
         raise AssertionError(f"missing dark tray behind the tabs: {tray}")
     return [(x, center_y) for x in centers]
 

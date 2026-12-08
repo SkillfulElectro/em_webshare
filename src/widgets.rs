@@ -1104,6 +1104,7 @@ fn paint_bottom_nav(
     let inner = (bar.width() - 14.).max(1.);
     let painter = ui.painter();
     crate::signal::vertical_gradient(painter, bar, 34, NAV_TOP(), NAV_BOTTOM());
+    painter.rect_stroke(bar, 34, (1., NAV_OUTLINE()), egui::StrokeKind::Inside);
     let highlight = painter.add(egui::Shape::Noop);
     let duration = if crate::motion::enabled() {
         crate::motion::SECONDS as f32

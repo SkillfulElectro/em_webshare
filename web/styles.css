@@ -240,15 +240,15 @@ body:is([data-tab=info], [data-tab=send], [data-tab=chat]) :is(.room-header, .sp
     position: fixed; z-index: 3; left: 50%; transform: translateX(-50%);
     bottom: max(14px, env(safe-area-inset-bottom));
     display: flex; gap: 2px; padding: 6px; width: min(358px, calc(100% - 32px));
-    border-radius: 34px; background: linear-gradient(#2c2c36, #1c1c24);
+    border-radius: 34px; background: linear-gradient(var(--nav-top), var(--nav-bottom)); border: 1px solid var(--nav-line);
     box-shadow: 0 8px 24px rgb(0 0 0 / .32);
 }
 #tab-bar button {
     flex: 1 1 0; flex-direction: column; gap: 2px; min-height: 56px; padding: 6px 2px;
-    border: 0; border-radius: 28px; background: transparent; color: #b9b6c6; font-size: .7rem;
+    border: 0; border-radius: 28px; background: transparent; color: var(--nav-ink); font-size: .7rem;
 }
 #tab-bar button .icon { width: 22px; height: 22px; }
-#tab-bar button:not(:disabled):hover { background: #34343f; }
+#tab-bar button:not(:disabled):hover { background: var(--nav-hover); }
 #tab-bar button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 #notification-container { bottom: calc(96px + env(safe-area-inset-bottom)); }
 @media (min-width: 681px) { .narrow-only { display: none !important; } #tab-bar { width: 260px; } }
