@@ -208,134 +208,21 @@ jobs:
           if-no-files-found: error
 
   android:
-    name: Android ${{ matrix.abi }}
+    name: Android
     needs: prepare
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {target: aarch64-linux-android, abi: arm64-v8a}
-          - {target: armv7-linux-androideabi, abi: armeabi-v7a}
-          - {target: i686-linux-android, abi: x86}
-          - {target: x86_64-linux-android, abi: x86_64}
-    env:
-      EMWS_VERSION: ${{ needs.prepare.outputs.version }}
-      TARGET: ${{ matrix.target }}
-      ABI: ${{ matrix.abi }}
-      PACKAGE: Android-${{ matrix.abi }}
-      EMWS_ANDROID_CODE: ${{ github.run_number }}
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - name: Cache Android release dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: release-${{ matrix.target }}-ndk29
-          cache-bin: 'false'
-          save-if: ${{ github.ref_type == 'branch' }}
-      - name: Set up Java 17
-        uses: actions/setup-java@v5
-        with: {distribution: temurin, java-version: '17'}
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v5
-        with:
-          gradle-version: '8.9'
-          add-job-summary: never
-          add-job-summary-as-pr-comment: never
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-      - name: Set up pinned Android build tools
-        run: bash .github/scripts/install-android-sdk.sh
-      - name: Build Android native library
-        run: |
-          bash .github/scripts/install-cargo-ndk.sh
-          cargo ndk --platform 24 --link-libcxx-shared -t "$ABI" -o android/app/src/main/jniLibs build --locked --release --lib
-      - name: Share native libraries with the Universal APK job
-        uses: actions/upload-artifact@v7
-        with:
-          name: android-native-${{ matrix.abi }}
-          path: android/app/src/main/jniLibs/
-          retention-days: 3
-          if-no-files-found: error
-      - name: Assemble release APK
-        run: bash .github/scripts/assemble-apk.sh "$ABI"
-      - name: Sign release APK
-        env:
-          KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        run: bash .github/scripts/sign-apk.sh "android/app/build/outputs/apk/release/app-$ABI-release-unsigned.apk" "$RUNNER_TEMP/emwebshare.apk"
-      - name: Package release artifact
-        id: package
-        run: python3 .github/scripts/package.py
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v7
-        with:
-          archive: false
-          path: ${{ steps.package.outputs.path }}
-          if-no-files-found: error
-
-  android-universal:
-    name: Android Universal (all four ABIs)
-    needs: [prepare, android]
-    runs-on: ubuntu-24.04
-    env:
-      EMWS_VERSION: ${{ needs.prepare.outputs.version }}
-      EMWS_ANDROID_CODE: ${{ github.run_number }}
-      ABI: universal
-      TARGET: android
-      PACKAGE: Android-universal
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-java@v5
-        with: {distribution: temurin, java-version: '17'}
-      - uses: gradle/actions/setup-gradle@v5
-        with:
-          gradle-version: '8.9'
-          add-job-summary: never
-          add-job-summary-as-pr-comment: never
-      - uses: android-actions/setup-android@v4
-        with: {packages: platform-tools}
-      - name: Set up pinned Android build tools
-        run: bash .github/scripts/install-android-sdk.sh
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: android-native-*
-          path: android/app/src/main/jniLibs
-          merge-multiple: true
-      - name: Assemble Universal APK from shared native libraries
-        shell: bash
-        run: |
-          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-            test -f "android/app/src/main/jniLibs/$abi/libemwebshare.so"
-          done
-          bash .github/scripts/assemble-apk.sh universal
-      - name: Sign Universal APK
-        env:
-          KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        run: bash .github/scripts/sign-apk.sh android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/emwebshare.apk"
-      - name: Package release artifact
-        id: package
-        run: python3 .github/scripts/package.py
-      - uses: actions/upload-artifact@v7
-        with:
-          archive: false
-          path: ${{ steps.package.outputs.path }}
-          if-no-files-found: error
+    uses: ./.github/workflows/build_android.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+    secrets:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
 
   publish:
     name: Publish GitHub release
     if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: [prepare, build, android-universal]
+    needs: [prepare, build, android]
     runs-on: ubuntu-latest
     concurrency: emwebshare-release
     permissions:
