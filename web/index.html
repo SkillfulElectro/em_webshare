@@ -9,17 +9,11 @@
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" type="image/png" href="/icon.png">
     <link rel="apple-touch-icon" href="/icon.png">
+    <meta name="theme-color" content="#101014">
     <script defer src="scripts.js"></script>
     <script defer src="sponsor.js"></script>
 </head>
 <body>
-    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-        <symbol id="emws-mark" viewBox="16 16 224 224">
-            <path fill="currentColor" d="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
-            <path fill="currentColor" opacity=".6" transform="rotate(180 128 128)" d="M22 104C43 60 87 40 129 47L158 27Q174 16 177 32L182 58C206 71 225 94 233 118Q236 128 226 127L193 122Q184 121 179 114C167 97 149 90 130 95C116 98 109 109 99 118Q87 129 70 125L29 117Q17 115 22 104Z"/>
-        </symbol>
-    </svg>
-
     <dialog id="password-modal" class="modal" aria-labelledby="password-title">
         <div class="modal-content">
             <h2 id="password-title">Join the room</h2>
@@ -38,7 +32,7 @@
 
     <div class="container">
         <header class="room-header">
-            <svg class="mark room-logo" width="32" height="32" aria-hidden="true" focusable="false"><use href="#emws-mark"/></svg>
+            <img class="room-logo" src="/icon.png" width="36" height="36" alt="">
             <span class="room-title">EMWebShare</span>
         </header>
 
@@ -112,9 +106,10 @@
     <section id="chat-panel" class="card" aria-label="Room chat">
         <div id="chat-inner">
             <div id="chat-user-row">
-                <label for="chat-username-input">Display name</label>
+                <span class="chat-avatar" id="chat-avatar" aria-hidden="true">U</span>
+                <label for="chat-username-input"><span>Display name</span>
                 <input id="chat-username-input" type="text" dir="auto" placeholder="User"
-                       autocomplete="off" spellcheck="false"/>
+                       autocomplete="off" spellcheck="false"/></label>
             </div>
             <div id="chat-messages" role="log" aria-label="Messages" tabindex="0"></div>
             <div id="chat-input-row">
@@ -126,7 +121,7 @@
         </div>
     </section>
     <section id="about-page" class="about-page" aria-labelledby="about-title">
-        <svg class="mark about-logo" width="72" height="72" aria-hidden="true" focusable="false"><use href="#emws-mark"/></svg>
+        <img class="about-logo" src="/icon.png" width="80" height="80" alt="">
         <h2 id="about-title">About EMWebShare</h2>
         <p>Share files and chat over a local network. If EMWebShare is useful to you, give it a star on GitHub.</p>
         <h3>Appearance</h3>

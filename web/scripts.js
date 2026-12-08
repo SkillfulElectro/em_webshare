@@ -562,8 +562,15 @@ function initChat() {
 
     usernameInput.value = chatUsername;
 
+    var avatar = document.getElementById('chat-avatar');
+    function showAvatar() {
+        var first = Array.from(chatUsername.trim() || 'User')[0] || 'U';
+        if (avatar) avatar.textContent = first.toUpperCase();
+    }
+    showAvatar();
     usernameInput.addEventListener('input', function () {
         chatUsername = usernameInput.value;
+        showAvatar();
         try { localStorage.setItem('emwebshare_username', chatUsername.trim()); } catch (e) {}
     });
 
@@ -714,18 +721,21 @@ function chatBubble(m) {
     div.title = 'Copy message';
 
     var hasUser = m.username && m.username.trim();
+    if (hasUser && chatUsername.trim() && m.username.trim() === chatUsername.trim()) div.classList.add('mine');
     div.innerHTML =
         '<div class="chat-msg-header">' +
             (hasUser
                 ? '<bdi class="chat-username">' + escapeHtml(m.username) + '</bdi>'
                 : '<span class="chat-anon">User</span>') +
-            (m.time ? '<span class="chat-time">' + escapeHtml(m.time) + '</span>' : '') +
+            (m.time ? '<span class="chat-time">Sent ' + escapeHtml(m.time) + '</span>' : '') +
+        '</div>' +
+        '<div class="chat-text" dir="auto">' + escapeHtml(m.message) + '</div>' +
+        '<div class="chat-foot">' +
             '<button type="button" class="chat-copy" aria-label="Copy message" title="Copy message">' +
                 '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
                 '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/></svg>' +
             '</button>' +
-        '</div>' +
-        '<div class="chat-text" dir="auto">' + escapeHtml(m.message) + '</div>';
+        '</div>';
 
     bubbleText.set(div, m.message);
     return div;
