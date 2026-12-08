@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
@@ -85,10 +86,21 @@ def mac_dmg(output, executable, version):
         mac_bundle(root, executable, version)
         (root / 'Applications').symlink_to('/Applications')
         print(f'Creating compressed disk image: {output}', flush=True)
-        subprocess.run([
+        create = [
             'hdiutil', 'create', '-ov', '-srcfolder', str(root), '-volname', 'EMWebShare',
             '-fs', 'HFS+', '-format', 'UDZO', '-imagekey', 'zlib-level=9', str(output),
-        ], check=True, timeout=180)
+        ]
+        for attempt in range(3):
+            result = subprocess.run(create, capture_output=True, text=True, timeout=180)
+            if result.returncode == 0:
+                break
+            print(result.stderr, file=sys.stderr, end='')
+            if attempt == 2 or 'Resource busy' not in result.stderr:
+                result.check_returncode()
+            # Hosted runners occasionally have a busy disk image service.
+            # Reuse the already signed bundle and retry only image creation.
+            output.unlink(missing_ok=True)
+            time.sleep(2 ** (attempt + 1))
         subprocess.run(['hdiutil', 'verify', str(output)], check=True, timeout=120)
 
 
