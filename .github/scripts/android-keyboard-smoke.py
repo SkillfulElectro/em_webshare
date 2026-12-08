@@ -28,7 +28,7 @@ SIGNAL_PRIMARY = {
     (75, 59, 255), (97, 82, 255), (58, 43, 224),
 }
 # Copy tile fill in the dark and light themes.
-SIGNAL_COPY = {(46, 43, 92), (230, 227, 255)}
+SIGNAL_COPY = {(59, 55, 119), (246, 245, 255)}
 
 
 def screen_size():
