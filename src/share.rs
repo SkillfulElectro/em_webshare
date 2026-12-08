@@ -72,7 +72,7 @@ impl Incoming {
         let _ = self
             .room
             .events
-            .send(("upload_progress", payload.to_string()));
+            .send(("upload_progress", payload.to_string().into()));
     }
 }
 
@@ -186,6 +186,11 @@ mod tests {
         assert_eq!(room.history(0).1.len(), 500);
         assert_eq!(room.history(500).1[0].id, 501);
         assert!(room.history(501).1.is_empty());
+        let (total, recent) = room.history_limited(0, 300);
+        assert_eq!(total, 501);
+        assert_eq!(recent.len(), 300);
+        assert_eq!(recent[0].id, 202);
+        assert!(Arc::ptr_eq(recent.last().unwrap(), &room.history(500).1[0]));
     }
 
     #[test]
@@ -246,16 +251,16 @@ pub struct Draft {
 
 #[derive(Serialize, Deserialize)]
 pub struct History {
-    pub messages: Vec<Message>,
+    pub messages: Vec<Arc<Message>>,
     pub total: u64,
 }
 
 pub struct Room {
     dir: TempDir,
     files: RwLock<Catalog>,
-    chat: RwLock<(u64, VecDeque<Message>)>,
+    chat: RwLock<(u64, VecDeque<Arc<Message>>)>,
     changes: watch::Sender<()>,
-    pub events: broadcast::Sender<(&'static str, String)>,
+    pub events: broadcast::Sender<(&'static str, Arc<str>)>,
 }
 
 #[derive(Default)]
@@ -454,10 +459,10 @@ impl Room {
         if self.events.receiver_count() != 0 {
             let _ = self
                 .events
-                .send(("chat_message", serde_json::to_string(&msg)?));
+                .send(("chat_message", serde_json::to_string(&msg)?.into()));
         }
         let id = msg.id;
-        history.1.push_back(msg);
+        history.1.push_back(Arc::new(msg));
         if history.1.len() > 500 {
             history.1.pop_front();
         }
@@ -466,9 +471,14 @@ impl Room {
         self.changes.send_replace(());
         Ok(id)
     }
-    pub fn history(&self, offset: u64) -> (u64, Vec<Message>) {
+    pub fn history(&self, offset: u64) -> (u64, Vec<Arc<Message>>) {
+        self.history_limited(offset, usize::MAX)
+    }
+
+    pub(crate) fn history_limited(&self, offset: u64, limit: usize) -> (u64, Vec<Arc<Message>>) {
         let history = self.chat.read();
         let unseen = history.0.saturating_sub(offset).min(history.1.len() as u64) as usize;
+        let unseen = unseen.min(limit);
         let start = history.1.len() - unseen;
         (history.0, history.1.range(start..).cloned().collect())
     }

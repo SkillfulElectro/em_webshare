@@ -1029,6 +1029,7 @@ dependencies = [
  "h3-quinn",
  "if-addrs",
  "jni 0.21.1",
+ "miniz_oxide 0.8.9",
  "ndk-context",
  "parking_lot",
  "percent-encoding",

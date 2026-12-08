@@ -1,6 +1,5 @@
 name: Tests
 
-# Manual test run, including the Android emulator. Release builds run separately.
 on:
   workflow_dispatch:
 
@@ -13,7 +12,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Keep file and line numbers in backtraces with smaller test artifacts.
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
   EMWS_REPOSITORY: ${{ github.repository }}
 
@@ -25,85 +23,63 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: Linux tests
-            os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-          - label: macOS tests
-            os: macos-15-intel
-            target: x86_64-apple-darwin
-          - label: Windows tests
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - label: Android 12 keyboard and focus
-            os: ubuntu-24.04
-            target: x86_64-linux-android
-            android: true
-            api: 31
-          - label: Android 15 keyboard and clipboard
-            os: ubuntu-24.04
-            target: x86_64-linux-android
-            android: true
-            api: 35
+          - {label: Linux tests, os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
+          - {label: macOS tests, os: macos-15-intel, target: x86_64-apple-darwin}
+          - {label: Windows tests, os: windows-latest, target: x86_64-pc-windows-msvc}
     steps:
-      - name: Check out source
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
       - name: Install Linux build dependencies
-        if: ${{ !matrix.android && runner.os == 'Linux' }}
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libgl1-mesa-dev libx11-dev libasound2-dev
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.android && matrix.target || '' }}
-      - name: Check formatting
-        if: ${{ !matrix.android }}
-        run: cargo fmt --check
-        shell: bash
-      - name: Check web room behavior
-        if: ${{ !matrix.android && runner.os == 'Linux' }}
-        run: node --check web/sponsor.js && node --test .github/scripts/web-room.test.cjs
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check formatting and web room behavior
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --check
+          node --check web/sponsor.js
+          node --test .github/scripts/web-room.test.cjs
       - name: Cache Rust dependencies
-        if: ${{ !matrix.android }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.os }}-${{ matrix.target }}
           cache-bin: 'false'
-          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
       - name: Run tests
-        if: ${{ !matrix.android }}
         run: cargo test --locked --lib
-        shell: bash
-      - name: Set up Java 17
-        if: matrix.android
-        uses: actions/setup-java@v5
+
+  smoke-apk:
+    name: Build Android smoke APKs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          distribution: temurin
-          java-version: '17'
-      - name: Set up Gradle
-        if: matrix.android
-        uses: gradle/actions/setup-gradle@v5
+          targets: x86_64-linux-android
+      - uses: actions/setup-java@v5
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.9'
           add-job-summary: never
           add-job-summary-as-pr-comment: never
-      - name: Set up Android SDK
-        if: matrix.android
-        uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
+      - uses: android-actions/setup-android@v4
+        with: {packages: platform-tools}
       - name: Set up pinned Android build tools
-        if: matrix.android
         run: bash .github/scripts/install-android-sdk.sh
+      - name: Cache Android Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: smoke-x86_64-linux-android-ndk29
+          cache-bin: 'false'
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
       - name: Match the smoke APK to the stable feed version
-        if: matrix.android
         run: python3 -c 'import json; print("EMWS_VERSION=" + json.load(open("version.json"))["release"])' >> "$GITHUB_ENV"
       - name: Build native library
-        if: matrix.android
         run: |
-          cargo install cargo-ndk --locked --version 4.1.2
+          bash .github/scripts/install-cargo-ndk.sh
           cargo ndk --platform 24 --link-libcxx-shared -t x86_64 \
             -o android/app/src/main/jniLibs build --locked --release --lib
-      - name: Assemble and sign universal APK
-        if: matrix.android
+      - name: Assemble and sign smoke APKs
         env:
           EMWS_ANDROID_CODE: '1'
           KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
@@ -111,28 +87,35 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          set -eu
-          gradle --console=plain -p android -PemwsAbi=universal :app:assembleRelease
-          umask 077
-          trap 'rm -f "$RUNNER_TEMP/signing.jks"' EXIT
-          if [[ -n "$KEYSTORE" ]]; then
-            base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/signing.jks"
-          else
-            export STORE_PASSWORD="$(openssl rand -hex 24)"
-            export KEY_PASSWORD="$STORE_PASSWORD" KEY_ALIAS=emws-ci
-            keytool -genkeypair -storetype JKS -keystore "$RUNNER_TEMP/signing.jks" \
-              -alias "$KEY_ALIAS" -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
-              -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=EMWebShare CI'
-          fi
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
-          "$tools/apksigner" sign --ks "$RUNNER_TEMP/signing.jks" --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --out "$RUNNER_TEMP/emwebshare.apk" "$RUNNER_TEMP/aligned.apk"
-          "$tools/apksigner" verify "$RUNNER_TEMP/emwebshare.apk"
+          bash .github/scripts/assemble-apk.sh universal
+          bash .github/scripts/sign-apk.sh android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/emwebshare.apk"
           bash .github/scripts/android-clipboard-probe/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-smoke-apks
+          path: |
+            ${{ runner.temp }}/emwebshare.apk
+            ${{ runner.temp }}/clipboard-probe.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  smoke:
+    name: ${{ matrix.label }}
+    needs: smoke-apk
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: Android 12 keyboard and focus, api: 31}
+          - {label: Android 15 keyboard and clipboard, api: 35}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-smoke-apks
+          path: ${{ runner.temp }}
       - name: Enable KVM for the emulator
-        if: matrix.android
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -141,12 +124,10 @@ jobs:
           sudo usermod -aG kvm "$USER" || true
           ls -l /dev/kvm
       - name: Install screenshot tools
-        if: matrix.android
         run: |
           sudo apt-get update
           sudo apt-get install -y tesseract-ocr python3-pil
       - name: Drive the keyboard and clipboard
-        if: matrix.android
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api }}
@@ -159,7 +140,7 @@ jobs:
             -no-boot-anim -camera-back none -camera-front none
           script: /usr/bin/python3 .github/scripts/android-keyboard-smoke.py "$RUNNER_TEMP/emwebshare.apk" "$RUNNER_TEMP/clipboard-probe.apk"
       - name: Upload Android smoke screenshots and diagnostics
-        if: ${{ matrix.android && !cancelled() }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: keyboard-smoke-logs-api-${{ matrix.api }}

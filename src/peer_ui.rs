@@ -63,7 +63,7 @@ pub struct Connection {
     pending: Option<oneshot::Receiver<anyhow::Result<Event>>>,
     pending_history: Option<oneshot::Receiver<anyhow::Result<History>>>,
     notice: String,
-    messages: Vec<Message>,
+    messages: Vec<std::sync::Arc<Message>>,
     outgoing: BTreeSet<u64>,
     draft: String,
     username: String,
@@ -980,7 +980,8 @@ fn restarted_host_reloads_chat_from_the_beginning() {
             time: String::new(),
             sent_at: None,
             message: "Old room".into(),
-        }],
+        }
+        .into()],
         pending_history: Some(rx),
         last_poll: Some(Instant::now()),
         ..Connection::default()

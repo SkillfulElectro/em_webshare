@@ -44,20 +44,25 @@ pub fn install_fonts(ctx: &egui::Context) {
     for (name, bytes) in [
         (
             "Noto Sans Regular",
-            include_bytes!("../branding/NotoSans-Regular.ttf").as_slice(),
+            include_bytes!(concat!(env!("OUT_DIR"), "/NotoSans-Regular.deflate")).as_slice(),
         ),
         (
             "Noto Sans Bold",
-            include_bytes!("../branding/NotoSans-Bold.ttf").as_slice(),
+            include_bytes!(concat!(env!("OUT_DIR"), "/NotoSans-Bold.deflate")).as_slice(),
         ),
         (
             "Noto Sans Symbols 2",
-            include_bytes!("../branding/NotoSansSymbols2-Regular.ttf").as_slice(),
+            include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/NotoSansSymbols2-Regular.deflate"
+            ))
+            .as_slice(),
         ),
     ] {
+        let font = miniz_oxide::inflate::decompress_to_vec(bytes).expect("unpack bundled typeface");
         fonts
             .font_data
-            .insert(name.into(), egui::FontData::from_static(bytes).into());
+            .insert(name.into(), egui::FontData::from_owned(font).into());
     }
     let proportional = fonts
         .families

@@ -1561,13 +1561,14 @@ fn switch_position(ui: &egui::Ui, response: &egui::Response, rect: egui::Rect, o
     position
 }
 
-fn message_date(msg: &Message) -> Option<time::OffsetDateTime> {
-    msg.sent_at
-        .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
-        .map(|date| {
-            let offset = time::UtcOffset::local_offset_at(date).unwrap_or(time::UtcOffset::UTC);
-            date.to_offset(offset)
-        })
+#[derive(Default)]
+struct MessageClock;
+
+impl egui::cache::ComputerMut<(i64, i64), Option<time::OffsetDateTime>> for MessageClock {
+    fn compute(&mut self, (seconds, _minute): (i64, i64)) -> Option<time::OffsetDateTime> {
+        let date = time::OffsetDateTime::from_unix_timestamp(seconds).ok()?;
+        Some(date.to_offset(time::UtcOffset::local_offset_at(date).ok()?))
+    }
 }
 
 fn chat_day(ui: &mut egui::Ui, label: &str) {
@@ -1589,19 +1590,12 @@ fn chat_day(ui: &mut egui::Ui, label: &str) {
     );
 }
 
-fn sent_time(msg: &Message) -> String {
-    let clock = msg
-        .sent_at
-        .and_then(|seconds| time::OffsetDateTime::from_unix_timestamp(seconds).ok())
-        .and_then(|date| {
-            let local = date.to_offset(time::UtcOffset::local_offset_at(date).ok()?);
-            Some((local.hour(), local.minute()))
-        })
-        .or_else(|| {
-            let (hour, minute) = msg.time.split_once(':')?;
-            let (hour, minute) = (hour.parse::<u8>().ok()?, minute.parse::<u8>().ok()?);
-            (hour < 24 && minute < 60).then_some((hour, minute))
-        });
+fn sent_time(msg: &Message, local: Option<time::OffsetDateTime>) -> String {
+    let clock = local.map(|date| (date.hour(), date.minute())).or_else(|| {
+        let (hour, minute) = msg.time.split_once(':')?;
+        let (hour, minute) = (hour.parse::<u8>().ok()?, minute.parse::<u8>().ok()?);
+        (hour < 24 && minute < 60).then_some((hour, minute))
+    });
     match clock {
         Some((hour, minute)) => format!(
             "Sent {}:{minute:02} {}",
@@ -1612,7 +1606,7 @@ fn sent_time(msg: &Message) -> String {
     }
 }
 
-fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) {
+fn bubble(ui: &mut egui::Ui, msg: &Message, local: Option<time::OffsetDateTime>, outgoing: bool) {
     use crate::signal::Glyph;
     let font = egui::FontId::proportional(14.);
     let compact = ui.available_width() < 500.;
@@ -1683,7 +1677,7 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) {
                         } else {
                             &msg.username
                         };
-                        let timestamp = sent_time(msg);
+                        let timestamp = sent_time(msg, local);
                         let time_width = ui
                             .painter()
                             .layout_no_wrap(
@@ -1786,7 +1780,7 @@ fn bubble(ui: &mut egui::Ui, msg: &Message, outgoing: bool) {
 
 pub fn conversation(
     ui: &mut egui::Ui,
-    messages: &[Message],
+    messages: &[std::sync::Arc<Message>],
     outgoing: &std::collections::BTreeSet<u64>,
     max_height: f32,
     show_dates: bool,
@@ -1810,15 +1804,27 @@ pub fn conversation(
             } else {
                 20.
             };
-            let today = show_dates.then(|| {
-                time::OffsetDateTime::now_local()
-                    .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
-                    .date()
-            });
+            let now = time::OffsetDateTime::now_utc();
+            let today = show_dates.then(|| time::OffsetDateTime::now_local().unwrap_or(now).date());
+            // Resolve the time zone once per timestamp across consecutive frames.
+            // The minute key lets a live system time zone change take effect.
+            let minute = now.unix_timestamp().div_euclid(60);
             let mut previous = None;
             for message in messages {
+                let local = message.sent_at.and_then(|seconds| {
+                    ui.memory_mut(|memory| {
+                        memory
+                            .caches
+                            .cache::<egui::cache::FrameCache<_, MessageClock>>()
+                            .get((seconds, minute))
+                    })
+                });
                 if let Some(today) = today {
-                    let date = message_date(message).map(|date| date.date());
+                    let date = local
+                        .or_else(|| {
+                            time::OffsetDateTime::from_unix_timestamp(message.sent_at?).ok()
+                        })
+                        .map(|date| date.date());
                     if let Some(date) = date.filter(|date| Some(*date) != previous) {
                         let label = if date == today {
                             "TODAY".into()
@@ -1833,7 +1839,7 @@ pub fn conversation(
                     previous = date;
                 }
                 ui.push_id(message.id, |ui| {
-                    bubble(ui, message, outgoing.contains(&message.id));
+                    bubble(ui, message, local, outgoing.contains(&message.id));
                 });
             }
         });

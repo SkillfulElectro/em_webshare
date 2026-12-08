@@ -209,7 +209,7 @@ pub struct Dashboard {
     tab_seen: usize,
     notice: String,
     toasts: crate::toast::Toasts,
-    history: Vec<crate::share::Message>,
+    history: Vec<std::sync::Arc<crate::share::Message>>,
     outgoing: BTreeSet<u64>,
     cursor: u64,
     #[cfg(target_os = "android")]
@@ -999,11 +999,14 @@ impl Dashboard {
     fn chat(&mut self, ui: &mut egui::Ui, wide: bool) {
         let (cursor, new) = self.docs.room.history(self.cursor);
         self.cursor = cursor;
-        self.history.extend(new);
-        let expired = self.history.len().saturating_sub(500);
-        self.history.drain(..expired);
-        if let Some(first) = self.history.first() {
-            self.outgoing.retain(|id| *id >= first.id);
+        if !new.is_empty() {
+            self.history.extend(new);
+            let expired = self.history.len().saturating_sub(500);
+            if expired != 0 {
+                self.history.drain(..expired);
+                let first = self.history[0].id;
+                self.outgoing.retain(|id| *id >= first);
+            }
         }
         signal::row(ui, if wide { 54. } else { 32. }, |ui| {
             signal::heading(ui, "Room 1", if wide { 28. } else { 23. });

@@ -48,8 +48,13 @@ struct Api {
 #[derive(Default, Deserialize)]
 struct Params {
     file: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
     #[serde(default)]
     offset: u64,
+    limit: Option<usize>,
 }
 
 async fn guard(State(api): State<Api>, req: Request, next: Next) -> Response {
@@ -319,8 +324,10 @@ fn routes(api: Api) -> Router {
         .route(
             "/api/chat/history",
             get(
-                |State(api): State<Api>, Query(p): Query<Params>| async move {
-                    let (total, messages) = api.room.history(p.offset);
+                |State(api): State<Api>, Query(p): Query<HistoryQuery>| async move {
+                    let (total, messages) = api
+                        .room
+                        .history_limited(p.offset, p.limit.unwrap_or(usize::MAX));
                     Json(crate::share::History { messages, total })
                 },
             ),

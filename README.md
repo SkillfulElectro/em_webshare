@@ -9,6 +9,7 @@
 <p align="center">
   <a href="https://github.com/SkillfulElectro/em_webshare/releases/latest"><strong>Download latest release</strong></a>
   · <a href="https://github.com/SkillfulElectro/em_webshare/releases">All releases</a>
+  · <a href="https://skillfulelectro.github.io/em_webshare/">Project site</a>
 </p>
 
 <p align="center">
