@@ -574,7 +574,6 @@ function initChat() {
     });
     sendBtn.onclick = sendChatMessage;
     messages.addEventListener('mousedown', function (event) {
-        // Let a reader select text, but keep the composer focused when typing.
         if (document.activeElement === chatInput && event.target.closest('.chat-msg')) event.preventDefault();
     });
     messages.addEventListener('click', function (event) {

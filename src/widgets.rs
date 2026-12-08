@@ -1806,8 +1806,7 @@ pub fn conversation(
             };
             let now = time::OffsetDateTime::now_utc();
             let today = show_dates.then(|| time::OffsetDateTime::now_local().unwrap_or(now).date());
-            // Resolve the time zone once per timestamp across consecutive frames.
-            // The minute key lets a live system time zone change take effect.
+            // Expire cached offsets so a system time zone change takes effect.
             let minute = now.unix_timestamp().div_euclid(60);
             let mut previous = None;
             for message in messages {

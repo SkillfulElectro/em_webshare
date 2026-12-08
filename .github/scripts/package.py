@@ -97,8 +97,6 @@ def mac_dmg(output, executable, version):
             print(result.stderr, file=sys.stderr, end='')
             if attempt == 2 or 'Resource busy' not in result.stderr:
                 result.check_returncode()
-            # Hosted runners occasionally have a busy disk image service.
-            # Reuse the already signed bundle and retry only image creation.
             output.unlink(missing_ok=True)
             time.sleep(2 ** (attempt + 1))
         subprocess.run(['hdiutil', 'verify', str(output)], check=True, timeout=120)

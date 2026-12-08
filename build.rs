@@ -1,7 +1,5 @@
 fn main() {
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    // Pack the complete faces, including all fallback glyphs. This also
-    // keeps the downloaded fonts and their licenses directly inspectable.
     for name in [
         "NotoSans-Regular",
         "NotoSans-Bold",
