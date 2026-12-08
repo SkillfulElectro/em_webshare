@@ -90,7 +90,7 @@ CI embeds the repository and version automatically. To test updates in a local b
 
 ## Support EMWebShare
 
-Open **About** in the app or the circled **i** in a browser room for links to GitHub, support, and source code. The sponsor card has a refresh button and optional sound, off by default. It shows bundled artwork if no sponsor is active or the list can’t load.
+Open **About** in the app or the **Info** tab in a browser room for links to GitHub, support, and source code. The sponsor card has a refresh button and optional sound, off by default. It shows bundled artwork if no sponsor is active or the list can’t load.
 
 - **Star the project:** Open [EMWebShare on GitHub](https://github.com/SkillfulElectro/em_webshare) and click **Star**.
 - **Donate (optional):** Send **Gram (GRAM)** on **The Open Network (TON)** to this address:

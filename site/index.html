@@ -3,34 +3,79 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Share files and chat directly over your local network with EMWebShare.">
+    <meta name="description" content="Share files and chat directly over your local network. No account, no cloud, no cables. Free apps for Android, macOS, Windows and Linux.">
+    <meta name="theme-color" content="#101014">
     <title>EMWebShare — Local file sharing and chat</title>
     <link rel="icon" href="emwebshare.svg" type="image/svg+xml">
     <link rel="stylesheet" href="site.css">
 </head>
 <body>
+    <header class="top">
+        <a class="brand" href="#top" id="top"><img src="emwebshare.svg" width="32" height="32" alt="">EMWebShare</a>
+        <nav aria-label="Page">
+            <a href="#features">Features</a>
+            <a href="#how">How it works</a>
+            <a href="#download">Download</a>
+            <a href="https://github.com/SkillfulElectro/em_webshare">GitHub</a>
+        </nav>
+    </header>
     <main>
-        <header>
-            <img src="emwebshare.svg" width="72" height="72" alt="">
-            <h1>EMWebShare</h1>
-            <p>Share files and chat over your local network. Host a room in the app, then join from another device with the app or a browser.</p>
-            <nav aria-label="Downloads and source">
-                <a class="download" href="https://github.com/SkillfulElectro/em_webshare/releases/latest">Download latest release</a>
-                <a href="https://github.com/SkillfulElectro/em_webshare">View on GitHub</a>
-            </nav>
-        </header>
-        <section aria-labelledby="downloads">
-            <h2 id="downloads">Choose your download</h2>
-            <dl>
-                <dt>Android</dt><dd>Choose Universal if you’re unsure, or a smaller ZIP for your device’s architecture.</dd>
-                <dt>macOS</dt><dd>Choose arm64 for Apple silicon or x64 for Intel. Open the DMG and drag the app into Applications.</dd>
-                <dt>Windows / Linux</dt><dd>Download the x64 ZIP for your platform and extract it.</dd>
-            </dl>
+        <section class="hero">
+            <img class="hero-logo" src="emwebshare.svg" width="96" height="96" alt="">
+            <h1>Share files and chat on your own network.</h1>
+            <p class="lead">Host a room on your phone or computer. Anyone on the same Wi‑Fi can join from the app or just a browser, with no account and nothing sent through the cloud.</p>
+            <div class="actions">
+                <a class="button primary" href="#download">Download</a>
+                <a class="button" href="https://github.com/SkillfulElectro/em_webshare">View on GitHub</a>
+            </div>
+            <p class="fine">Free and open source · Android, macOS, Windows, Linux</p>
         </section>
-        <section aria-labelledby="join">
-            <h2 id="join">Join a room</h2>
-            <p>Join the host’s local network and open the address shown in their app. That address is where you send files, download them, and chat.</p>
+
+        <section id="features" aria-labelledby="features-title">
+            <h2 id="features-title">Everything stays between your devices</h2>
+            <ul class="grid">
+                <li><h3>Files, both ways</h3><p>Send to everyone in the room or download what others shared. Uploads stream to disk and only appear in the list once they finish, so nobody gets a half-sent file.</p></li>
+                <li><h3>Room chat</h3><p>Talk to the room alongside your transfers. Every message has its own copy button.</p></li>
+                <li><h3>Join from a browser</h3><p>Guests need nothing installed. Open the address shown in the host’s app on any phone, tablet or laptop.</p></li>
+                <li><h3>Password and HTTPS</h3><p>Protect a room with a password, and turn on HTTPS with a host certificate when you want encryption.</p></li>
+                <li><h3>Dark and light</h3><p>Follows your system, or pick Dark or Light in About. The same look on every platform.</p></li>
+                <li><h3>Open source</h3><p>Read the code, build it yourself and check what it does. No account needed.</p></li>
+            </ul>
+        </section>
+
+        <section id="how" aria-labelledby="how-title">
+            <h2 id="how-title">Up and running in three steps</h2>
+            <ol class="steps">
+                <li><span>1</span><div><h3>Host a room</h3><p>Open EMWebShare and start hosting. It shows an address on your local network.</p></div></li>
+                <li><span>2</span><div><h3>Join the network</h3><p>Connect the other device to the same Wi‑Fi or hotspot.</p></div></li>
+                <li><span>3</span><div><h3>Open the address</h3><p>Enter it in the app or a browser. Send files, download them and chat.</p></div></li>
+            </ol>
+        </section>
+
+        <section id="download" aria-labelledby="download-title">
+            <h2 id="download-title">Choose your download</h2>
+            <ul class="grid platforms">
+                <li><h3>Android</h3><p>Pick <strong>Universal</strong> if you’re unsure, or a smaller ZIP for your device’s architecture.</p></li>
+                <li><h3>macOS</h3><p><strong>arm64</strong> for Apple silicon, <strong>x64</strong> for Intel. Open the DMG and drag the app into Applications.</p></li>
+                <li><h3>Windows</h3><p>Download the x64 ZIP, extract it and run EMWebShare.</p></li>
+                <li><h3>Linux</h3><p>Download the x64 ZIP, extract it and run EMWebShare.</p></li>
+            </ul>
+            <div class="actions center">
+                <a class="button primary" href="https://github.com/SkillfulElectro/em_webshare/releases/latest">Latest release</a>
+            </div>
+        </section>
+
+        <section class="support" aria-labelledby="support-title">
+            <h2 id="support-title">Like it? Help it grow.</h2>
+            <p>EMWebShare is free. A star on GitHub or a donation helps keep it maintained.</p>
+            <div class="actions center">
+                <a class="button" href="https://github.com/SkillfulElectro/em_webshare">Star on GitHub</a>
+                <a class="button" href="https://github.com/SkillfulElectro/em_webshare#support-emwebshare">Donate or sponsor</a>
+            </div>
         </section>
     </main>
+    <footer>
+        <p>EMWebShare · <a href="https://github.com/SkillfulElectro/em_webshare/blob/HEAD/LICENSE">License</a> · <a href="https://github.com/SkillfulElectro/em_webshare">Source</a></p>
+    </footer>
 </body>
 </html>
