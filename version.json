@@ -1,5 +1,5 @@
 {
   "release": "1.0.7",
   "prerelease": null,
-  "release_notes": "- Fixed distorted Android text on OpenGL ES while preserving the Signal layout, keyboard and clipboard behavior.\n- Improved multilingual chat, filenames and notices, with right-to-left shaping and Android system color emoji in native display text. The browser room supports bidirectional editing.\n- Made chat history and room updates more efficient. The new project site has downloads and quick-start instructions.\n- Android builds each architecture once and reuses the same native libraries in all five signed APKs."
+  "release_notes": "- Fixed multilingual text and emoji while composing native chat messages. Android uses its system color emoji renderer.\n- Shared filenames keep their Unicode text across transfers; browser transfer notices show and copy the complete name.\n- Includes the v1.0.7 Android text-rendering fix, chat and file-transfer improvements, and single-build-per-architecture Android packaging."
 }
