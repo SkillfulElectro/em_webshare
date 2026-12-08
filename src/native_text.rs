@@ -26,6 +26,9 @@ struct Engine {
     fonts: FontSystem,
     raster: SwashCache,
     emoji_family: Option<&'static str>,
+    #[cfg(target_os = "android")]
+    emoji_bitmaps:
+        std::collections::HashMap<(Arc<str>, u32), Option<crate::android_host::EmojiBitmap>>,
 }
 
 fn engine(ctx: &egui::Context) -> Arc<Mutex<Engine>> {
@@ -77,6 +80,8 @@ impl Default for Engine {
             ),
             raster: SwashCache::new(),
             emoji_family,
+            #[cfg(target_os = "android")]
+            emoji_bitmaps: Default::default(),
         }
     }
 }
@@ -118,6 +123,61 @@ struct Line {
     width: f32,
     rtl: bool,
     glyphs: Vec<PhysicalGlyph>,
+    #[cfg(target_os = "android")]
+    emoji: Vec<PlatformEmoji>,
+}
+
+#[cfg(target_os = "android")]
+#[derive(Hash)]
+struct PlatformEmoji {
+    glyph: usize,
+    cluster: Arc<str>,
+    first: bool,
+}
+
+#[cfg(target_os = "android")]
+#[derive(Default)]
+struct ParagraphEmoji {
+    line: Option<usize>,
+    clusters: Vec<(usize, Arc<str>, bool)>,
+}
+
+#[cfg(target_os = "android")]
+impl ParagraphEmoji {
+    fn visible(&mut self, run: &cosmic_text::LayoutRun<'_>) -> Vec<PlatformEmoji> {
+        if self.line != Some(run.line_i) {
+            self.line = Some(run.line_i);
+            self.clusters.clear();
+            self.clusters.extend(
+                run.text
+                    .grapheme_indices(true)
+                    .filter(|(_, text)| emoji_presentation(text))
+                    .map(|(start, text)| (start, Arc::<str>::from(text), false)),
+            );
+        }
+        if self.clusters.is_empty() {
+            return Vec::new();
+        }
+        run.glyphs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, glyph)| {
+                let slot = self
+                    .clusters
+                    .partition_point(|(start, _, _)| *start <= glyph.start)
+                    .checked_sub(1)?;
+                let (start, text, painted) = &mut self.clusters[slot];
+                if glyph.start >= *start + text.len() || glyph.start == glyph.end {
+                    return None;
+                }
+                Some(PlatformEmoji {
+                    glyph: index,
+                    cluster: text.clone(),
+                    first: !std::mem::replace(painted, true),
+                })
+            })
+            .collect()
+    }
 }
 
 pub(crate) struct Shaped {
@@ -204,6 +264,8 @@ impl egui::cache::ComputerMut<LayoutKey<'_>, Arc<Shaped>> for TextLayout {
             buffer.shape_until_scroll(&mut engine.fonts, false);
         }
         let mut size_px = Vec2::ZERO;
+        #[cfg(target_os = "android")]
+        let mut emoji = ParagraphEmoji::default();
         let lines = buffer
             .layout_runs()
             .take(key.rows.unwrap_or(usize::MAX))
@@ -218,6 +280,8 @@ impl egui::cache::ComputerMut<LayoutKey<'_>, Arc<Shaped>> for TextLayout {
                     height: run.line_height,
                     width: run.line_w.min(width),
                     rtl: run.rtl,
+                    #[cfg(target_os = "android")]
+                    emoji: emoji.visible(&run),
                     glyphs: run
                         .glyphs
                         .iter()
@@ -253,6 +317,8 @@ impl std::hash::Hash for RasterKey<'_> {
         }
         self.layout.lines[self.row].width.to_bits().hash(hasher);
         self.layout.lines[self.row].height.to_bits().hash(hasher);
+        #[cfg(target_os = "android")]
+        self.layout.lines[self.row].emoji.hash(hasher);
         self.color.hash(hasher);
     }
 }
@@ -268,7 +334,13 @@ const PAD: i32 = 3;
 
 impl egui::cache::ComputerMut<RasterKey<'_>, egui::TextureHandle> for TextRaster {
     fn compute(&mut self, key: RasterKey<'_>) -> egui::TextureHandle {
-        let Engine { fonts, raster, .. } = &mut *key.layout.engine.lock();
+        let Engine {
+            fonts,
+            raster,
+            #[cfg(target_os = "android")]
+            emoji_bitmaps,
+            ..
+        } = &mut *key.layout.engine.lock();
         let line = &key.layout.lines[key.row];
         let width = (line.width.ceil() as i32 + 2 * PAD).max(1) as usize;
         let height = (line.height.ceil() as i32 + 2 * PAD).max(1) as usize;
@@ -278,8 +350,10 @@ impl egui::cache::ComputerMut<RasterKey<'_>, egui::TextureHandle> for TextRaster
         if raster.image_cache.len() > 2048 {
             raster.image_cache.clear();
         }
-        for glyph in &line.glyphs {
-            raster.with_pixels(fonts, glyph.cache_key, color, |x, y, pixel| {
+        #[cfg(target_os = "android")]
+        let mut emoji = line.emoji.iter().peekable();
+        for (_index, glyph) in line.glyphs.iter().enumerate() {
+            let mut blend = |x, y, pixel: cosmic_text::Color| {
                 let x = (x + glyph.x + PAD) as usize;
                 let y = (y + glyph.y + PAD) as usize;
                 // Swash supplies coverage or a color bitmap; apply the label alpha to both.
@@ -290,7 +364,34 @@ impl egui::cache::ComputerMut<RasterKey<'_>, egui::TextureHandle> for TextRaster
                         Color32::from_rgba_unmultiplied(pixel.r(), pixel.g(), pixel.b(), alpha);
                     *dst = dst.blend(src);
                 }
-            });
+            };
+            #[cfg(target_os = "android")]
+            if let Some(entry) = emoji.next_if(|entry| entry.glyph == _index) {
+                let size = glyph.cache_key.font_size_bits;
+                let bitmap_key = (entry.cluster.clone(), size);
+                if emoji_bitmaps.len() >= 128 && !emoji_bitmaps.contains_key(&bitmap_key) {
+                    emoji_bitmaps.clear();
+                }
+                let bitmap = emoji_bitmaps.entry(bitmap_key).or_insert_with(|| {
+                    crate::android_host::rasterize_emoji(&entry.cluster, f32::from_bits(size))
+                });
+                if let Some(bitmap) = bitmap {
+                    if entry.first {
+                        for (y, row) in bitmap.pixels.chunks_exact(bitmap.width).enumerate() {
+                            for (x, pixel) in row.iter().enumerate() {
+                                let [a, r, g, b] = pixel.to_be_bytes();
+                                blend(
+                                    bitmap.left + x as i32,
+                                    bitmap.top + y as i32,
+                                    cosmic_text::Color::rgba(r, g, b, a),
+                                );
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }
+            raster.with_pixels(fonts, glyph.cache_key, color, blend);
         }
         let id = key.textures.write().alloc(
             "shaped text".into(),

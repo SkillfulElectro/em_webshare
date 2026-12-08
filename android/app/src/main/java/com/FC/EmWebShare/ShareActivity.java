@@ -5,6 +5,9 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.os.Build;
 import android.view.View;
@@ -569,6 +572,31 @@ public final class ShareActivity extends NativeActivity {
                 bottom = Math.max(bottom, cutout.getSafeInsetBottom());
             }
             safeInsetsChanged(left, top, right, bottom);
+        }
+    }
+
+    // Canvas handles the system color fonts, including COLRv1 on Android 15+.
+    // This method only draws into a private bitmap; it can run on the GL thread.
+    public int[] rasterizeEmoji(String cluster, float size) {
+        if (cluster.isEmpty() || cluster.length() > 64 || !(size > 0 && size <= 256)) return null;
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTextSize(size);
+        int pad = (int) Math.ceil(size / 4);
+        int baseline = (int) Math.ceil(-paint.ascent()) + pad;
+        int width = (int) Math.ceil(paint.measureText(cluster)) + pad * 2;
+        int height = baseline + (int) Math.ceil(paint.descent()) + pad;
+        if (width > 1024 || height > 512) return null;
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        try {
+            new Canvas(bitmap).drawText(cluster, pad, baseline, paint);
+            int[] result = new int[3 + width * height];
+            result[0] = width;
+            result[1] = -pad;
+            result[2] = -baseline;
+            bitmap.getPixels(result, 3, width, 0, 0, width, height);
+            return result;
+        } finally {
+            bitmap.recycle();
         }
     }
 
