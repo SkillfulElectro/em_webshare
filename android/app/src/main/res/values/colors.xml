@@ -1,7 +1,8 @@
 <resources>
+    <!-- The launcher icon's colours: used for the launch screen and notifications in every appearance. -->
     <color name="launcher_background">#4B3BFF</color>
-    <color name="splash_bg">#F3EFE6</color>
-    <color name="splash_a">#4B3BFF</color>
-    <color name="splash_b">#A29BFF</color>
+    <color name="splash_bg">#4B3BFF</color>
+    <color name="splash_a">#D4F44E</color>
+    <color name="splash_b">#FFFFFF</color>
     <color name="notification_accent">#4B3BFF</color>
 </resources>
