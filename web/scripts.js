@@ -806,8 +806,7 @@ function checkCertificateLink() {
     var bar = document.getElementById('tab-bar');
     if (!bar || typeof bar.querySelectorAll !== 'function') return;
     var buttons = bar.querySelectorAll('button');
-    var narrow = window.matchMedia ? window.matchMedia('(max-width: 680px)') : { matches: false };
-    var current = narrow.matches ? 'files' : 'room';
+    var current = 'files';
     function show(tab) {
         current = tab;
         document.body.setAttribute('data-tab', tab);
@@ -815,13 +814,7 @@ function checkCertificateLink() {
             button.setAttribute('aria-pressed', String(button.dataset.tab === tab));
         });
     }
-    function settle() {
-        // The Room tab only exists on wide screens, and Files/Send/Chat only on narrow ones.
-        var valid = narrow.matches ? ['files', 'send', 'chat', 'info'] : ['room', 'info'];
-        if (valid.indexOf(current) < 0) show(narrow.matches ? 'files' : 'room');
-    }
     show(current);
-    if (narrow.addEventListener) narrow.addEventListener('change', settle);
     buttons.forEach(function (button) {
         button.addEventListener('click', function () {
             show(button.dataset.tab);

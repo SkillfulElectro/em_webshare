@@ -121,31 +121,33 @@
         </div>
     </section>
     <section id="about-page" class="about-page" aria-labelledby="about-title">
-        <img class="about-logo" src="/icon.png" width="80" height="80" alt="">
-        <h2 id="about-title">About EMWebShare</h2>
-        <p>Share files and chat over a local network. If EMWebShare is useful to you, give it a star on GitHub.</p>
-        <h3>Appearance</h3>
-        <div id="appearance" class="segmented" role="group" aria-label="Appearance">
-            <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
-            <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
-            <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+        <div class="card about-card">
+            <img class="about-logo" src="/icon.png" width="68" height="68" alt="">
+            <div><h2 id="about-title">EMWebShare</h2><p>Local file sharing and chat</p></div>
         </div>
-        <div class="project-links">
-            <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare" target="_blank" rel="noopener noreferrer">Star on GitHub</a>
-            <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare#support-emwebshare" target="_blank" rel="noopener noreferrer">Donate or sponsor</a>
-            <a class="download-btn" href="/source" target="_blank" rel="noopener noreferrer">Source code</a>
-            <a class="download-btn" href="https://github.com/SkillfulElectro/em_webshare/blob/HEAD/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
-            <a class="download-btn" href="/cert.crt" id="cert-download-link" hidden>Host certificate</a>
+        <h2 class="about-heading">Project links</h2>
+        <nav class="card link-list" aria-label="Project links">
+            <a class="link-row" href="https://skillfulelectro.github.io/em_webshare/" target="_blank" rel="noopener noreferrer"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-4 4-4 14 0 18M12 3c4 4 4 14 0 18"/></svg><span>Project website</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 16 16 8M9 8h7v7"/></svg></a>
+            <a class="link-row" href="/source" target="_blank" rel="noopener noreferrer"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg><span>Source code</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 16 16 8M9 8h7v7"/></svg></a>
+            <a class="link-row" href="https://github.com/SkillfulElectro/em_webshare#support-emwebshare" target="_blank" rel="noopener noreferrer"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 20C5 15 3 11 3 8a4.5 4.5 0 0 1 9-2 4.5 4.5 0 0 1 9 2c0 3-2 7-9 12z"/></svg><span>Support the project</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 16 16 8M9 8h7v7"/></svg></a>
+            <a class="link-row" href="https://github.com/SkillfulElectro/em_webshare/blob/HEAD/LICENSE" target="_blank" rel="noopener noreferrer"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg><span>License</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 16 16 8M9 8h7v7"/></svg></a>
+            <a class="link-row" id="cert-download-link" href="/cert.crt" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg><span>Host certificate</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 16 16 8M9 8h7v7"/></svg></a>
+        </nav>
+        <h2 class="about-heading">Appearance</h2>
+        <div class="card about-appearance">
+            <div id="appearance" class="segmented" role="group" aria-label="Appearance">
+                <button type="button" data-theme-choice="system" aria-pressed="true">System</button>
+                <button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+                <button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+            </div>
         </div>
     </section>
         </main>
     </div>
     <nav id="tab-bar" aria-label="Room sections">
-        <button type="button" class="wide-only" data-tab="room" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Room</span></button>
-        <button type="button" class="narrow-only" data-tab="files" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Files</span></button>
-        <button type="button" class="narrow-only" data-tab="send" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V4M7 8l5-4.5L17 8M5 20h14"/></svg><span>Send</span></button>
-        <button type="button" class="narrow-only" data-tab="chat" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg><span>Chat</span></button>
-        <button type="button" data-tab="info" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1" fill="currentColor" stroke="none"/></svg><span>Info</span></button>
+        <button type="button" data-tab="files" aria-label="Files" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Files</span></button>
+        <button type="button" data-tab="chat" aria-label="Chat" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg><span>Chat</span></button>
+        <button type="button" data-tab="info" aria-label="About" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1" fill="currentColor" stroke="none"/></svg><span>About</span></button>
     </nav>
     <div id="notification-container" role="status"></div>
 

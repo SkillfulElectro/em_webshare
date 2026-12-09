@@ -237,15 +237,29 @@ input:not([type=file]), textarea {
 }
 
 .about-page { display: none; max-width: 40rem; margin: 0 auto; padding-top: 1rem; }
-.about-page .about-logo { display: block; margin-bottom: 1rem; }
-.about-page h3 { margin: 1.5rem 0 .6rem; font-size: 1rem; color: var(--muted); font-weight: 650; }
-.about-page .project-links { margin-top: 1.5rem; }
-.segmented { display: flex; gap: .25rem; padding: .25rem; border-radius: 999px; background: var(--raised); }
+.about-page > * + * { margin-top: 1rem; }
+.about-page .about-heading { margin-top: 1.5rem; font-size: 1.5rem; font-weight: 750; }
+.about-card { display: flex; align-items: center; gap: 1rem; }
+.about-card h2 { font-size: 1.75rem; font-weight: 750; }
+.about-card p { margin-top: .25rem; color: var(--muted); }
+.about-page .about-logo { border-radius: 16px; }
+.link-list { display: grid; padding-block: .25rem; }
+.link-row { display: flex; align-items: center; gap: .9rem; padding: .85rem 0; color: var(--ink); text-decoration: none; font-size: 1.1rem; }
+.link-row[hidden] { display: none; }
+.link-row + .link-row { border-top: 1px solid var(--line); }
+.link-row span { flex: 1 1 auto; min-width: 0; }
+.link-row .icon { flex: none; width: 24px; height: 24px; color: var(--primary); stroke-width: 1.7; }
+.link-row .icon:last-child { width: 20px; height: 20px; color: var(--muted); }
+.link-row:hover span { text-decoration: underline; }
+.about-appearance { padding: .6rem; }
+.segmented { display: flex; gap: .25rem; padding: .25rem; border-radius: 999px; background: var(--raised); border: 1px solid var(--line); }
 .segmented button { flex: 1 1 0; border: 0; border-radius: 999px; background: transparent; box-shadow: none; color: var(--muted); }
 .segmented button[aria-pressed=true] { background: var(--primary); color: var(--on-primary); }
 body[data-tab=info] .about-page { display: block; }
 body[data-tab=info] :is(.combined-layout, #chat-panel) { display: none; }
-body:is([data-tab=info], [data-tab=send], [data-tab=chat]) :is(.room-header, .sponsor-card, #sponsor-status) { display: none; }
+body[data-tab=files] #chat-panel, body[data-tab=chat] .combined-layout { display: none; }
+body:is([data-tab=info], [data-tab=chat]) :is(.room-header, .sponsor-card, #sponsor-status) { display: none; }
+body[data-tab=chat] #chat-panel { margin-top: 0; height: calc(100dvh - max(8px, env(safe-area-inset-top)) - 112px - env(safe-area-inset-bottom)); min-height: 0; }
 
 .container { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
 #tab-bar {
@@ -256,19 +270,20 @@ body:is([data-tab=info], [data-tab=send], [data-tab=chat]) :is(.room-header, .sp
     box-shadow: 0 8px 24px rgb(0 0 0 / .32);
 }
 #tab-bar button {
-    flex: 1 1 0; flex-direction: column; gap: 2px; min-height: 56px; padding: 6px 2px;
-    border: 0; border-radius: 28px; background: transparent; color: var(--nav-ink); font-size: .7rem;
+    flex: 1 1 0; flex-direction: row; gap: 8px; min-height: 56px; padding: 6px 4px;
+    border: 0; border-radius: 28px; background: transparent; color: var(--nav-ink); font-size: .95rem; font-weight: 700;
+    transition: flex-grow .2s ease, background-color .13s ease;
 }
+#tab-bar button span { display: none; }
+#tab-bar button[aria-pressed=true] { flex-grow: 2.4; }
+#tab-bar button[aria-pressed=true] span { display: inline; }
 #tab-bar button .icon { width: 22px; height: 22px; }
 #tab-bar button:not(:disabled):hover { background: var(--nav-hover); }
 #tab-bar button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 #notification-container { bottom: calc(96px + env(safe-area-inset-bottom)); }
-@media (min-width: 681px) { .narrow-only { display: none !important; } #tab-bar { width: 260px; } #chat-panel { padding: 1.5rem; } #chat-inner { max-width: 64rem; margin-inline: auto; } }
+@media (min-width: 681px) { #tab-bar { width: 260px; } #chat-panel { padding: 1.5rem; } #chat-inner { max-width: 64rem; margin-inline: auto; } }
 @media (max-width: 680px) {
-    .wide-only { display: none !important; }
-    body[data-tab=files] :is(#send, #chat-panel),
-    body[data-tab=send] :is(#receive, #chat-panel),
-    body[data-tab=chat] :is(#receive, #send) { display: none; }
-    body[data-tab=chat] #chat-panel { margin-top: 0; height: calc(100dvh - max(8px, env(safe-area-inset-top)) - 112px - env(safe-area-inset-bottom)); min-height: 0; }
     .chat-msg { max-width: 88%; }
+    #send { order: -1; }
+}
 }
