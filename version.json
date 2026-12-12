@@ -1,5 +1,5 @@
 {
   "release": "1.0.9",
   "prerelease": null,
-  "release_notes": "- Fix Linux file and folder selection, Save As, and certificate-export dialogs by providing the runtime required by the desktop portal backend.\n- Improve LAN discovery with per-interface directed broadcasts, shared listeners, receive retries, and clearer startup errors. LAN advertising can be disabled before hosting and its setting is remembered.\n- Add configurable Temporary storage with Choose… and Reset controls. Folder changes apply immediately; Android requests storage access and supports local device and SD-card folders.\n- Save chat messages with timestamps and senders to chat.txt in the selected temporary-storage session folder before accepting or broadcasting them. Preserve the complete log when changing storage, including resetting to the app default.\n- Improve responsive browser chat and compact navigation while retaining the existing tab design. Chat logs remain temporary: starting a new room clears the current log and closing the app removes temporary storage."
+  "release_notes": "/tmp/opencode/emws-1.0.9-refresh-notes.txt"
 }
