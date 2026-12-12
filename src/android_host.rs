@@ -23,6 +23,39 @@ static NOTICES: Mutex<Option<Sender<String>>> = parking_lot::const_mutex(None);
 static VM: OnceLock<JavaVM> = OnceLock::new();
 /// A global reference to the live Activity, handed over by Java on start.
 static ACTIVITY: Mutex<Option<GlobalRef>> = parking_lot::const_mutex(None);
+static STORAGE_PICKER: Mutex<Option<Sender<std::path::PathBuf>>> = parking_lot::const_mutex(None);
+
+pub(crate) fn pick_storage(sender: Sender<std::path::PathBuf>) -> Result<()> {
+    let mut pending = STORAGE_PICKER.lock();
+    anyhow::ensure!(pending.is_none(), "A storage picker is already open");
+    *pending = Some(sender);
+    drop(pending);
+    let result = with_activity(|env, activity| {
+        env.call_method(activity, "pickStorage", "()V", &[])?;
+        Ok(())
+    });
+    if result.is_err() {
+        STORAGE_PICKER.lock().take();
+    }
+    result
+}
+
+#[no_mangle]
+extern "system" fn Java_com_FC_EmWebShare_ShareActivity_storageResult(
+    mut env: JNIEnv,
+    _: jni::objects::JClass,
+    path: JString,
+) {
+    if let Some(sender) = STORAGE_PICKER.lock().take() {
+        if let Ok(path) = env.get_string(&path) {
+            let path = String::from(path);
+            if !path.is_empty() {
+                let _ = sender.send(path.into());
+            }
+        }
+    }
+    repaint();
+}
 static KEYBOARD: Mutex<Keyboard> = parking_lot::const_mutex(Keyboard {
     field: None,
     activation: 0,

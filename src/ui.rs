@@ -471,40 +471,40 @@ impl Dashboard {
         .on_hover_text("Send UDP discovery beacons while sharing. When off, people can still join by address.")
         .changed();
         signal::disclosure(ui, "Temporary storage", None, 30., 10., false, |ui| {
-            ui.weak("Shared files, incoming uploads, and chat.txt are kept here until the app closes. Starting a new room clears the chat log. Use Save as for a permanent file copy.");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.settings.storage_folder)
-                    .hint_text("Default · app session folder")
-                    .desired_width(ui.available_width()),
-            );
+            if !self.storage_applied.is_empty() {
+                ui.label(&self.storage_applied);
+            }
             ui.horizontal_wrapped(|ui| {
-                #[cfg(not(target_os = "android"))]
                 if ui
-                    .add_enabled(
-                        self.storage_pending.is_none(),
-                        egui::Button::new("Choose folder…"),
-                    )
+                    .add_enabled(self.storage_pending.is_none(), egui::Button::new("Choose…"))
                     .clicked()
                 {
                     let (tx, rx) = mpsc::channel();
                     self.storage_pending = Some(rx);
-                    let ctx = ui.ctx().clone();
-                    documents::spawn_dialog(move || {
-                        if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                            let _ = tx.send(path);
-                        }
-                        ctx.request_repaint();
-                    });
+                    #[cfg(target_os = "android")]
+                    if let Err(error) = crate::android_host::pick_storage(tx) {
+                        self.storage_pending = None;
+                        self.notice = format!("Could not choose temporary storage: {error:#}");
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let ctx = ui.ctx().clone();
+                        documents::spawn_dialog(move || {
+                            if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                                let _ = tx.send(path);
+                            }
+                            ctx.request_repaint();
+                        });
+                    }
                 }
-                if ui.button("Use default").clicked() {
+                if ui
+                    .add_enabled(self.storage_pending.is_none(), egui::Button::new("Reset"))
+                    .clicked()
+                {
                     self.settings.storage_folder.clear();
-                }
-                if ui.button("Apply").clicked() {
                     self.apply_storage();
                 }
             });
-            #[cfg(target_os = "android")]
-            ui.weak("Enter an app-writable filesystem path. Android document-provider folders are not filesystem paths.");
         });
         if self.settings.https {
             if wide {
@@ -683,6 +683,7 @@ impl Dashboard {
                 true
             }
             Err(e) => {
+                self.settings.storage_folder = self.storage_applied.clone();
                 self.notice = format!("Could not use temporary storage folder: {e:#}");
                 false
             }

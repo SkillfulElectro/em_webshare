@@ -619,17 +619,26 @@ fn chat_log_saves_full_history_moves_with_storage_and_resets() -> anyhow::Result
     assert!(std::fs::read_to_string(&current_log)?.contains("#502 Host: after move\n"));
     assert_eq!(std::fs::read_to_string(&original_log)?, full_log);
 
+    // Resetting the storage choice uses the same switch back to app storage.
+    let moved_log = std::fs::read_to_string(&current_log)?;
+    room.set_storage(parent.path())?;
+    let default_log = room.dir.read().path().join("chat.txt");
+    assert!(default_log.starts_with(parent.path()));
+    assert_eq!(std::fs::read_to_string(&default_log)?, moved_log);
+    assert!(room.staging()?.path().starts_with(parent.path()));
+
     room.reset()?;
-    assert_eq!(std::fs::read_to_string(&current_log)?, "");
+    assert_eq!(std::fs::read_to_string(&default_log)?, "");
     assert!(room.history(0).1.is_empty());
     room.post(Draft {
         username: String::new(),
         message: "new session".into(),
     })?;
-    assert!(std::fs::read_to_string(&current_log)?.contains("#1 Guest: new session\n"));
+    assert!(std::fs::read_to_string(&default_log)?.contains("#1 Guest: new session\n"));
     drop(room);
     assert!(!original_log.exists());
     assert!(!current_log.exists());
+    assert!(!default_log.exists());
     Ok(())
 }
 

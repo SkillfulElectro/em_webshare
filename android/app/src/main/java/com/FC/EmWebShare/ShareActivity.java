@@ -49,6 +49,7 @@ public final class ShareActivity extends NativeActivity {
     private static native void setActivity(ShareActivity activity);
     private static native void documentResult(int descriptor, String name);
     private static native void documentsFinished();
+    private static native void storageResult(String path);
     private static native void safeInsetsChanged(int left, int top, int right, int bottom);
     private static native void animationsChanged(boolean enabled);
     private static native void nightModeChanged(boolean night);
@@ -56,6 +57,7 @@ public final class ShareActivity extends NativeActivity {
     private static native void keyboardEdit(long activation, int action, String text, int before, int after);
     private static native void imeHiddenBySystem();
     private static final int FILES = 41, FOLDER = 42, SAVE = 43;
+    private static final int STORAGE_ACCESS = 45, STORAGE_TREE = 46, STORAGE_PERMISSION = 47;
     private static final int INSERT_TEXT = 0, START_COMPOSITION = 1, UPDATE_COMPOSITION = 2,
             COMMIT_COMPOSITION = 3, DELETE_TEXT = 5, SELECT_ALL = 6, COPY_TEXT = 7,
             CUT_TEXT = 8, ENTER = 9, PASTE_TEXT = 10,
@@ -671,6 +673,83 @@ public final class ShareActivity extends NativeActivity {
     // NativeActivity has no AndroidX, so the Activity Result callbacks are the
     // only way to receive a document picker result.
     @SuppressWarnings("deprecation")
+    public void pickStorage() {
+        runOnUiThread(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager()) {
+                    Intent access = new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + getPackageName()));
+                    try { startActivityForResult(access, STORAGE_ACCESS); }
+                    catch (android.content.ActivityNotFoundException unavailable) {
+                        startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), STORAGE_ACCESS);
+                    }
+                } else if (Build.VERSION.SDK_INT < 30
+                        && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                            android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, STORAGE_PERMISSION);
+                } else openStorageTree();
+            } catch (RuntimeException error) { storageFailed(error); }
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void openStorageTree() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        startActivityForResult(intent, STORAGE_TREE);
+    }
+
+    private void storageFailed(Exception error) {
+        reportNotice("Could not choose temporary storage: " + error.getMessage());
+        storageResult("");
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(request, permissions, grants);
+        if (request != STORAGE_PERMISSION) return;
+        if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            reportNotice("Storage permission was not granted");
+            storageResult("");
+            return;
+        }
+        try { openStorageTree(); } catch (RuntimeException error) { storageFailed(error); }
+    }
+
+    private java.io.File storagePath(Uri tree) throws IOException {
+        if (!"com.android.externalstorage.documents".equals(tree.getAuthority())) {
+            throw new IOException("Choose a local device or SD-card folder, not a cloud/provider folder");
+        }
+        String[] parts = DocumentsContract.getTreeDocumentId(tree).split(":", 2);
+        java.io.File root = null;
+        if ("primary".equalsIgnoreCase(parts[0])) {
+            root = android.os.Environment.getExternalStorageDirectory();
+        } else if (Build.VERSION.SDK_INT >= 30) {
+            android.os.storage.StorageManager manager = getSystemService(android.os.storage.StorageManager.class);
+            for (android.os.storage.StorageVolume volume : manager.getStorageVolumes()) {
+                if (parts[0].equalsIgnoreCase(volume.getUuid())) root = volume.getDirectory();
+            }
+        } else {
+            for (java.io.File directory : getExternalFilesDirs(null)) {
+                if (directory == null) continue;
+                java.io.File volume = directory;
+                for (int i = 0; i < 4 && volume != null; i++) volume = volume.getParentFile();
+                if (volume != null && parts[0].equalsIgnoreCase(volume.getName())) root = volume;
+            }
+        }
+        if (root == null) throw new IOException("The selected storage volume is unavailable");
+        root = root.getCanonicalFile();
+        java.io.File folder = new java.io.File(root, parts.length == 2 ? parts[1] : "").getCanonicalFile();
+        if (!folder.equals(root) && !folder.getPath().startsWith(root.getPath() + java.io.File.separator)) {
+            throw new IOException("Invalid storage folder");
+        }
+        if (!folder.isDirectory()) throw new IOException("The selected folder is unavailable");
+        return folder;
+    }
+
+    @SuppressWarnings("deprecation")
     public void pickDocument(int kind, String name) {
         runOnUiThread(() -> {
             int request = FILES + kind;
@@ -691,6 +770,28 @@ public final class ShareActivity extends NativeActivity {
     @SuppressWarnings("deprecation")
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == STORAGE_ACCESS) {
+            if (Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()) {
+                try { openStorageTree(); } catch (RuntimeException error) { storageFailed(error); }
+            } else {
+                reportNotice("All files access was not granted; temporary storage was not changed");
+                storageResult("");
+            }
+            return;
+        }
+        if (request == STORAGE_TREE) {
+            if (result != RESULT_OK || data == null || data.getData() == null) { storageResult(""); return; }
+            new Thread(() -> {
+                try {
+                    Uri tree = data.getData();
+                    java.io.File folder = storagePath(tree);
+                    int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    getContentResolver().takePersistableUriPermission(tree, flags);
+                    storageResult(folder.getPath());
+                } catch (IOException | RuntimeException error) { storageFailed(error); }
+            }, "storage-picker").start();
+            return;
+        }
         if (request < FILES || request > SAVE) return;
         if (result != RESULT_OK || data == null) { documentsFinished(); return; }
         new Thread(() -> {
