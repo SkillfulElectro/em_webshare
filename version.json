@@ -1,5 +1,5 @@
 {
   "release": "1.0.9",
   "prerelease": null,
-  "release_notes": "/tmp/opencode/emws-1.0.9-refresh-notes.txt"
+  "release_notes": "- Fix Linux file/folder selection, Save As, and certificate-export dialogs.\n- Improve LAN discovery and remember the LAN advertising setting.\n- Add a folder icon and clearer Temporary storage location card with Default or the selected folder name and the current path. Choose… applies immediately; Reset restores app storage. Android requests storage access for local device and SD-card folders.\n- Save chat to chat.txt before accepting or broadcasting messages and preserve the complete log when changing storage.\n- Clean up previous private session folders when starting a new room; active transfers and Save As operations keep their folders only until they finish. Never delete the selected parent or unrelated files.\n- Improve responsive browser chat while retaining the current navigation."
 }
