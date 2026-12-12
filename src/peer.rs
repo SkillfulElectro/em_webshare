@@ -321,7 +321,7 @@ impl Peer {
     }
     pub async fn upload(
         &self,
-        (source, size): (std::sync::Arc<tempfile::NamedTempFile>, u64),
+        (source, size): (std::sync::Arc<crate::share::TemporaryFile>, u64),
         name: &str,
     ) -> Result<()> {
         if let Some(quic) = &self.quic {
@@ -367,7 +367,7 @@ impl Peer {
             .send()
             .await?
             .error_for_status()?;
-        let file = room.staging()?;
+        let file = room.staging_for(generation)?;
         let mut dest = tokio::io::BufWriter::with_capacity(
             transfer_buffer(response.content_length()),
             tokio::fs::File::from_std(file.reopen()?),
@@ -454,7 +454,7 @@ impl Peer {
             .get(header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<u64>().ok());
-        let file = room.staging()?;
+        let file = room.staging_for(generation)?;
         let mut dest = tokio::io::BufWriter::with_capacity(
             transfer_buffer(size),
             tokio::fs::File::from_std(file.reopen()?),

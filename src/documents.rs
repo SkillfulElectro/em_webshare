@@ -48,12 +48,12 @@ pub struct Documents {
 pub enum Selection {
     Files,
     Folder,
-    Save(String, Arc<tempfile::NamedTempFile>),
+    Save(String, Arc<crate::share::TemporaryFile>),
 }
 
 impl Documents {
     fn import(&self, generation: u64, name: String, mut source: File) -> anyhow::Result<()> {
-        let mut file = self.room.staging()?;
+        let mut file = self.room.staging_for(generation)?;
         io::copy(&mut source, file.as_file_mut())?;
         self.room.publish_for(generation, &name, file)
     }

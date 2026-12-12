@@ -142,9 +142,13 @@ async fn store_upload<E>(
         name.to_owned(),
         size.unwrap_or_default(),
     );
-    let file = room
-        .staging()
-        .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
+    let file = room.staging_for(generation.0).map_err(|error| {
+        if error.is::<SessionChanged>() {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::INSUFFICIENT_STORAGE
+        }
+    })?;
     let mut output = tokio::io::BufWriter::with_capacity(
         transfer_buffer(size),
         tokio::fs::File::from_std(
@@ -225,7 +229,17 @@ async fn serve_download(
         .parse()
         .map_err(|_| StatusCode::BAD_REQUEST)?,
     );
-    Ok(res)
+    // The response may outlive a reset. Keep its directory leased
+    // until the body is consumed or the client disconnects (also on Windows).
+    Ok(res.map(|body| {
+        Body::from_stream(async_stream::stream! {
+            let _file = file;
+            let mut chunks = body.into_data_stream();
+            while let Some(chunk) = chunks.next().await {
+                yield chunk;
+            }
+        })
+    }))
 }
 
 async fn events(State(api): State<Api>) -> impl IntoResponse {
@@ -557,12 +571,24 @@ async fn uploads_cannot_finish_in_the_next_room() -> anyhow::Result<()> {
             .oneshot(request(Body::from_stream(data))?),
     );
     tokio::time::timeout(Duration::from_secs(5), wait_started).await??;
+    let old_dirs = std::fs::read_dir(dir.path())?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    assert_eq!(old_dirs.len(), 1);
     room.reset()?;
+    assert!(
+        old_dirs[0].exists(),
+        "the active upload still leases its folder"
+    );
 
     let fresh = router().oneshot(request(Body::from("new123"))?).await?;
     assert_eq!(fresh.status(), StatusCode::CREATED);
     resume.send(()).expect("old upload is waiting for its body");
     assert_eq!(upload.await??.status(), StatusCode::CONFLICT);
+    assert!(
+        !old_dirs[0].exists(),
+        "the rejected upload releases its folder"
+    );
     let old_chat = old_router
         .oneshot(
             Request::post("/api/chat")
@@ -577,6 +603,81 @@ async fn uploads_cannot_finish_in_the_next_room() -> anyhow::Result<()> {
         std::fs::read(room.file("report.txt").unwrap().path())?,
         b"new123"
     );
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn download_body_keeps_its_directory_alive_across_reset() -> anyhow::Result<()> {
+    use std::io::Write;
+    let parent = tempfile::tempdir()?;
+    let room = Room::new(parent.path())?;
+    let mut file = room.staging()?;
+    file.write_all(b"download survives cleanup")?;
+    let dir = file.path().parent().unwrap().to_owned();
+    room.publish("download.txt", file)?;
+    let response = serve_download(
+        &room,
+        "download.txt",
+        Request::get("/").body(Body::empty())?,
+        8,
+    )
+    .await
+    .map_err(|status| anyhow::anyhow!("Download failed: {status}"))?;
+    room.reset()?;
+    assert!(dir.exists());
+    let body = axum::body::to_bytes(response.into_body(), 1024).await?;
+    assert_eq!(body.as_ref(), b"download survives cleanup");
+    assert!(!dir.exists());
+    assert!(std::fs::read_dir(parent.path())?.next().is_none());
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn restarting_host_removes_all_previous_private_storage_folders() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let selected = tempfile::tempdir()?;
+    let room = Room::new(parent.path())?;
+    room.publish("original.txt", room.staging()?)?;
+    let original_dir = room.storage_path();
+    room.set_storage(selected.path())?;
+    room.publish("moved.txt", room.staging()?)?;
+    room.post(Draft {
+        username: "Host".into(),
+        message: "previous session".into(),
+    })?;
+    let selected_dir = room.storage_path();
+
+    let (running, task) = start(
+        room.clone(),
+        parent.path().into(),
+        0,
+        false,
+        String::new(),
+        Protocol::Auto,
+        false,
+    )
+    .await?;
+    assert!(room.list().is_empty());
+    assert!(room.history(0).1.is_empty());
+    assert!(!original_dir.exists());
+    assert!(!selected_dir.exists());
+    assert_eq!(room.storage_path(), selected.path());
+    assert!(std::fs::read_dir(selected.path())?.next().is_none());
+
+    room.publish("current.txt", room.staging()?)?;
+    let current_dir = room.storage_path();
+    running.shutdown();
+    task.await??;
+    assert!(
+        room.file("current.txt").is_some(),
+        "stop preserves the room"
+    );
+    assert!(current_dir.exists());
+    drop(running);
+    drop(room);
+    assert!(!current_dir.exists());
     Ok(())
 }
 

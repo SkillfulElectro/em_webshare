@@ -470,42 +470,74 @@ impl Dashboard {
         )
         .on_hover_text("Send UDP discovery beacons while sharing. When off, people can still join by address.")
         .changed();
-        signal::disclosure(ui, "Temporary storage", None, 30., 10., false, |ui| {
-            if !self.storage_applied.is_empty() {
-                ui.label(&self.storage_applied);
-            }
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(self.storage_pending.is_none(), egui::Button::new("Choose…"))
-                    .clicked()
-                {
-                    let (tx, rx) = mpsc::channel();
-                    self.storage_pending = Some(rx);
-                    #[cfg(target_os = "android")]
-                    if let Err(error) = crate::android_host::pick_storage(tx) {
-                        self.storage_pending = None;
-                        self.notice = format!("Could not choose temporary storage: {error:#}");
-                    }
-                    #[cfg(not(target_os = "android"))]
+        signal::disclosure(
+            ui,
+            "Temporary storage",
+            Some(Glyph::Folder),
+            30.,
+            10.,
+            false,
+            |ui| {
+                let title = if self.storage_applied.is_empty() {
+                    "Default".to_owned()
+                } else {
+                    std::path::Path::new(&self.storage_applied)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| self.storage_applied.clone())
+                };
+                let path = self.docs.room.storage_path();
+                let path = path.to_string_lossy();
+                egui::Frame::new()
+                    .fill(widgets::RAISED())
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .corner_radius(10)
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.add(egui::Label::new(RichText::new(&title).strong()).truncate())
+                            .on_hover_text(&title);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(path.as_ref()).small().color(widgets::MUTED()),
+                            )
+                            .wrap(),
+                        )
+                        .on_hover_text(path.as_ref());
+                    });
+                ui.add_space(4.);
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(self.storage_pending.is_none(), egui::Button::new("Choose…"))
+                        .clicked()
                     {
-                        let ctx = ui.ctx().clone();
-                        documents::spawn_dialog(move || {
-                            if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                                let _ = tx.send(path);
-                            }
-                            ctx.request_repaint();
-                        });
+                        let (tx, rx) = mpsc::channel();
+                        self.storage_pending = Some(rx);
+                        #[cfg(target_os = "android")]
+                        if let Err(error) = crate::android_host::pick_storage(tx) {
+                            self.storage_pending = None;
+                            self.notice = format!("Could not choose temporary storage: {error:#}");
+                        }
+                        #[cfg(not(target_os = "android"))]
+                        {
+                            let ctx = ui.ctx().clone();
+                            documents::spawn_dialog(move || {
+                                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                                    let _ = tx.send(path);
+                                }
+                                ctx.request_repaint();
+                            });
+                        }
                     }
-                }
-                if ui
-                    .add_enabled(self.storage_pending.is_none(), egui::Button::new("Reset"))
-                    .clicked()
-                {
-                    self.settings.storage_folder.clear();
-                    self.apply_storage();
-                }
-            });
-        });
+                    if ui
+                        .add_enabled(self.storage_pending.is_none(), egui::Button::new("Reset"))
+                        .clicked()
+                    {
+                        self.settings.storage_folder.clear();
+                        self.apply_storage();
+                    }
+                });
+            },
+        );
         if self.settings.https {
             if wide {
                 signal::rule(ui);

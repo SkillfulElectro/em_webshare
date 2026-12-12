@@ -3,12 +3,33 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},
     io::Write,
-    sync::{Arc, OnceLock},
+    sync::{Arc, OnceLock, Weak},
 };
 use tempfile::{NamedTempFile, TempDir};
 use tokio::sync::{broadcast, watch};
 
 pub type Shared = Arc<Room>;
+
+/// Keep a private directory alive until the last transfer or save releases its
+/// file. The file is dropped first, before TempDir removes the directory.
+pub struct TemporaryFile {
+    file: NamedTempFile,
+    _dir: Arc<TempDir>,
+}
+
+impl std::ops::Deref for TemporaryFile {
+    type Target = NamedTempFile;
+
+    fn deref(&self) -> &Self::Target {
+        &self.file
+    }
+}
+
+impl std::ops::DerefMut for TemporaryFile {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.file
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct SessionChanged;
@@ -257,8 +278,7 @@ pub struct History {
 }
 
 pub struct Room {
-    dir: RwLock<TempDir>,
-    retired_dirs: parking_lot::Mutex<Vec<TempDir>>,
+    storage: RwLock<Storage>,
     private_root: RwLock<Option<std::path::PathBuf>>,
     files: RwLock<Catalog>,
     chat: RwLock<(u64, VecDeque<Arc<Message>>)>,
@@ -266,21 +286,67 @@ pub struct Room {
     pub events: broadcast::Sender<(&'static str, Arc<str>)>,
 }
 
+struct Storage {
+    parent: std::path::PathBuf,
+    dir: Option<Arc<TempDir>>,
+    retired: Vec<Weak<TempDir>>,
+}
+
+impl Storage {
+    fn create(parent: &std::path::Path) -> std::io::Result<Arc<TempDir>> {
+        let dir = tempfile::Builder::new()
+            .prefix("emwebshare-")
+            .tempdir_in(parent)?;
+        std::fs::File::create(dir.path().join("chat.txt"))?.sync_data()?;
+        Ok(Arc::new(dir))
+    }
+
+    fn directory(&mut self) -> std::io::Result<Arc<TempDir>> {
+        if let Some(dir) = &self.dir {
+            return Ok(dir.clone());
+        }
+        let dir = Self::create(&self.parent)?;
+        self.dir = Some(dir.clone());
+        Ok(dir)
+    }
+
+    fn retire(&mut self) -> Option<Arc<TempDir>> {
+        self.retired.retain(|dir| dir.strong_count() != 0);
+        let previous = self.dir.take();
+        if let Some(dir) = &previous {
+            self.retired.push(Arc::downgrade(dir));
+        }
+        previous
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        // A pending save can outlive Room itself. Remove the log and release
+        // the catalog now, leaving only that save's file/directory lease.
+        let _ = self.reset();
+    }
+}
+
 #[derive(Default)]
 struct Catalog {
     generation: u64,
-    entries: BTreeMap<String, (Entry, Arc<NamedTempFile>)>,
+    entries: BTreeMap<String, (Entry, Arc<TemporaryFile>)>,
     snapshot: OnceLock<Arc<[Entry]>>,
 }
 
 impl Room {
     #[cfg(not(target_os = "android"))]
     pub(crate) fn is_private_path(&self, path: &std::path::Path) -> bool {
-        path.starts_with(self.dir.read().path())
-            || self
-                .retired_dirs
-                .lock()
+        let storage = self.storage.read();
+        storage
+            .dir
+            .as_ref()
+            .is_some_and(|dir| path.starts_with(dir.path()))
+            || storage
+                .retired
                 .iter()
+                .filter_map(Weak::upgrade)
                 .any(|dir| path.starts_with(dir.path()))
             || self
                 .private_root
@@ -291,11 +357,12 @@ impl Room {
 
     pub fn new(parent: &std::path::Path) -> anyhow::Result<Shared> {
         std::fs::create_dir_all(parent)?;
-        let dir = tempfile::tempdir_in(parent)?;
-        std::fs::File::create(dir.path().join("chat.txt"))?.sync_data()?;
         Ok(Arc::new(Self {
-            dir: RwLock::new(dir),
-            retired_dirs: Default::default(),
+            storage: RwLock::new(Storage {
+                parent: parent.to_owned(),
+                dir: None,
+                retired: Vec::new(),
+            }),
             private_root: Default::default(),
             files: Default::default(),
             chat: Default::default(),
@@ -313,38 +380,60 @@ impl Room {
     /// log too, including messages no longer in the recent-history cache.
     pub(crate) fn set_storage(&self, parent: &std::path::Path) -> anyhow::Result<()> {
         anyhow::ensure!(parent.is_absolute(), "Choose an absolute filesystem path");
-        std::fs::create_dir_all(parent)?;
-        let next = tempfile::tempdir_in(parent)?;
-        let probe = NamedTempFile::new_in(next.path())?;
-        drop(probe);
         // Posts and resets take the chat lock before the directory lock too.
         // This keeps the log copy and directory switch atomic with chat writes.
         let _chat = self.chat.write();
-        let mut dir = self.dir.write();
+        let mut storage = self.storage.write();
+        anyhow::ensure!(
+            !storage
+                .dir
+                .as_ref()
+                .is_some_and(|dir| parent.starts_with(dir.path()))
+                && !storage
+                    .retired
+                    .iter()
+                    .filter_map(Weak::upgrade)
+                    .any(|dir| parent.starts_with(dir.path())),
+            "Choose a folder outside the app's private temporary subfolders"
+        );
+        std::fs::create_dir_all(parent)?;
+        let next = Storage::create(parent)?;
+        let probe = NamedTempFile::new_in(next.path())?;
+        drop(probe);
         let log = next.path().join("chat.txt");
-        std::fs::copy(dir.path().join("chat.txt"), &log)?;
+        if let Some(dir) = &storage.dir {
+            std::fs::copy(dir.path().join("chat.txt"), &log)?;
+        }
         std::fs::OpenOptions::new()
             .write(true)
             .open(log)?
             .sync_data()?;
-        let previous = std::mem::replace(&mut *dir, next);
-        self.retired_dirs.lock().push(previous);
+        let previous = storage.retire();
+        storage.parent = parent.to_owned();
+        // Merely choosing storage must not leave an empty temporary folder.
+        if previous.is_some() {
+            storage.dir = Some(next.clone());
+        }
+        drop(storage);
+        if let Some(dir) = &previous {
+            // The current directory now owns the complete log. Files and
+            // transfers may still lease the old directory, but not its log.
+            let _ = std::fs::remove_file(dir.path().join("chat.txt"));
+        }
+        drop(previous);
         Ok(())
     }
 
     /// Empties the shared files and chat. Starting a new share begins a fresh
     /// session, so the previous session's files and messages do not carry over.
+    /// Retire its private directory rather than leaving an empty chat.txt behind;
+    /// files held by transfers or Save as keep it alive only until they finish.
     pub fn reset(&self) -> anyhow::Result<()> {
         // Keep catalog and chat mutations ordered with the reset event.
         // Drop the old files outside the locks: unlinking can take time.
         let mut files = self.files.write();
         let mut chat = self.chat.write();
-        // Do not announce a fresh session if its on-disk log cannot be reset.
-        std::fs::OpenOptions::new()
-            .write(true)
-            .truncate(true)
-            .open(self.dir.read().path().join("chat.txt"))?
-            .sync_data()?;
+        let previous_dir = self.storage.write().retire();
         files.generation += 1;
         let previous_files = std::mem::take(&mut files.entries);
         files.snapshot.take();
@@ -355,7 +444,11 @@ impl Room {
         let _ = self.events.send(("file_added", "{}".into()));
         drop(chat);
         drop(files);
+        if let Some(dir) = &previous_dir {
+            let _ = std::fs::remove_file(dir.path().join("chat.txt"));
+        }
         drop(previous_files);
+        drop(previous_dir);
         self.changes.send_replace(());
         Ok(())
     }
@@ -364,8 +457,30 @@ impl Room {
         self.changes.subscribe()
     }
 
-    pub fn staging(&self) -> std::io::Result<NamedTempFile> {
-        NamedTempFile::new_in(self.dir.read().path())
+    /// The active private staging folder, or the selected parent while idle.
+    /// No private folder or chat.txt is allocated until the next file or post.
+    pub(crate) fn storage_path(&self) -> std::path::PathBuf {
+        let storage = self.storage.read();
+        storage
+            .dir
+            .as_ref()
+            .map_or_else(|| storage.parent.clone(), |dir| dir.path().to_owned())
+    }
+
+    pub fn staging(&self) -> std::io::Result<TemporaryFile> {
+        let dir = self.storage.write().directory()?;
+        Ok(TemporaryFile {
+            file: NamedTempFile::new_in(dir.path())?,
+            _dir: dir,
+        })
+    }
+
+    pub(crate) fn staging_for(&self, generation: u64) -> anyhow::Result<TemporaryFile> {
+        let files = self.files.read();
+        if files.generation != generation {
+            return Err(SessionChanged.into());
+        }
+        Ok(self.staging()?)
     }
 
     pub(crate) fn filename(name: &str) -> anyhow::Result<&str> {
@@ -378,7 +493,7 @@ impl Room {
     }
 
     #[cfg(test)]
-    pub fn publish(&self, name: &str, file: NamedTempFile) -> anyhow::Result<()> {
+    pub fn publish(&self, name: &str, file: TemporaryFile) -> anyhow::Result<()> {
         self.publish_for(self.generation(), name, file)
     }
 
@@ -390,7 +505,7 @@ impl Room {
         &self,
         generation: u64,
         name: &str,
-        file: NamedTempFile,
+        file: TemporaryFile,
     ) -> anyhow::Result<()> {
         let name = Self::filename(name)?;
         let size = file.as_file().metadata()?.len();
@@ -456,10 +571,10 @@ impl Room {
             .get_or_init(|| files.entries.values().map(|(e, _)| e.clone()).collect())
             .clone()
     }
-    pub fn file(&self, name: &str) -> Option<Arc<NamedTempFile>> {
+    pub fn file(&self, name: &str) -> Option<Arc<TemporaryFile>> {
         self.file_with_size(name).map(|(file, _)| file)
     }
-    pub(crate) fn file_with_size(&self, name: &str) -> Option<(Arc<NamedTempFile>, u64)> {
+    pub(crate) fn file_with_size(&self, name: &str) -> Option<(Arc<TemporaryFile>, u64)> {
         self.files
             .read()
             .entries
@@ -506,7 +621,7 @@ impl Room {
         };
         // Save before acknowledging or broadcasting. A failed disk write must
         // not create a message visible only in memory or consume a message id.
-        let dir = self.dir.read();
+        let dir = self.storage.write().directory()?;
         let mut log = std::fs::OpenOptions::new()
             .read(true)
             .append(true)
@@ -588,7 +703,8 @@ fn storage_changes_preserve_existing_files_and_stage_new_uploads_in_selected_fol
 fn chat_log_saves_full_history_moves_with_storage_and_resets() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let room = Room::new(parent.path())?;
-    let original_log = room.dir.read().path().join("chat.txt");
+    assert!(std::fs::read_dir(parent.path())?.next().is_none());
+    let original_log = room.staging()?.path().parent().unwrap().join("chat.txt");
     assert_eq!(std::fs::read_to_string(&original_log)?, "");
     room.post(Draft {
         username: " Alice\nBob ".into(),
@@ -609,7 +725,7 @@ fn chat_log_saves_full_history_moves_with_storage_and_resets() -> anyhow::Result
 
     let selected = tempfile::tempdir()?;
     room.set_storage(selected.path())?;
-    let current_log = room.dir.read().path().join("chat.txt");
+    let current_log = room.staging()?.path().parent().unwrap().join("chat.txt");
     assert!(current_log.starts_with(selected.path()));
     assert_eq!(std::fs::read_to_string(&current_log)?, full_log);
     room.post(Draft {
@@ -617,39 +733,42 @@ fn chat_log_saves_full_history_moves_with_storage_and_resets() -> anyhow::Result
         message: "after move".into(),
     })?;
     assert!(std::fs::read_to_string(&current_log)?.contains("#502 Host: after move\n"));
-    assert_eq!(std::fs::read_to_string(&original_log)?, full_log);
+    assert!(!original_log.exists());
 
     // Resetting the storage choice uses the same switch back to app storage.
     let moved_log = std::fs::read_to_string(&current_log)?;
     room.set_storage(parent.path())?;
-    let default_log = room.dir.read().path().join("chat.txt");
+    let default_log = room.staging()?.path().parent().unwrap().join("chat.txt");
     assert!(default_log.starts_with(parent.path()));
     assert_eq!(std::fs::read_to_string(&default_log)?, moved_log);
     assert!(room.staging()?.path().starts_with(parent.path()));
 
     room.reset()?;
-    assert_eq!(std::fs::read_to_string(&default_log)?, "");
+    assert!(!default_log.exists());
+    assert!(std::fs::read_dir(parent.path())?.next().is_none());
     assert!(room.history(0).1.is_empty());
     room.post(Draft {
         username: String::new(),
         message: "new session".into(),
     })?;
-    assert!(std::fs::read_to_string(&default_log)?.contains("#1 Guest: new session\n"));
+    let fresh_log = room.staging()?.path().parent().unwrap().join("chat.txt");
+    assert_ne!(fresh_log, default_log);
+    assert!(std::fs::read_to_string(&fresh_log)?.contains("#1 Guest: new session\n"));
     drop(room);
     assert!(!original_log.exists());
     assert!(!current_log.exists());
     assert!(!default_log.exists());
+    assert!(!fresh_log.exists());
     Ok(())
 }
 
 #[cfg(test)]
 #[test]
-fn chat_log_failure_does_not_accept_message_reset_session_or_switch_storage() -> anyhow::Result<()>
-{
+fn chat_log_failure_rejects_messages_and_storage_switch_but_allows_cleanup() -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
     let room = Room::new(parent.path())?;
     room.publish("existing.txt", room.staging()?)?;
-    let log = room.dir.read().path().join("chat.txt");
+    let log = room.staging()?.path().parent().unwrap().join("chat.txt");
     std::fs::remove_file(&log)?;
     std::fs::create_dir(&log)?;
     let mut events = room.events.subscribe();
@@ -663,10 +782,6 @@ fn chat_log_failure_does_not_accept_message_reset_session_or_switch_storage() ->
         .is_err());
     assert_eq!(room.history(0).0, 0);
     assert!(room.history(0).1.is_empty());
-    let generation = room.generation();
-    assert!(room.reset().is_err());
-    assert_eq!(room.generation(), generation);
-    assert!(room.file("existing.txt").is_some());
     assert!(!changes.has_changed()?);
     assert!(matches!(
         events.try_recv(),
@@ -675,5 +790,103 @@ fn chat_log_failure_does_not_accept_message_reset_session_or_switch_storage() ->
     let selected = tempfile::tempdir()?;
     assert!(room.set_storage(selected.path()).is_err());
     assert!(room.staging()?.path().starts_with(parent.path()));
+    let generation = room.generation();
+    room.reset()?;
+    assert_ne!(room.generation(), generation);
+    assert!(room.file("existing.txt").is_none());
+    assert!(!log.exists());
+    assert!(std::fs::read_dir(parent.path())?.next().is_none());
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn reset_releases_directories_after_last_reader_and_upload() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let user_file = parent.path().join("keep.txt");
+    std::fs::write(&user_file, b"user data")?;
+    let room = Room::new(parent.path())?;
+    let generation = room.generation();
+    let mut published = room.staging()?;
+    published.write_all(b"selected for save")?;
+    let old_dir = published.path().parent().unwrap().to_owned();
+    room.publish("saved.txt", published)?;
+    let selected = room.file("saved.txt").unwrap();
+    let mut upload = room.staging_for(generation)?;
+    room.post(Draft {
+        username: String::new(),
+        message: "temporary conversation".into(),
+    })?;
+
+    room.reset()?;
+    assert!(room.list().is_empty());
+    assert!(room.history(0).1.is_empty());
+    assert!(old_dir.exists());
+    assert!(!old_dir.join("chat.txt").exists());
+    assert_eq!(std::fs::read(selected.path())?, b"selected for save");
+    // A writer already holding a staging file can finish writing safely, but
+    // neither it nor an old picker may publish into the next session.
+    upload.write_all(b"finishing old upload")?;
+    assert!(room.staging_for(generation).is_err());
+    assert!(room.publish_for(generation, "late.txt", upload).is_err());
+    assert!(old_dir.exists());
+    drop(selected);
+    assert!(!old_dir.exists());
+    assert_eq!(std::fs::read(&user_file)?, b"user data");
+
+    let fresh = room.staging()?;
+    assert_ne!(fresh.path().parent().unwrap(), old_dir);
+    assert!(fresh.path().starts_with(parent.path()));
+    drop(fresh);
+    room.reset()?;
+    assert_eq!(std::fs::read_dir(parent.path())?.count(), 1);
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn storage_switch_releases_unused_folders_and_keeps_only_leased_files() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let other = tempfile::tempdir()?;
+    let room = Room::new(parent.path())?;
+    assert_eq!(room.storage_path(), parent.path());
+    room.set_storage(other.path())?;
+    assert_eq!(room.storage_path(), other.path());
+    assert!(std::fs::read_dir(parent.path())?.next().is_none());
+    assert!(std::fs::read_dir(other.path())?.next().is_none());
+
+    let upload = room.staging()?;
+    let old_dir = upload.path().parent().unwrap().to_owned();
+    assert_eq!(room.storage_path(), old_dir);
+    assert!(room.set_storage(&old_dir.join("nested")).is_err());
+    assert_eq!(room.storage_path(), old_dir);
+    room.set_storage(parent.path())?;
+    assert!(old_dir.exists());
+    assert!(!old_dir.join("chat.txt").exists());
+    room.publish("after switch.txt", upload)?;
+    assert!(room.file("after switch.txt").is_some());
+    #[cfg(not(target_os = "android"))]
+    assert!(room.is_private_path(&old_dir));
+    room.remove("after switch.txt");
+    assert!(!old_dir.exists());
+    room.reset()?;
+    assert_eq!(room.storage_path(), parent.path());
+    assert!(std::fs::read_dir(parent.path())?.next().is_none());
+    assert!(std::fs::read_dir(other.path())?.next().is_none());
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn dropping_room_preserves_a_pending_save_until_it_finishes() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let room = Room::new(parent.path())?;
+    room.publish("keep.txt", room.staging()?)?;
+    let selected = room.file("keep.txt").unwrap();
+    let dir = selected.path().parent().unwrap().to_owned();
+    drop(room);
+    assert!(selected.reopen().is_ok());
+    drop(selected);
+    assert!(!dir.exists());
     Ok(())
 }
