@@ -1204,7 +1204,8 @@ async fn failed_host_start_preserves_room() -> anyhow::Result<()> {
         port,
         false,
         String::new(),
-        Protocol::Auto
+        Protocol::Auto,
+        false
     )
     .await
     .is_err());
@@ -1234,8 +1235,10 @@ async fn browser_redirects_to_the_room_scheme_on_the_same_port() -> anyhow::Resu
             https,
             "pass".into(),
             protocol,
+            false,
         )
         .await?;
+        assert!(running.announce.is_none());
         let port = running
             .handle
             .listening()
@@ -1310,6 +1313,7 @@ pub async fn start(
     https: bool,
     password: String,
     protocol: Protocol,
+    advertise: bool,
 ) -> anyhow::Result<(Running, tokio::task::JoinHandle<std::io::Result<()>>)> {
     // Serving HTTP/2 or HTTP/3 without TLS gives a listener no browser can
     // speak to, which looks like "the HTTP address does not work". A plain room
@@ -1382,7 +1386,7 @@ pub async fn start(
     });
     // Nearby devices see the room's first address and whether it offers
     // QUIC, exactly as this screen shows them.
-    let announce = addresses.first().and_then(|ip| {
+    let announce = addresses.first().filter(|_| advertise).and_then(|ip| {
         let address = format!("{}://{ip}:{port}", if https { "https" } else { "http" });
         crate::discovery::Announce::start(
             &crate::discovery::device_name(),

@@ -90,6 +90,8 @@ pub struct HostSettings {
     pub compact: bool,
     pub protocol: Protocol,
     pub sound: bool,
+    /// Advertise the room to nearby devices while sharing.
+    pub advertise: bool,
     /// The display name used in chat, shared by the host page and this app.
     #[serde(default)]
     pub username: String,
@@ -104,6 +106,7 @@ impl Default for HostSettings {
             compact: false,
             protocol: Protocol::Auto,
             sound: false,
+            advertise: true,
             username: String::new(),
             appearance: Appearance::System,
         }
@@ -142,6 +145,7 @@ fn restores_host_controls_and_defaults_missing_fields() -> Result<()> {
     let mut settings = HostSettings::load(dir.path())?;
     assert_eq!(settings.port, 0);
     assert!(settings.https);
+    assert!(settings.advertise);
     assert_eq!(settings.protocol, Protocol::Auto);
     assert_eq!(settings.appearance, Appearance::System);
     settings.https = false;
@@ -151,6 +155,7 @@ fn restores_host_controls_and_defaults_missing_fields() -> Result<()> {
     assert_eq!(settings.protocol.sanitized(settings.https), Protocol::Auto);
     settings.protocol = Protocol::Http1;
     settings.sound = true;
+    settings.advertise = false;
     settings.appearance = Appearance::Light;
     settings.save(dir.path())?;
     assert_eq!(settings, HostSettings::load(dir.path())?);

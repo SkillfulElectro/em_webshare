@@ -451,6 +451,13 @@ impl Dashboard {
                 });
             });
         }
+        self.settings_dirty |= switch(
+            ui,
+            &mut self.settings.advertise,
+            "Advertise room on LAN",
+        )
+        .on_hover_text("Send UDP discovery beacons while sharing. When off, people can still join by address.")
+        .changed();
         if self.settings.https {
             if wide {
                 signal::rule(ui);
@@ -581,6 +588,7 @@ impl Dashboard {
                 self.settings.https,
                 self.password.clone(),
                 self.settings.protocol,
+                self.settings.advertise,
             );
             let ctx = ui.ctx().clone();
             ctx.request_repaint();
@@ -1100,11 +1108,12 @@ impl Dashboard {
         if wide {
             signal::row(ui, 54., |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let width = ui.available_width().min(256.);
                     ui.allocate_ui_with_layout(
-                        egui::vec2(256., 54.),
+                        egui::vec2(width, 54.),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            ui.set_width(256.);
+                            ui.set_width(width);
                             self.settings_dirty |=
                                 widgets::display_name(ui, &mut self.settings.username);
                         },

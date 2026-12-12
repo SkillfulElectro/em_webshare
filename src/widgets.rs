@@ -958,7 +958,7 @@ pub fn extension_label(name: &str) -> String {
     ext.to_ascii_uppercase()
 }
 
-const BOTTOM_NAV_HEIGHT: f32 = 68.;
+const BOTTOM_NAV_HEIGHT: f32 = 60.;
 const BOTTOM_NAV_INSET: f32 = 16.;
 pub const BOTTOM_NAV_CLEARANCE: f32 = BOTTOM_NAV_HEIGHT + BOTTOM_NAV_INSET + 18.;
 
@@ -1056,7 +1056,7 @@ pub fn bottom_nav(
     if height <= 0. || safe.width() <= 0. {
         return None;
     }
-    let width = (safe.width() - 32.).clamp(1., 400.).min(safe.width());
+    let width = (safe.width() - 32.).clamp(1., 340.).min(safe.width());
     let size = egui::vec2(width, height);
     let bar = egui::Rect::from_min_size(
         egui::pos2(

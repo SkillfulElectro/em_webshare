@@ -802,6 +802,22 @@ function checkCertificateLink() {
         .catch(function () {});
 }
 
+(function initRoomViewport() {
+    // Desktop-site mode and the on-screen keyboard can make the visible
+    // viewport smaller than the layout viewport. Keep chat and navigation in it.
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+    var viewport = window.visualViewport;
+    function resize() {
+        var style = document.documentElement.style;
+        style.setProperty('--room-viewport-height', viewport.height + 'px');
+        style.setProperty('--room-viewport-bottom', Math.max(0,
+            window.innerHeight - viewport.height - viewport.offsetTop) + 'px');
+    }
+    viewport.addEventListener('resize', resize);
+    viewport.addEventListener('scroll', resize);
+    resize();
+})();
+
 (function initTabs() {
     var bar = document.getElementById('tab-bar');
     if (!bar || typeof bar.querySelectorAll !== 'function') return;

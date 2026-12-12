@@ -147,7 +147,7 @@ def dock_buttons(png, active=None, *, keyboard=False):
         raise AssertionError("selected floating tab not found")
     _, left, right = max(rows, key=lambda row: row[2] - row[1])
     center_y = (rows[0][0] + rows[-1][0]) // 2
-    scale = (rows[0][0] - rows[-1][0] + 1) / 56  # 68pt dock, inset 6pt vertically
+    scale = (rows[0][0] - rows[-1][0] + 1) / 48  # 60pt dock, inset 6pt vertically
     active_x = (left + right) / 2
     # The active tab is two units wide (minus 3pt of inset each side); the other
     # three are one unit. Adjacent inactive centres are one unit apart and an

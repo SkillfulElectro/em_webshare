@@ -7,6 +7,41 @@ const vm = require('node:vm');
 const scripts = readFileSync(resolve(__dirname, '../../web/scripts.js'), 'utf8');
 const sponsor = readFileSync(resolve(__dirname, '../../web/sponsor.js'), 'utf8');
 
+test('chat can shrink without pushing its composer under the compact centered navigation', () => {
+    const css = readFileSync(resolve(__dirname, '../../web/styles.css'), 'utf8');
+    const history = css.match(/#chat-messages\s*\{([^}]+)\}/)[1];
+    assert.match(history, /min-height:\s*0/);
+    assert.match(history, /overflow-y:\s*auto/);
+    assert.match(css, /--room-viewport-height/);
+    assert.match(css, /--room-viewport-bottom/);
+    assert.match(css, /width:\s*min\(320px, calc\(100% - 32px\)\)/);
+    assert.match(css, /left:\s*50%; transform:\s*translateX\(-50%\)/);
+});
+
+test('chat tracks visible viewport changes in desktop-site mode and with a keyboard', () => {
+    const styles = new Map();
+    const events = {};
+    const viewport = {
+        height: 700, offsetTop: 0,
+        addEventListener(name, callback) { events[name] = callback; }
+    };
+    const context = vm.createContext({
+        window: { innerHeight: 700, visualViewport: viewport },
+        document: { documentElement: { style: { setProperty(name, value) { styles.set(name, value); } } } }
+    });
+    const start = scripts.indexOf('(function initRoomViewport()');
+    vm.runInContext(scripts.slice(start, scripts.indexOf('(function initTabs()', start)), context);
+    assert.equal(styles.get('--room-viewport-height'), '700px');
+    assert.equal(styles.get('--room-viewport-bottom'), '0px');
+    viewport.height = 380;
+    events.resize();
+    assert.equal(styles.get('--room-viewport-height'), '380px');
+    assert.equal(styles.get('--room-viewport-bottom'), '320px');
+    viewport.offsetTop = 50;
+    events.scroll();
+    assert.equal(styles.get('--room-viewport-bottom'), '270px');
+});
+
 function room({ renderChat = false } = {}) {
     const elements = new Map();
     const timers = new Map();
