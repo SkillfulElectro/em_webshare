@@ -557,7 +557,7 @@ async fn uploads_cannot_finish_in_the_next_room() -> anyhow::Result<()> {
             .oneshot(request(Body::from_stream(data))?),
     );
     tokio::time::timeout(Duration::from_secs(5), wait_started).await??;
-    room.reset();
+    room.reset()?;
 
     let fresh = router().oneshot(request(Body::from("new123"))?).await?;
     assert_eq!(fresh.status(), StatusCode::CREATED);
@@ -1356,7 +1356,7 @@ pub async fn start(
     let browser_h3 = protocol.quic();
     // Keep the current files and chat intact if preparing the new host fails.
     // Reset before starting either listener so peers only see the new session.
-    room.reset();
+    room.reset()?;
     let router = routes(Api {
         room,
         password: password.into(),

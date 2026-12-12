@@ -2,6 +2,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},
+    io::Write,
     sync::{Arc, OnceLock},
 };
 use tempfile::{NamedTempFile, TempDir};
@@ -127,7 +128,7 @@ mod tests {
         upload.notify(false);
         assert_eq!(rx.try_recv()?.0, "upload_progress");
 
-        room.reset();
+        room.reset()?;
         upload.notify(false);
         drop(upload);
         assert_eq!(rx.try_recv()?.0, "session_reset");
@@ -211,7 +212,7 @@ mod tests {
         room.remove("item.txt");
         assert!(changes.has_changed()?);
         changes.borrow_and_update();
-        room.reset();
+        room.reset()?;
         assert!(changes.has_changed()?);
         assert!(room.history(0).1.is_empty());
         Ok(())
@@ -290,8 +291,10 @@ impl Room {
 
     pub fn new(parent: &std::path::Path) -> anyhow::Result<Shared> {
         std::fs::create_dir_all(parent)?;
+        let dir = tempfile::tempdir_in(parent)?;
+        std::fs::File::create(dir.path().join("chat.txt"))?.sync_data()?;
         Ok(Arc::new(Self {
-            dir: RwLock::new(tempfile::tempdir_in(parent)?),
+            dir: RwLock::new(dir),
             retired_dirs: Default::default(),
             private_root: Default::default(),
             files: Default::default(),
@@ -306,28 +309,45 @@ impl Room {
     }
 
     /// Existing published files keep their original directory alive. Only new
-    /// imports/uploads use the selected storage folder.
+    /// imports/uploads use the selected storage folder. Copy the complete chat
+    /// log too, including messages no longer in the recent-history cache.
     pub(crate) fn set_storage(&self, parent: &std::path::Path) -> anyhow::Result<()> {
         anyhow::ensure!(parent.is_absolute(), "Choose an absolute filesystem path");
         std::fs::create_dir_all(parent)?;
         let next = tempfile::tempdir_in(parent)?;
         let probe = NamedTempFile::new_in(next.path())?;
         drop(probe);
-        let previous = std::mem::replace(&mut *self.dir.write(), next);
+        // Posts and resets take the chat lock before the directory lock too.
+        // This keeps the log copy and directory switch atomic with chat writes.
+        let _chat = self.chat.write();
+        let mut dir = self.dir.write();
+        let log = next.path().join("chat.txt");
+        std::fs::copy(dir.path().join("chat.txt"), &log)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(log)?
+            .sync_data()?;
+        let previous = std::mem::replace(&mut *dir, next);
         self.retired_dirs.lock().push(previous);
         Ok(())
     }
 
     /// Empties the shared files and chat. Starting a new share begins a fresh
     /// session, so the previous session's files and messages do not carry over.
-    pub fn reset(&self) {
+    pub fn reset(&self) -> anyhow::Result<()> {
         // Keep catalog and chat mutations ordered with the reset event.
         // Drop the old files outside the locks: unlinking can take time.
         let mut files = self.files.write();
+        let mut chat = self.chat.write();
+        // Do not announce a fresh session if its on-disk log cannot be reset.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(self.dir.read().path().join("chat.txt"))?
+            .sync_data()?;
         files.generation += 1;
         let previous_files = std::mem::take(&mut files.entries);
         files.snapshot.take();
-        let mut chat = self.chat.write();
         chat.0 = 0;
         chat.1.clear();
         // A new share restarts message ids, so clients are told to start over.
@@ -337,6 +357,7 @@ impl Room {
         drop(files);
         drop(previous_files);
         self.changes.send_replace(());
+        Ok(())
     }
 
     pub fn changes(&self) -> watch::Receiver<()> {
@@ -476,14 +497,37 @@ impl Room {
             return Err(SessionChanged.into());
         }
         let mut history = self.chat.write();
-        history.0 += 1;
         let msg = Message {
-            id: history.0,
+            id: history.0 + 1,
             time: format!("{:02}:{:02}", now.hour(), now.minute()),
             sent_at: Some(now.unix_timestamp()),
             username: draft.username.trim().to_owned(),
             message: draft.message,
         };
+        // Save before acknowledging or broadcasting. A failed disk write must
+        // not create a message visible only in memory or consume a message id.
+        let dir = self.dir.read();
+        let mut log = std::fs::OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(dir.path().join("chat.txt"))?;
+        let previous_len = log.metadata()?.len();
+        let sender = msg.username.replace('\r', "\\r").replace('\n', "\\n");
+        let sender = if sender.is_empty() { "Guest" } else { &sender };
+        let text = msg.message.replace('\r', "\\r").replace('\n', "\n    ");
+        let entry = format!("[{}] #{id} {sender}: {text}\n", now, id = msg.id);
+        if let Err(error) = log
+            .write_all(entry.as_bytes())
+            .and_then(|_| log.sync_data())
+        {
+            // Roll back partial writes so retries do not leave broken entries.
+            log.set_len(previous_len)?;
+            log.sync_data()?;
+            return Err(error.into());
+        }
+        drop(log);
+        drop(dir);
+        history.0 = msg.id;
         if self.events.receiver_count() != 0 {
             let _ = self
                 .events
@@ -536,5 +580,91 @@ fn storage_changes_preserve_existing_files_and_stage_new_uploads_in_selected_fol
         assert!(room.is_private_path(&old_path));
         assert!(!room.is_private_path(&not_a_folder));
     }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn chat_log_saves_full_history_moves_with_storage_and_resets() -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let room = Room::new(parent.path())?;
+    let original_log = room.dir.read().path().join("chat.txt");
+    assert_eq!(std::fs::read_to_string(&original_log)?, "");
+    room.post(Draft {
+        username: " Alice\nBob ".into(),
+        message: "Hello 世界\nsecond line".into(),
+    })?;
+    for i in 2..=501 {
+        room.post(Draft {
+            username: String::new(),
+            message: format!("message {i}"),
+        })?;
+    }
+    assert_eq!(room.history(0).1.len(), 500);
+    let full_log = std::fs::read_to_string(&original_log)?;
+    assert!(full_log.contains("#1 Alice\\nBob: Hello 世界\n    second line\n"));
+    assert!(full_log.contains("#501 Guest: message 501\n"));
+    assert_eq!(full_log.matches("Guest: message").count(), 500);
+    assert!(room.list().is_empty());
+
+    let selected = tempfile::tempdir()?;
+    room.set_storage(selected.path())?;
+    let current_log = room.dir.read().path().join("chat.txt");
+    assert!(current_log.starts_with(selected.path()));
+    assert_eq!(std::fs::read_to_string(&current_log)?, full_log);
+    room.post(Draft {
+        username: "Host".into(),
+        message: "after move".into(),
+    })?;
+    assert!(std::fs::read_to_string(&current_log)?.contains("#502 Host: after move\n"));
+    assert_eq!(std::fs::read_to_string(&original_log)?, full_log);
+
+    room.reset()?;
+    assert_eq!(std::fs::read_to_string(&current_log)?, "");
+    assert!(room.history(0).1.is_empty());
+    room.post(Draft {
+        username: String::new(),
+        message: "new session".into(),
+    })?;
+    assert!(std::fs::read_to_string(&current_log)?.contains("#1 Guest: new session\n"));
+    drop(room);
+    assert!(!original_log.exists());
+    assert!(!current_log.exists());
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn chat_log_failure_does_not_accept_message_reset_session_or_switch_storage() -> anyhow::Result<()>
+{
+    let parent = tempfile::tempdir()?;
+    let room = Room::new(parent.path())?;
+    room.publish("existing.txt", room.staging()?)?;
+    let log = room.dir.read().path().join("chat.txt");
+    std::fs::remove_file(&log)?;
+    std::fs::create_dir(&log)?;
+    let mut events = room.events.subscribe();
+    let mut changes = room.changes();
+    changes.borrow_and_update();
+    assert!(room
+        .post(Draft {
+            username: "Host".into(),
+            message: "cannot save".into(),
+        })
+        .is_err());
+    assert_eq!(room.history(0).0, 0);
+    assert!(room.history(0).1.is_empty());
+    let generation = room.generation();
+    assert!(room.reset().is_err());
+    assert_eq!(room.generation(), generation);
+    assert!(room.file("existing.txt").is_some());
+    assert!(!changes.has_changed()?);
+    assert!(matches!(
+        events.try_recv(),
+        Err(broadcast::error::TryRecvError::Empty)
+    ));
+    let selected = tempfile::tempdir()?;
+    assert!(room.set_storage(selected.path()).is_err());
+    assert!(room.staging()?.path().starts_with(parent.path()));
     Ok(())
 }

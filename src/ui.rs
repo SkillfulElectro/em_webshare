@@ -471,7 +471,7 @@ impl Dashboard {
         .on_hover_text("Send UDP discovery beacons while sharing. When off, people can still join by address.")
         .changed();
         signal::disclosure(ui, "Temporary storage", None, 30., 10., false, |ui| {
-            ui.weak("Files you share and uploads from others are kept here until the app closes. Use Save as for a permanent copy.");
+            ui.weak("Shared files, incoming uploads, and chat.txt are kept here until the app closes. Starting a new room clears the chat log. Use Save as for a permanent file copy.");
             ui.add(
                 egui::TextEdit::singleline(&mut self.settings.storage_folder)
                     .hint_text("Default · app session folder")
