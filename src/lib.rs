@@ -7,7 +7,6 @@ mod discovery;
 mod documents;
 mod host_settings;
 mod http3;
-#[cfg(not(target_os = "android"))]
 mod lan;
 mod motion;
 mod native_text;

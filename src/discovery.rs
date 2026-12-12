@@ -115,6 +115,8 @@ impl Discovery {
             Some(socket2::Protocol::UDP),
         )?;
         socket.set_reuse_address(true)?;
+        #[cfg(target_os = "macos")]
+        socket.set_reuse_port(true)?;
         socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT).into())?;
         let socket: UdpSocket = socket.into();
         socket.set_nonblocking(true)?;
@@ -300,6 +302,8 @@ mod tests {
                 Some(socket2::Protocol::UDP),
             )?;
             socket.set_reuse_address(true)?;
+            #[cfg(target_os = "macos")]
+            socket.set_reuse_port(true)?;
             Ok(socket)
         };
         let first = socket()?;

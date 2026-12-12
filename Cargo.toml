@@ -15,7 +15,7 @@ rodio = { version = "0.20.1", default-features = false, features = ["mp3", "cpal
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json", "multipart", "stream"] }
 semver = { version = "1", features = ["serde"] }
 if-addrs = "0.15"
-socket2 = "0.6"
+socket2 = { version = "0.6", features = ["all"] }
 walkdir = "2"
 anyhow = "1"
 ab_glyph = "0.2"
