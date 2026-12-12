@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 
-fn advertised_interface(name: &str) -> bool {
+pub(crate) fn advertised_interface(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     ![
         "lo",

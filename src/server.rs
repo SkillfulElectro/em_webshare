@@ -1384,18 +1384,18 @@ pub async fn start(
             tcp_fut.await
         }
     });
-    // Nearby devices see the room's first address and whether it offers
-    // QUIC, exactly as this screen shows them.
-    let announce = addresses.first().filter(|_| advertise).and_then(|ip| {
-        let address = format!("{}://{ip}:{port}", if https { "https" } else { "http" });
-        crate::discovery::Announce::start(
-            &crate::discovery::device_name(),
-            &address,
-            https,
-            quic.is_some(),
-        )
-        .ok()
-    });
+    // Advertise each physical LAN interface rather than just the first address.
+    let announce = advertise
+        .then(|| {
+            crate::discovery::Announce::start(
+                &crate::discovery::device_name(),
+                port,
+                https,
+                quic.is_some(),
+            )
+            .ok()
+        })
+        .flatten();
     Ok((
         Running {
             public_ca,

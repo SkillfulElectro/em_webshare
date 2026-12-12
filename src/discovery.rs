@@ -108,7 +108,15 @@ impl Discovery {
     /// Starts listening for beacons. A failure simply leaves the list empty and
     /// rooms are still reachable by their typed address.
     pub fn listen(rt: &Runtime, changed: impl Fn() + Send + 'static) -> io::Result<Self> {
-        let socket = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT))?;
+        // Multiple native instances must be able to receive LAN broadcasts.
+        let socket = socket2::Socket::new(
+            socket2::Domain::IPV4,
+            socket2::Type::DGRAM,
+            Some(socket2::Protocol::UDP),
+        )?;
+        socket.set_reuse_address(true)?;
+        socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT).into())?;
+        let socket: UdpSocket = socket.into();
         socket.set_nonblocking(true)?;
         let _enter = rt.enter();
         let socket = tokio::net::UdpSocket::from_std(socket)?;
@@ -135,7 +143,11 @@ impl Discovery {
                         }
                     }
                     Some(Err(e)) if e.kind() == io::ErrorKind::Interrupted => (),
-                    Some(Err(_)) => break,
+                    Some(Err(_)) => {
+                        // A transient interface error must not permanently
+                        // disable discovery after switching Wi-Fi networks.
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
                     Some(Ok(_)) | None => (),
                 }
                 if dirty {
@@ -172,29 +184,65 @@ pub struct Announce {
 }
 
 impl Announce {
-    pub fn start(name: &str, address: &str, https: bool, quic: bool) -> io::Result<Self> {
-        let beacon = Beacon {
-            kind: KIND.into(),
-            instance: Some(instance_id()),
-            name: name.into(),
-            address: address.into(),
-            https,
-            quic,
-        };
-        let payload = serde_json::to_vec(&beacon)?;
-        let socket = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))?;
-        socket.set_broadcast(true)?;
-        socket.set_nonblocking(true)?;
-        let socket = tokio::net::UdpSocket::from_std(socket)?;
-        let target = SocketAddrV4::new(Ipv4Addr::BROADCAST, DISCOVERY_PORT);
+    pub fn start(name: &str, port: u16, https: bool, quic: bool) -> io::Result<Self> {
+        let name = name.to_owned();
         let task = tokio::spawn(async move {
             loop {
-                let _ = socket.send_to(&payload, target).await;
+                // Re-enumerate after network changes, and bind each beacon to
+                // its own LAN interface rather than the default route (VPN).
+                let interfaces = if_addrs::get_if_addrs().unwrap_or_default();
+                let mut sent = std::collections::HashSet::new();
+                for iface in interfaces {
+                    if !crate::lan::advertised_interface(&iface.name) {
+                        continue;
+                    }
+                    let if_addrs::IfAddr::V4(v4) = iface.addr else {
+                        continue;
+                    };
+                    if v4.ip.is_loopback() || v4.ip.is_unspecified() || !sent.insert(v4.ip) {
+                        continue;
+                    }
+                    let target = v4
+                        .broadcast
+                        .unwrap_or_else(|| directed_broadcast(v4.ip, v4.netmask));
+                    let beacon = Beacon {
+                        kind: KIND.into(),
+                        instance: Some(instance_id()),
+                        name: name.clone(),
+                        address: format!(
+                            "{}://{}:{port}",
+                            if https { "https" } else { "http" },
+                            v4.ip
+                        ),
+                        https,
+                        quic,
+                    };
+                    if let Ok(payload) = serde_json::to_vec(&beacon) {
+                        if let Ok(socket) = UdpSocket::bind((v4.ip, 0)) {
+                            if socket.set_broadcast(true).is_ok()
+                                && socket.set_nonblocking(true).is_ok()
+                            {
+                                if let Ok(socket) = tokio::net::UdpSocket::from_std(socket) {
+                                    let _ = socket
+                                        .send_to(
+                                            &payload,
+                                            SocketAddrV4::new(target, DISCOVERY_PORT),
+                                        )
+                                        .await;
+                                }
+                            }
+                        }
+                    }
+                }
                 tokio::time::sleep(EVERY).await;
             }
         });
         Ok(Self { task })
     }
+}
+
+fn directed_broadcast(ip: Ipv4Addr, netmask: Ipv4Addr) -> Ipv4Addr {
+    Ipv4Addr::from(u32::from(ip) | !u32::from(netmask))
 }
 
 impl Drop for Announce {
@@ -227,6 +275,40 @@ pub fn device_name() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broadcasts_follow_each_interfaces_netmask() {
+        assert_eq!(
+            directed_broadcast(
+                Ipv4Addr::new(192, 168, 4, 2),
+                Ipv4Addr::new(255, 255, 255, 0)
+            ),
+            Ipv4Addr::new(192, 168, 4, 255)
+        );
+        assert_eq!(
+            directed_broadcast(Ipv4Addr::new(10, 2, 3, 4), Ipv4Addr::new(255, 255, 0, 0)),
+            Ipv4Addr::new(10, 2, 255, 255)
+        );
+    }
+
+    #[tokio::test]
+    async fn multiple_instances_can_listen_for_discovery() -> io::Result<()> {
+        let socket = || -> io::Result<socket2::Socket> {
+            let socket = socket2::Socket::new(
+                socket2::Domain::IPV4,
+                socket2::Type::DGRAM,
+                Some(socket2::Protocol::UDP),
+            )?;
+            socket.set_reuse_address(true)?;
+            Ok(socket)
+        };
+        let first = socket()?;
+        first.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0).into())?;
+        let address = first.local_addr()?;
+        let second = socket()?;
+        second.bind(&address)?;
+        Ok(())
+    }
 
     #[test]
     fn a_beacon_round_trips_without_secrets() {

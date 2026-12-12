@@ -85,9 +85,17 @@ pub struct Connections {
 impl Connections {
     pub fn new(dir: &Path, rt: &Runtime, ctx: egui::Context) -> Self {
         let saved_path = dir.join("saved-rooms.json");
-        let (saved, saved_notice) = match load_rooms(&saved_path) {
+        let (saved, mut saved_notice) = match load_rooms(&saved_path) {
             Ok(rooms) => (rooms, String::new()),
             Err(e) => (Vec::new(), format!("Could not load saved rooms: {e}")),
+        };
+        let discovery = match crate::discovery::Discovery::listen(rt, move || ctx.request_repaint())
+        {
+            Ok(discovery) => Some(discovery),
+            Err(error) => {
+                saved_notice = format!("Nearby discovery could not listen on UDP 37771: {error}. You can still join by address.");
+                None
+            }
         };
         Self {
             sessions: vec![Connection::default()],
@@ -96,7 +104,7 @@ impl Connections {
             saved,
             saved_path,
             saved_notice,
-            discovery: crate::discovery::Discovery::listen(rt, move || ctx.request_repaint()).ok(),
+            discovery,
         }
     }
 

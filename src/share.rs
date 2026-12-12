@@ -256,7 +256,9 @@ pub struct History {
 }
 
 pub struct Room {
-    dir: TempDir,
+    dir: RwLock<TempDir>,
+    retired_dirs: parking_lot::Mutex<Vec<TempDir>>,
+    private_root: RwLock<Option<std::path::PathBuf>>,
     files: RwLock<Catalog>,
     chat: RwLock<(u64, VecDeque<Arc<Message>>)>,
     changes: watch::Sender<()>,
@@ -273,21 +275,47 @@ struct Catalog {
 impl Room {
     #[cfg(not(target_os = "android"))]
     pub(crate) fn is_private_path(&self, path: &std::path::Path) -> bool {
-        let Some(data_dir) = self.dir.path().parent().and_then(|p| p.parent()) else {
-            return false;
-        };
-        path.starts_with(data_dir)
+        path.starts_with(self.dir.read().path())
+            || self
+                .retired_dirs
+                .lock()
+                .iter()
+                .any(|dir| path.starts_with(dir.path()))
+            || self
+                .private_root
+                .read()
+                .as_ref()
+                .is_some_and(|root| path.starts_with(root))
     }
 
     pub fn new(parent: &std::path::Path) -> anyhow::Result<Shared> {
         std::fs::create_dir_all(parent)?;
         Ok(Arc::new(Self {
-            dir: tempfile::tempdir_in(parent)?,
+            dir: RwLock::new(tempfile::tempdir_in(parent)?),
+            retired_dirs: Default::default(),
+            private_root: Default::default(),
             files: Default::default(),
             chat: Default::default(),
             changes: watch::channel(()).0,
             events: broadcast::channel(128).0,
         }))
+    }
+
+    pub(crate) fn set_private_root(&self, root: std::path::PathBuf) {
+        *self.private_root.write() = Some(root);
+    }
+
+    /// Existing published files keep their original directory alive. Only new
+    /// imports/uploads use the selected storage folder.
+    pub(crate) fn set_storage(&self, parent: &std::path::Path) -> anyhow::Result<()> {
+        anyhow::ensure!(parent.is_absolute(), "Choose an absolute filesystem path");
+        std::fs::create_dir_all(parent)?;
+        let next = tempfile::tempdir_in(parent)?;
+        let probe = NamedTempFile::new_in(next.path())?;
+        drop(probe);
+        let previous = std::mem::replace(&mut *self.dir.write(), next);
+        self.retired_dirs.lock().push(previous);
+        Ok(())
     }
 
     /// Empties the shared files and chat. Starting a new share begins a fresh
@@ -316,7 +344,7 @@ impl Room {
     }
 
     pub fn staging(&self) -> std::io::Result<NamedTempFile> {
-        NamedTempFile::new_in(self.dir.path())
+        NamedTempFile::new_in(self.dir.read().path())
     }
 
     pub(crate) fn filename(name: &str) -> anyhow::Result<&str> {
@@ -482,4 +510,31 @@ impl Room {
         let start = history.1.len() - unseen;
         (history.0, history.1.range(start..).cloned().collect())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn storage_changes_preserve_existing_files_and_stage_new_uploads_in_selected_folder(
+) -> anyhow::Result<()> {
+    let parent = tempfile::tempdir()?;
+    let room = Room::new(parent.path())?;
+    let mut old = room.staging()?;
+    std::io::Write::write_all(old.as_file_mut(), b"old file")?;
+    let old_path = old.path().to_owned();
+    room.publish("old.txt", old)?;
+    let selected = tempfile::tempdir()?;
+    room.set_storage(selected.path())?;
+    assert!(old_path.exists());
+    assert!(room.staging()?.path().starts_with(selected.path()));
+    assert!(room.file("old.txt").is_some());
+    let not_a_folder = selected.path().join("file.txt");
+    std::fs::write(&not_a_folder, b"not a directory")?;
+    assert!(room.set_storage(&not_a_folder).is_err());
+    assert!(room.staging()?.path().starts_with(selected.path()));
+    #[cfg(not(target_os = "android"))]
+    {
+        assert!(room.is_private_path(&old_path));
+        assert!(!room.is_private_path(&not_a_folder));
+    }
+    Ok(())
 }

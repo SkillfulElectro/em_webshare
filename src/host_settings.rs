@@ -92,6 +92,8 @@ pub struct HostSettings {
     pub sound: bool,
     /// Advertise the room to nearby devices while sharing.
     pub advertise: bool,
+    /// Empty means the app's private session folder.
+    pub storage_folder: String,
     /// The display name used in chat, shared by the host page and this app.
     #[serde(default)]
     pub username: String,
@@ -107,6 +109,7 @@ impl Default for HostSettings {
             protocol: Protocol::Auto,
             sound: false,
             advertise: true,
+            storage_folder: String::new(),
             username: String::new(),
             appearance: Appearance::System,
         }
@@ -156,6 +159,7 @@ fn restores_host_controls_and_defaults_missing_fields() -> Result<()> {
     settings.protocol = Protocol::Http1;
     settings.sound = true;
     settings.advertise = false;
+    settings.storage_folder = dir.path().join("incoming").to_string_lossy().into_owned();
     settings.appearance = Appearance::Light;
     settings.save(dir.path())?;
     assert_eq!(settings, HostSettings::load(dir.path())?);

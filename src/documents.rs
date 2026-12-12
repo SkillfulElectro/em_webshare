@@ -1,4 +1,36 @@
 use crate::share::Shared;
+#[cfg(not(target_os = "android"))]
+pub(crate) fn spawn_dialog(job: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        // The Linux XDG portal backend uses Tokio even for synchronous rfd
+        // calls. A plain worker thread has no reactor for its D-Bus transport.
+        static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+        let runtime = RUNTIME.get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .expect("File dialog runtime")
+        });
+        let _enter = runtime.enter();
+        job();
+    });
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn picker_worker_has_a_live_tokio_reactor() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    spawn_dialog(move || {
+        let handle = tokio::runtime::Handle::current();
+        handle.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            let _socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        });
+        tx.send(()).unwrap();
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+}
 use std::{
     fs::File,
     io,
@@ -27,7 +59,7 @@ impl Documents {
     }
     pub fn report(&self, result: anyhow::Result<()>) {
         if let Err(e) = result {
-            let _ = self.notices.send(e.to_string());
+            let _ = self.notices.send(format!("{e:#}"));
             #[cfg(not(target_os = "android"))]
             self.repaint.request_repaint();
             #[cfg(target_os = "android")]
@@ -39,7 +71,7 @@ impl Documents {
 #[cfg(not(target_os = "android"))]
 pub fn pick(doc: std::sync::Arc<Documents>, selection: Selection) {
     let generation = doc.room.generation();
-    std::thread::spawn(move || match selection {
+    spawn_dialog(move || match selection {
         Selection::Save(name, source) => {
             if let Some(path) = rfd::FileDialog::new().set_file_name(&name).save_file() {
                 doc.report((|| {
@@ -79,7 +111,7 @@ pub fn pick(doc: std::sync::Arc<Documents>, selection: Selection) {
 /// copy is left behind in the room or in Shared files.
 pub fn save_certificate(name: String, pem: String) {
     #[cfg(not(target_os = "android"))]
-    std::thread::spawn(move || {
+    spawn_dialog(move || {
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name(&name)
             .add_filter("Certificate", &["crt", "pem"])

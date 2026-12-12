@@ -218,6 +218,8 @@ pub struct Dashboard {
     password: String,
     message: String,
     settings_dirty: bool,
+    storage_pending: Option<mpsc::Receiver<PathBuf>>,
+    storage_applied: String,
     tab: usize,
     update_open: bool,
     update_trigger: Option<egui::Id>,
@@ -238,13 +240,21 @@ impl Dashboard {
     pub fn new(cc: &eframe::CreationContext<'_>, dir: PathBuf) -> anyhow::Result<Self> {
         let (tx, notices) = mpsc::channel();
         let room = Room::new(&dir.join("sessions"))?;
-        let (settings, notice) = match HostSettings::load(&dir) {
+        room.set_private_root(dir.clone());
+        let (settings, mut notice) = match HostSettings::load(&dir) {
             Ok(settings) => (settings, String::new()),
             Err(e) => (
                 HostSettings::default(),
                 format!("Could not read host settings: {e}"),
             ),
         };
+        let mut storage_applied = String::new();
+        if !settings.storage_folder.is_empty() {
+            match room.set_storage(std::path::Path::new(&settings.storage_folder)) {
+                Ok(()) => storage_applied = settings.storage_folder.clone(),
+                Err(e) => notice = format!("Could not use temporary storage folder: {e:#}"),
+            }
+        }
         widgets::apply_appearance(
             &cc.egui_ctx,
             settings
@@ -293,6 +303,8 @@ impl Dashboard {
             password: String::new(),
             message: String::new(),
             settings_dirty: false,
+            storage_pending: None,
+            storage_applied,
             tab: 0,
             update_open: false,
             update_trigger: None,
@@ -458,6 +470,42 @@ impl Dashboard {
         )
         .on_hover_text("Send UDP discovery beacons while sharing. When off, people can still join by address.")
         .changed();
+        signal::disclosure(ui, "Temporary storage", None, 30., 10., false, |ui| {
+            ui.weak("Files you share and uploads from others are kept here until the app closes. Use Save as for a permanent copy.");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.settings.storage_folder)
+                    .hint_text("Default · app session folder")
+                    .desired_width(ui.available_width()),
+            );
+            ui.horizontal_wrapped(|ui| {
+                #[cfg(not(target_os = "android"))]
+                if ui
+                    .add_enabled(
+                        self.storage_pending.is_none(),
+                        egui::Button::new("Choose folder…"),
+                    )
+                    .clicked()
+                {
+                    let (tx, rx) = mpsc::channel();
+                    self.storage_pending = Some(rx);
+                    let ctx = ui.ctx().clone();
+                    documents::spawn_dialog(move || {
+                        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                            let _ = tx.send(path);
+                        }
+                        ctx.request_repaint();
+                    });
+                }
+                if ui.button("Use default").clicked() {
+                    self.settings.storage_folder.clear();
+                }
+                if ui.button("Apply").clicked() {
+                    self.apply_storage();
+                }
+            });
+            #[cfg(target_os = "android")]
+            ui.weak("Enter an app-writable filesystem path. Android document-provider folders are not filesystem paths.");
+        });
         if self.settings.https {
             if wide {
                 signal::rule(ui);
@@ -574,6 +622,9 @@ impl Dashboard {
         )
         .clicked()
         {
+            if !self.apply_storage() {
+                return;
+            }
             let Ok(port) = self.port.parse() else {
                 self.notice = "Enter a port from 0 to 65535".into();
                 return;
@@ -613,6 +664,28 @@ impl Dashboard {
                 }
                 ctx.request_repaint();
             });
+        }
+    }
+
+    fn apply_storage(&mut self) -> bool {
+        if self.storage_applied == self.settings.storage_folder {
+            return true;
+        }
+        let parent = if self.settings.storage_folder.is_empty() {
+            self.dir.join("sessions")
+        } else {
+            PathBuf::from(&self.settings.storage_folder)
+        };
+        match self.docs.room.set_storage(&parent) {
+            Ok(()) => {
+                self.storage_applied = self.settings.storage_folder.clone();
+                self.settings_dirty = true;
+                true
+            }
+            Err(e) => {
+                self.notice = format!("Could not use temporary storage folder: {e:#}");
+                false
+            }
         }
     }
 
@@ -1291,6 +1364,17 @@ impl eframe::App for Dashboard {
             self.settings.appearance.is_light(system_prefers_light(ctx)),
         );
         self.updates.poll();
+        if let Some(rx) = &self.storage_pending {
+            match rx.try_recv() {
+                Ok(path) => {
+                    self.settings.storage_folder = path.to_string_lossy().into_owned();
+                    self.storage_pending = None;
+                    self.apply_storage();
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.storage_pending = None,
+                Err(mpsc::TryRecvError::Empty) => (),
+            }
+        }
         self.peer.poll();
         let startup = self.starting.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(result) => Some(result),
