@@ -18,6 +18,42 @@ test('chat can shrink without pushing its composer under the compact centered na
     assert.match(css, /left:\s*50%; transform:\s*translateX\(-50%\)/);
 });
 
+test('room layout adapts rows, chat and navigation for desktop while preserving narrow mobile layout', () => {
+    const css = readFileSync(resolve(__dirname, '../../web/styles.css'), 'utf8');
+    assert.doesNotMatch(css, /\.top nav \{ display: none; \}/);
+    assert.match(css, /@media \(min-width: 681px\)[\s\S]*?\.file-badge \{ flex-basis: 46px;/);
+    assert.match(css, /@media \(min-width: 1100px\)[\s\S]*?\.chat-text \{ font-size: 1\.08rem; \}/);
+    assert.match(css, /@media \(min-width: 1100px\)[\s\S]*?#tab-bar \{ width: 360px; \}/);
+    assert.match(css, /@media \(min-width: 1600px\)[\s\S]*?\.combined-layout \{ gap: 1\.75rem; \}/);
+    assert.match(css, /@media \(pointer: coarse\) and \(min-width: 681px\)[\s\S]*?min-height: 48px;/);
+    assert.match(css, /@media \(max-width: 680px\)[\s\S]*?\.chat-msg \{ max-width: 88%; \}/);
+});
+
+test('desktop users can jump back to the latest chat after scrolling up', async () => {
+    const { context } = room({ renderChat: true });
+    context.initChat();
+    const box = context.document.getElementById('chat-messages');
+    const prompt = context.document.getElementById('chat-scroll-latest');
+    const button = context.document.getElementById('chat-scroll-btn');
+    box.scrollHeight = 1600; box.clientHeight = 500; box.scrollTop = 0;
+    context.appendChatMessages([{ id: 1, message: 'hello' }]);
+    assert.equal(prompt.hidden, false);
+    let jumped = false;
+    box.scrollTo = options => { jumped = options.top === box.scrollHeight; box.scrollTop = box.scrollHeight; };
+    button.onclick();
+    assert.equal(jumped, true);
+    assert.equal(prompt.hidden, true);
+});
+
+test('project site keeps navigation and scales cards for phone, tablet and desktop', () => {
+    const css = readFileSync(resolve(__dirname, '../../site/site.css'), 'utf8');
+    assert.doesNotMatch(css, /\.top nav \{ display: none; \}/);
+    assert.match(css, /@media \(min-width: 90rem\)[\s\S]*?\.shots \{ width: min\(39rem, 100%\); height: 45rem; \}/);
+    assert.match(css, /@media \(max-width: 62rem\)[\s\S]*?\.grid\.three \{ grid-template-columns: repeat\(2, 1fr\); \}/);
+    assert.match(css, /@media \(max-width: 44rem\)[\s\S]*?\.grid\.three, \.grid\.four \{ grid-template-columns: 1fr; \}/);
+    assert.match(css, /@media \(max-width: 44rem\)[\s\S]*?flex-direction: column/);
+});
+
 test('chat tracks visible viewport changes in desktop-site mode and with a keyboard', () => {
     const styles = new Map();
     const events = {};
@@ -82,6 +118,7 @@ function room({ renderChat = false } = {}) {
                 return elements.get(id);
             }
         },
+        window: {},
         EventSource: Stream,
         AbortController,
         performance,

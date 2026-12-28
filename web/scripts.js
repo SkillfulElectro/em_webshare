@@ -570,11 +570,34 @@ function autoResizeChatInput(el) {
     el.style.overflowY = height > maxH ? 'auto' : 'hidden';
 }
 
+function chatIsScrolledAway(box) {
+    return box.scrollHeight - box.clientHeight - box.scrollTop > 180;
+}
+
+function updateChatScrollButton() {
+    var box = document.getElementById('chat-messages');
+    var prompt = document.getElementById('chat-scroll-latest');
+    if (!box || !prompt) return;
+    prompt.hidden = !chatIsScrolledAway(box);
+}
+
 function initChat() {
     var usernameInput = document.getElementById('chat-username-input');
     var chatInput     = document.getElementById('chat-input');
     var sendBtn       = document.getElementById('chat-send-btn');
     var messages      = document.getElementById('chat-messages');
+    var scrollLatest  = document.getElementById('chat-scroll-btn');
+    if (scrollLatest) {
+        scrollLatest.onclick = function () {
+            if (typeof messages.scrollTo === 'function') {
+                messages.scrollTo({ top: messages.scrollHeight, behavior: 'smooth' });
+            } else {
+                messages.scrollTop = messages.scrollHeight;
+            }
+            updateChatScrollButton();
+        };
+    }
+    messages.addEventListener('scroll', updateChatScrollButton);
 
     usernameInput.value = chatUsername;
 
@@ -682,6 +705,7 @@ function resetRoomView() {
     chatRequest = null;
     chatOffset = chatTarget = 0;
     document.getElementById('chat-messages').replaceChildren();
+    updateChatScrollButton();
     document.getElementById('chat-send-btn').disabled = false;
     currentFilePage = null;
     requestedFilePage = 0;
@@ -750,6 +774,7 @@ function appendChatMessages(messages) {
     while (box.children.length + visible.length > CHAT_VISIBLE_LIMIT) box.removeChild(box.firstChild);
     box.append(...visible.map(chatBubble));
     if (follow) box.scrollTop = box.scrollHeight;
+    updateChatScrollButton();
 }
 
 document.addEventListener('DOMContentLoaded', function () {

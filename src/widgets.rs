@@ -17,6 +17,50 @@ pub fn apply_appearance(ctx: &egui::Context, light: bool) -> bool {
     true
 }
 
+/// Desktop windows have room for a roomier scale than a phone screen. Give
+/// large viewports a proportional scale, keeping phone windows compact.
+#[cfg(not(target_os = "android"))]
+fn desktop_zoom(width: f32, height: f32) -> f32 {
+    (width.min(height * 1.8) / 1024.).clamp(1., 1.4)
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn desktop_windows_scale_up_without_shrinking_phone_layouts() {
+    assert_eq!(desktop_zoom(320., 420.), 1.);
+    assert_eq!(desktop_zoom(1024., 768.), 1.);
+    assert_eq!(desktop_zoom(1280., 720.), 1.25);
+    assert_eq!(desktop_zoom(1920., 1080.), 1.4);
+}
+
+/// Apply desktop density when the native viewport changes. Keyboard zoom is
+/// left alone until the next real resize.
+#[cfg(not(target_os = "android"))]
+pub fn adapt_density(ctx: &egui::Context) {
+    let zoom = ctx.zoom_factor().max(0.01);
+    let size = ctx.screen_rect().size() * zoom;
+    if !size.x.is_finite() || !size.y.is_finite() || size.x <= 0. || size.y <= 0. {
+        return;
+    }
+    // egui uses a large placeholder before the window reports its real size.
+    if size.x > 8000. || size.y > 8000. {
+        return;
+    }
+    let viewport = (size.x.round() as i32, size.y.round() as i32);
+    let id = egui::Id::new("desktop-density-viewport");
+    if ctx.data(|data| data.get_temp::<(i32, i32)>(id)) == Some(viewport) {
+        return;
+    }
+    ctx.data_mut(|data| data.insert_temp(id, viewport));
+    let target = desktop_zoom(size.x, size.y);
+    if (zoom - target).abs() > 0.004 {
+        ctx.set_zoom_factor(target);
+    }
+}
+
+#[cfg(target_os = "android")]
+pub fn adapt_density(_ctx: &egui::Context) {}
+
 pub fn theme(ctx: &egui::Context) {
     crate::signal::install_fonts(ctx);
     // The app's own palette decides the appearance, so egui must not swap in

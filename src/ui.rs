@@ -1392,6 +1392,7 @@ impl eframe::App for Dashboard {
         }
         #[cfg(target_os = "android")]
         let _ = widgets::take_keyboard_field(ctx);
+        widgets::adapt_density(ctx);
         widgets::apply_appearance(
             ctx,
             self.settings.appearance.is_light(system_prefers_light(ctx)),
