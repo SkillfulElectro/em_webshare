@@ -173,7 +173,11 @@ async fn store_upload<E>(
     while let Some(chunk) = chunks.next().await {
         let chunk = chunk.map_err(|_| StatusCode::BAD_REQUEST)?;
         if progress.cancelled() {
-            return Err(StatusCode::REQUEST_TIMEOUT);
+            return Err(if room.generation() != generation.0 {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::REQUEST_TIMEOUT
+            });
         }
         received = received
             .checked_add(chunk.len() as u64)
@@ -188,7 +192,11 @@ async fn store_upload<E>(
         progress.advance(chunk.len());
     }
     if progress.cancelled() {
-        return Err(StatusCode::REQUEST_TIMEOUT);
+        return Err(if room.generation() != generation.0 {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::REQUEST_TIMEOUT
+        });
     }
     if size.is_some_and(|n| received != n) {
         return Err(StatusCode::BAD_REQUEST);
@@ -199,7 +207,11 @@ async fn store_upload<E>(
         .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
     drop(output);
     if progress.cancelled() {
-        return Err(StatusCode::REQUEST_TIMEOUT);
+        return Err(if room.generation() != generation.0 {
+            StatusCode::CONFLICT
+        } else {
+            StatusCode::REQUEST_TIMEOUT
+        });
     }
     room.publish_for(generation.0, name, file)
         .map_err(|error| {
