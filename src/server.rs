@@ -551,12 +551,12 @@ async fn native_peer_transfers_files_and_chat() -> anyhow::Result<()> {
     // decomposed accents and emoji sequences alongside right-to-left text.
     let name = "گزارش 👩🏽‍💻 ภาษาไทย 日本語 e\u{301} + 100%.dat";
     local.publish(name, file)?;
-    peer.upload(local.file_with_size(name).unwrap(), name)
+    peer.upload_with(local.file_with_size(name).unwrap(), name, None)
         .await?;
     let files = peer.files().await?;
     assert_eq!((&*files[0].name, files[0].size), (name, 11));
     local.remove(name);
-    peer.download(local.clone(), local.generation(), name)
+    peer.download_with(local.clone(), local.generation(), name, None)
         .await?;
     assert_eq!(
         std::fs::read(local.file(name).unwrap().path())?,
@@ -1322,11 +1322,11 @@ async fn native_peer_streams_quic_in_tcp_pinned_rooms() -> anyhow::Result<()> {
                 let mut file = local.staging()?;
                 file.write_all(&data)?;
                 local.publish(name, file)?;
-                peer.upload(local.file_with_size(name).unwrap(), name)
+                peer.upload_with(local.file_with_size(name).unwrap(), name, None)
                     .await?;
                 assert!(std::fs::read(room.file(name).context("Missing upload")?.path())? == data);
                 local.remove(name);
-                peer.download(local.clone(), local.generation(), name)
+                peer.download_with(local.clone(), local.generation(), name, None)
                     .await?;
                 assert!(
                     std::fs::read(local.file(name).context("Missing download")?.path())? == data

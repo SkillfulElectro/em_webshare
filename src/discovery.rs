@@ -157,8 +157,6 @@ impl Discovery {
                     changed();
                 }
             }
-            drop(tx);
-            changed();
         });
         Ok(Self { hosts, listener })
     }

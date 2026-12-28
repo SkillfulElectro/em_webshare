@@ -31,7 +31,6 @@ pub mod palette {
         danger: Color32,
         field: Color32,
         chat_field: Color32,
-        copy_tile: Color32,
         copy_outline: Color32,
         subtle: Color32,
         title_bar: Color32,
@@ -67,7 +66,6 @@ pub mod palette {
         danger: rgb(0xFFACA5),
         field: rgb(0x0C0C10),
         chat_field: rgb(0x0E0E13),
-        copy_tile: rgb(0x3B3777),
         copy_outline: rgb(0x4B4590),
         subtle: rgb(0x15151B),
         title_bar: rgb(0x17171D),
@@ -99,7 +97,6 @@ pub mod palette {
         danger: rgb(0xB3261E),
         field: rgb(0xFBF9F4),
         chat_field: rgb(0xFBF9F4),
-        copy_tile: rgb(0xF6F5FF),
         copy_outline: rgb(0xC4BEFF),
         subtle: rgb(0xEAE5D8),
         title_bar: rgb(0xEBE6DA),
@@ -189,7 +186,7 @@ pub mod palette {
         PRIMARY => primary, PRIMARY_HOVER => primary_hover,
         PRIMARY_PRESSED => primary_pressed, ON_PRIMARY => on_primary,
         SELECTED => selected, FOCUS => focus, WARNING => warning, DANGER => danger,
-        FIELD => field, CHAT_FIELD => chat_field, COPY_TILE => copy_tile,
+        FIELD => field, CHAT_FIELD => chat_field,
         COPY_OUTLINE => copy_outline, SUBTLE => subtle, TITLE_BAR => title_bar,
         ROOM_PILL => room_pill, ROOM_PILL_OUTLINE => room_pill_outline,
         DISCOVERY_OUTLINE => discovery_outline, SWITCHER => switcher,
@@ -251,10 +248,9 @@ pub mod palette {
     }
 }
 
-pub use self::palette::{
-    CHAT_FIELD, COPY_OUTLINE, COPY_TILE, DISCOVERY_OUTLINE, FIELD, ROOM_PILL, ROOM_PILL_OUTLINE,
-    SUBTLE, TITLE_BAR,
-};
+#[cfg(not(target_os = "android"))]
+pub use self::palette::TITLE_BAR;
+pub use self::palette::{CHAT_FIELD, DISCOVERY_OUTLINE, ROOM_PILL, ROOM_PILL_OUTLINE, SUBTLE};
 pub const WIDE: f32 = 820.;
 const EMPHASIS: &str = "Signal Emphasis";
 

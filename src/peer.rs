@@ -380,14 +380,6 @@ impl Peer {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse().ok()))
     }
-    pub async fn upload(
-        &self,
-        source: (std::sync::Arc<crate::share::TemporaryFile>, u64),
-        name: &str,
-    ) -> Result<()> {
-        self.upload_with(source, name, None).await
-    }
-
     pub async fn upload_with(
         &self,
         (source, size): (std::sync::Arc<crate::share::TemporaryFile>, u64),
@@ -449,10 +441,6 @@ impl Peer {
             anyhow::bail!("Upload cancelled");
         }
         Ok(())
-    }
-
-    pub async fn download(&self, room: Shared, generation: u64, name: &str) -> Result<()> {
-        self.download_with(room, generation, name, None).await
     }
 
     pub async fn download_with(

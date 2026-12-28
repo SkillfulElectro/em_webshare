@@ -479,7 +479,7 @@ impl egui::cache::ComputerMut<RasterKey<'_>, egui::TextureHandle> for TextRaster
         #[cfg(target_os = "android")]
         let mut emoji = line.emoji.iter().peekable();
         for (_index, glyph) in line.glyphs.iter().enumerate() {
-            let mut blend = |x, y, pixel: cosmic_text::Color| {
+            let blend = |x, y, pixel: cosmic_text::Color| {
                 let x = (x + glyph.x + PAD) as usize;
                 let y = (y + glyph.y + PAD) as usize;
                 // Swash supplies coverage or a color bitmap; apply the label alpha to both.
@@ -491,6 +491,8 @@ impl egui::cache::ComputerMut<RasterKey<'_>, egui::TextureHandle> for TextRaster
                     *dst = dst.blend(src);
                 }
             };
+            #[cfg(target_os = "android")]
+            let mut blend = blend;
             #[cfg(target_os = "android")]
             if let Some(entry) = emoji.next_if(|entry| entry.glyph == _index) {
                 let size = glyph.cache_key.font_size_bits;
