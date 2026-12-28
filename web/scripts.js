@@ -277,13 +277,16 @@ function loadFileList(silent) {
 
 var serverUploadItems = Object.create(null);
 
+var TRASH_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>';
+
 // Both local and incoming transfers use the same meter. Create and find its
 // nodes once; subsequent progress events change only text and the painted fill.
 function transferRow(filename, incoming) {
     var row = document.createElement('div');
     row.className = incoming ? 'progress-item server-upload' : 'progress-item';
+    var cancelLabel = incoming ? 'Cancel incoming transfer' : 'Cancel upload';
     row.innerHTML = '<div class="progress-info"><span></span><span class="progress-percent"></span>' +
-        (incoming ? '' : '<button type="button" class="cancel-btn" aria-label="Cancel upload" title="Cancel upload">×</button>') +
+        '<button type="button" class="cancel-btn" aria-label="' + cancelLabel + '" title="' + cancelLabel + '">' + TRASH_ICON + '</button>' +
         '</div><div class="progress-bar-container" role="progressbar"><div class="progress-bar-fill"></div></div>' +
         '<div class="progress-stats"><span></span><span></span></div>';
     var title = row.querySelector('.progress-info > span');
@@ -295,6 +298,7 @@ function transferRow(filename, incoming) {
     var fill = row.querySelector('.progress-bar-fill');
     var percent = row.querySelector('.progress-percent');
     var stats = row.querySelectorAll('.progress-stats span');
+    var cancel = row.querySelector('.cancel-btn');
     var lastPercent;
     function update(loaded, total, speed) {
         // Only the host's response confirms completion, even when all bytes have left the device.
@@ -312,7 +316,7 @@ function transferRow(filename, incoming) {
         if (stats[0].textContent !== bytes) stats[0].textContent = bytes;
         if (stats[1].textContent !== rate) stats[1].textContent = rate;
     }
-    return { row, update };
+    return { row, update, cancel };
 }
 
 function handleServerUploadProgress(data) {
@@ -337,10 +341,25 @@ function handleServerUploadProgress(data) {
         item = serverUploadItems[key] = transferRow(fname, true);
         item.started = now;
         item.firstBytes = loaded;
+        item.cancel.onclick = function () { cancelServerUpload(key); };
         container.appendChild(item.row);
     }
     var elapsed = now - item.started;
     item.update(loaded, data.total, elapsed > 400 ? (loaded - item.firstBytes) * 1000 / elapsed : 0);
+}
+
+function cancelServerUpload(key) {
+    var item = serverUploadItems[key];
+    if (!item) return;
+    delete serverUploadItems[key];
+    item.row.remove();
+    fetch('/api/upload/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: key })
+    }).then(function (r) {
+        if (r.status === 401) askPassword();
+    }).catch(function () {});
 }
 
 var uploadQueue = [];
@@ -371,7 +390,8 @@ function renderWaitingUploads() {
         var cancel = document.createElement('button');
         cancel.type = 'button';
         cancel.className = 'cancel-btn';
-        cancel.textContent = '×';
+        cancel.innerHTML = TRASH_ICON;
+        cancel.title = 'Cancel ' + file.name;
         cancel.setAttribute('aria-label', 'Cancel ' + file.name);
         cancel.onclick = function () {
             uploadQueue.splice(start + i, 1);
@@ -429,7 +449,7 @@ function uploadSingleFile(file, transfer, done) {
     var xhr = new XMLHttpRequest();
     xhr.open('PUT', '/api/upload?file=' + encodeURIComponent(file.name), true);
     xhr.setRequestHeader('X-File-Size', String(file.size));
-    transfer.row.querySelector('.cancel-btn').onclick = function () {
+    transfer.cancel.onclick = function () {
         xhr.abort();
         showNotification('Cancelled: ', false, file.name);
         cleanup();

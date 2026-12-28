@@ -708,7 +708,12 @@ impl Dashboard {
         } else {
             PathBuf::from(&self.settings.storage_folder)
         };
-        match self.docs.room.set_storage(&parent) {
+        let result = if self.settings.storage_folder.is_empty() {
+            self.docs.room.reset_storage(&parent)
+        } else {
+            self.docs.room.set_storage(&parent)
+        };
+        match result {
             Ok(()) => {
                 self.storage_applied = self.settings.storage_folder.clone();
                 self.settings_dirty = true;
@@ -750,8 +755,7 @@ impl Dashboard {
                     certificate_actions(ui, &mut self.notice, &ca.certificate);
                 });
                 if authorities.len() > 1
-                    && ui
-                        .button(RichText::new("Remove").color(widgets::DANGER()))
+                    && widgets::glyph_button(ui, Glyph::Trash, "Remove certificate", true, true)
                         .clicked()
                 {
                     remove = Some(index);
@@ -812,6 +816,37 @@ impl Dashboard {
             // The heading-to-action gap is slightly tighter than the rest of
             // the card's vertical rhythm.
             ui.spacing_mut().item_spacing.y = 9.;
+        }
+        let uploads = self.docs.room.uploads();
+        if !uploads.is_empty() {
+            signal::section(
+                ui,
+                "Incoming transfers",
+                if wide { 18. } else { 16. },
+                |ui| {
+                    ui.label(
+                        RichText::new(format!("{} ACTIVE", uploads.len()))
+                            .size(11.)
+                            .color(MUTED()),
+                    );
+                },
+            );
+            for upload in &uploads {
+                if widgets::transfer_row(
+                    ui,
+                    "Incoming",
+                    &upload.filename,
+                    upload.loaded,
+                    upload.total,
+                    upload.speed,
+                    "Cancel incoming transfer",
+                ) {
+                    self.docs.room.cancel_upload(&upload.id);
+                }
+            }
+            ui.add_space(6.);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
         }
         signal::section(ui, "Shared files", if wide { 24. } else { 22. }, |ui| {
             let count = files.len();
@@ -917,9 +952,14 @@ impl Dashboard {
                     };
                     let actions = |ui: &mut egui::Ui| {
                         let save = ui.button("Save as…").clicked();
-                        let remove = ui
-                            .button(RichText::new("Remove").color(widgets::DANGER()))
-                            .clicked();
+                        let remove = widgets::glyph_button(
+                            ui,
+                            Glyph::Trash,
+                            "Remove shared file",
+                            true,
+                            true,
+                        )
+                        .clicked();
                         (save, remove)
                     };
                     if width >= 360. {
@@ -1703,6 +1743,7 @@ impl Drop for Dashboard {
             crate::android_host::set_notice_sender(None);
             crate::android_host::keyboard_field(None, false);
         }
+        self.peer.cancel_transfers();
         self.running = None;
     }
 }

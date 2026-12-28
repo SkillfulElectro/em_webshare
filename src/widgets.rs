@@ -210,6 +210,16 @@ pub fn take_keyboard_field(ctx: &egui::Context) -> Option<(KeyboardField, bool)>
 
 #[cfg(any(target_os = "android", test))]
 fn record_keyboard_field(response: &egui::Response, password: bool, multiline: bool) {
+    record_keyboard_field_with(response, password, multiline, false);
+}
+
+#[cfg(any(target_os = "android", test))]
+fn record_keyboard_field_with(
+    response: &egui::Response,
+    password: bool,
+    multiline: bool,
+    pressed: bool,
+) {
     let ctx = &response.ctx;
     let id = response.id;
     if response.enabled() && ctx.memory(|memory| memory.has_focus(id)) {
@@ -219,7 +229,10 @@ fn record_keyboard_field(response: &egui::Response, password: bool, multiline: b
             password,
             multiline,
         };
-        let reopen = response.clicked() || response.long_touched();
+        let reopen = pressed
+            || response.clicked()
+            || response.long_touched()
+            || response.secondary_clicked();
         ctx.data_mut(|data| data.insert_temp(KEYBOARD_FIELD, Some((field, reopen))));
     }
 }
@@ -364,7 +377,21 @@ fn text_field_with_mode(
         #[cfg(not(target_os = "android"))]
         let response = ui.add(field);
         #[cfg(any(target_os = "android", test))]
-        record_keyboard_field(&response, _password, _multiline);
+        let pressed = {
+            // egui only focuses an unfocused touch field when the finger
+            // lifts, and only treats the gesture as a click if it was short.
+            // Hand the field to Android on the press itself so a tap or a
+            // press-and-hold opens the keyboard immediately.
+            let pressed = response.enabled()
+                && response.is_pointer_button_down_on()
+                && ui.input(|input| input.pointer.primary_pressed());
+            if pressed {
+                response.request_focus();
+            }
+            pressed
+        };
+        #[cfg(any(target_os = "android", test))]
+        record_keyboard_field_with(&response, _password, _multiline, pressed);
         #[cfg(target_os = "android")]
         if response.enabled() {
             let shrinking = ui.ctx().data(|data| {
@@ -593,8 +620,8 @@ fn tapping_away_or_switching_fields_moves_keyboard_focus() {
     frame(down);
     assert_eq!(frame(up).0, Some(first_id));
     let (down, up) = gesture(second_rect.center());
-    assert_eq!(frame(down).0, Some(first_id));
-    assert_eq!(frame(vec![]).0, Some(first_id));
+    assert_eq!(frame(down).0, Some(second_id));
+    assert_eq!(frame(vec![]).0, Some(second_id));
     assert_eq!(frame(up).0, Some(second_id));
     assert!(!ctx.memory(|memory| memory.has_focus(first_id)));
 
@@ -1526,6 +1553,173 @@ pub fn spinner(ui: &mut egui::Ui, size: f32) {
         points,
         egui::Stroke::new(3.0_f32, ui.visuals().strong_text_color()),
     ));
+}
+
+/// An icon-only button with a text alternative for accessibility.
+pub fn glyph_button(
+    ui: &mut egui::Ui,
+    glyph: crate::signal::Glyph,
+    label: &str,
+    danger: bool,
+    enabled: bool,
+) -> egui::Response {
+    let enabled = enabled && ui.is_enabled();
+    let target = ui.spacing().interact_size.max(egui::vec2(40., 40.));
+    let (rect, response) = ui.allocate_exact_size(
+        target,
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let fill = if !enabled {
+        ui.visuals().widgets.noninteractive.bg_fill
+    } else if response.is_pointer_button_down_on() {
+        PRIMARY_PRESSED()
+    } else if response.hovered() {
+        HOVER()
+    } else {
+        RAISED()
+    };
+    ui.painter().rect_filled(rect, 8., fill);
+    if enabled && (response.hovered() || response.has_focus()) {
+        ui.painter().rect_stroke(
+            rect.shrink(1.),
+            8.,
+            egui::Stroke::new(2.0_f32, FOCUS()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let color = if !enabled {
+        MUTED()
+    } else if danger {
+        DANGER()
+    } else {
+        INK()
+    };
+    glyph.paint(ui.painter(), rect.center(), 19., color);
+    if enabled {
+        response.on_hover_text(label)
+    } else {
+        response.on_disabled_hover_text(label)
+    }
+}
+
+pub fn format_transfer_size(bytes: u64) -> String {
+    const UNITS: [(&str, u64); 4] = [
+        ("GB", 1024 * 1024 * 1024),
+        ("MB", 1024 * 1024),
+        ("KB", 1024),
+        ("B", 1),
+    ];
+    let (unit, scale) = UNITS
+        .into_iter()
+        .find(|(_, scale)| bytes >= *scale)
+        .unwrap_or(("B", 1));
+    if scale == 1 {
+        format!("{bytes} {unit}")
+    } else {
+        format!("{:.1} {unit}", bytes as f64 / scale as f64)
+    }
+}
+
+pub fn format_transfer_speed(bytes_per_second: f64) -> String {
+    if !bytes_per_second.is_finite() || bytes_per_second <= 0. {
+        return "—".into();
+    }
+    const UNITS: [(&str, f64); 4] = [
+        ("GB/s", 1024. * 1024. * 1024.),
+        ("MB/s", 1024. * 1024.),
+        ("KB/s", 1024.),
+        ("B/s", 1.),
+    ];
+    let (unit, scale) = UNITS
+        .into_iter()
+        .find(|(_, scale)| bytes_per_second >= *scale)
+        .unwrap_or(("B/s", 1.));
+    if scale == 1. {
+        format!("{:.0} {unit}", bytes_per_second)
+    } else {
+        format!("{:.1} {unit}", bytes_per_second / scale)
+    }
+}
+
+/// A compact transfer row with size, speed, percentage, progress bar and cancel.
+/// Returns true when the trash button was clicked.
+pub fn transfer_row(
+    ui: &mut egui::Ui,
+    direction: &str,
+    name: &str,
+    loaded: u64,
+    total: u64,
+    speed: f64,
+    cancel_label: &str,
+) -> bool {
+    let mut cancel = false;
+    egui::Frame::new()
+        .fill(RAISED())
+        .stroke(egui::Stroke::new(1.0_f32, LINE()))
+        .inner_margin(10)
+        .corner_radius(10)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width((ui.available_width() - 56.).max(60.));
+                    ui.add(
+                        egui::Label::new(RichText::new(format!("{direction} · {name}")).strong())
+                            .truncate(),
+                    )
+                    .on_hover_text(name);
+                    let percent = if total > 0 {
+                        (loaded.min(total) as f64 * 100. / total as f64).round()
+                    } else {
+                        0.
+                    };
+                    let total_text = if total > 0 {
+                        format_transfer_size(total)
+                    } else {
+                        "—".into()
+                    };
+                    ui.label(
+                        RichText::new(format!(
+                            "{} / {}  ·  {}  ·  {:.0}%",
+                            format_transfer_size(loaded),
+                            total_text,
+                            format_transfer_speed(speed),
+                            percent
+                        ))
+                        .small()
+                        .color(MUTED()),
+                    );
+                });
+                if ui
+                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        glyph_button(ui, crate::signal::Glyph::Trash, cancel_label, true, true)
+                    })
+                    .inner
+                    .clicked()
+                {
+                    cancel = true;
+                }
+            });
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 3., LINE());
+            let fraction = if total > 0 {
+                (loaded as f32 / total as f32).clamp(0., 1.)
+            } else {
+                0.
+            };
+            if fraction > 0. {
+                let mut fill = rect;
+                fill.max.x = rect.min.x + rect.width() * fraction;
+                ui.painter().rect_filled(fill, 3., PRIMARY());
+            }
+        });
+    cancel
 }
 
 #[derive(Clone, Copy)]

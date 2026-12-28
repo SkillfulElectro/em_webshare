@@ -384,6 +384,7 @@ pub enum Glyph {
     External,
     Plus,
     Close,
+    Trash,
     Folder,
     File,
     Wifi,
@@ -433,6 +434,13 @@ impl Glyph {
             Self::Close => {
                 line(&[(6., 6.), (18., 18.)]);
                 line(&[(18., 6.), (6., 18.)]);
+            }
+            Self::Trash => {
+                line(&[(4., 7.), (20., 7.)]);
+                line(&[(9., 4.), (15., 4.)]);
+                line(&[(6., 7.), (7., 20.), (17., 20.), (18., 7.)]);
+                line(&[(10., 10.), (10., 17.)]);
+                line(&[(14., 10.), (14., 17.)]);
             }
             Self::Folder => line(&[
                 (3., 5.),

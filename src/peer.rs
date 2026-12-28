@@ -1,15 +1,76 @@
 use crate::share::{transfer_buffer, Entry, History, Shared};
 use anyhow::{ensure, Context, Result};
 use base64::Engine;
+use futures_util::StreamExt;
 use reqwest::{header, multipart, Client, Url};
 use rustls::{
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     pki_types::{CertificateDer, ServerName, UnixTime},
     DigitallySignedStruct, SignatureScheme,
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::bytes::{Buf, Bytes};
+
+/// Live progress and cancellation for one upload or download. The UI reads the
+/// counters while the network task updates them.
+#[derive(Clone)]
+pub struct TransferControl {
+    loaded: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+    cancelled: Arc<AtomicBool>,
+    started: Instant,
+}
+
+impl TransferControl {
+    pub fn new(total: u64) -> Self {
+        Self {
+            loaded: Arc::new(AtomicU64::new(0)),
+            total: Arc::new(AtomicU64::new(total)),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            started: Instant::now(),
+        }
+    }
+
+    pub fn loaded(&self) -> u64 {
+        self.loaded.load(Ordering::Relaxed)
+    }
+
+    pub fn total(&self) -> u64 {
+        self.total.load(Ordering::Relaxed)
+    }
+
+    pub fn set_total(&self, total: u64) {
+        self.total.store(total, Ordering::Relaxed);
+    }
+
+    pub fn set_loaded(&self, loaded: u64) {
+        self.loaded.store(loaded, Ordering::Relaxed);
+    }
+
+    pub fn speed(&self) -> f64 {
+        let elapsed = self.started.elapsed().as_secs_f64();
+        if elapsed > 0.15 {
+            self.loaded() as f64 / elapsed
+        } else {
+            0.
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
 
 #[derive(Clone)]
 pub struct Peer {
@@ -321,15 +382,49 @@ impl Peer {
     }
     pub async fn upload(
         &self,
-        (source, size): (std::sync::Arc<crate::share::TemporaryFile>, u64),
+        source: (std::sync::Arc<crate::share::TemporaryFile>, u64),
         name: &str,
     ) -> Result<()> {
+        self.upload_with(source, name, None).await
+    }
+
+    pub async fn upload_with(
+        &self,
+        (source, size): (std::sync::Arc<crate::share::TemporaryFile>, u64),
+        name: &str,
+        control: Option<TransferControl>,
+    ) -> Result<()> {
+        if control.as_ref().is_some_and(|control| {
+            control.set_total(size);
+            control.cancelled()
+        }) {
+            anyhow::bail!("Upload cancelled");
+        }
         if let Some(quic) = &self.quic {
-            return self.upload_quic(quic, source.reopen()?, name, size).await;
+            return self
+                .upload_quic(quic, source.reopen()?, name, size, control.as_ref())
+                .await;
         }
         let file = tokio::fs::File::from_std(source.reopen()?);
         let capacity = transfer_buffer(Some(size));
-        let stream = tokio_util::io::ReaderStream::with_capacity(file, capacity);
+        let progress = control.clone();
+        let mut sent = 0u64;
+        let stream =
+            tokio_util::io::ReaderStream::with_capacity(file, capacity).map(move |chunk| {
+                if let Some(control) = &progress {
+                    if control.cancelled() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::Interrupted,
+                            "Upload cancelled",
+                        ));
+                    }
+                    if let Ok(bytes) = &chunk {
+                        sent += bytes.len() as u64;
+                        control.set_loaded(sent);
+                    }
+                }
+                chunk
+            });
         let body = reqwest::Body::wrap_stream(stream);
         let url = self.origin.join("api/upload")?;
         let request = if self.raw_upload {
@@ -350,14 +445,33 @@ impl Peer {
             .send()
             .await?
             .error_for_status()?;
+        if control.as_ref().is_some_and(TransferControl::cancelled) {
+            anyhow::bail!("Upload cancelled");
+        }
         Ok(())
     }
+
     pub async fn download(&self, room: Shared, generation: u64, name: &str) -> Result<()> {
+        self.download_with(room, generation, name, None).await
+    }
+
+    pub async fn download_with(
+        &self,
+        room: Shared,
+        generation: u64,
+        name: &str,
+        control: Option<TransferControl>,
+    ) -> Result<()> {
         if room.generation() != generation {
             return Err(crate::share::SessionChanged.into());
         }
+        if control.as_ref().is_some_and(TransferControl::cancelled) {
+            anyhow::bail!("Download cancelled");
+        }
         if let Some(quic) = &self.quic {
-            return self.download_quic(quic, room, generation, name).await;
+            return self
+                .download_quic(quic, room, generation, name, control.as_ref())
+                .await;
         }
         let mut response = self
             .client
@@ -367,13 +481,28 @@ impl Peer {
             .send()
             .await?
             .error_for_status()?;
+        let total = response.content_length().unwrap_or_default();
+        if let Some(control) = &control {
+            control.set_total(total);
+        }
         let file = room.staging_for(generation)?;
         let mut dest = tokio::io::BufWriter::with_capacity(
-            transfer_buffer(response.content_length()),
+            transfer_buffer(Some(total)),
             tokio::fs::File::from_std(file.reopen()?),
         );
+        let mut received = 0u64;
         while let Some(chunk) = response.chunk().await? {
+            if let Some(control) = &control {
+                if control.cancelled() {
+                    anyhow::bail!("Download cancelled");
+                }
+                received += chunk.len() as u64;
+                control.set_loaded(received);
+            }
             dest.write_all(&chunk).await?;
+        }
+        if control.as_ref().is_some_and(TransferControl::cancelled) {
+            anyhow::bail!("Download cancelled");
         }
         dest.flush().await?;
         drop(dest);
@@ -388,6 +517,7 @@ impl Peer {
         source: std::fs::File,
         name: &str,
         size: u64,
+        control: Option<&TransferControl>,
     ) -> Result<()> {
         let mut url = self.origin.join("api/upload")?;
         url.query_pairs_mut().append_pair("file", name);
@@ -404,6 +534,9 @@ impl Peer {
         let mut buffer = vec![0u8; capacity];
         let mut sent = 0u64;
         loop {
+            if control.is_some_and(TransferControl::cancelled) {
+                anyhow::bail!("Upload cancelled");
+            }
             let read = file.read(&mut buffer).await?;
             if read == 0 {
                 break;
@@ -412,6 +545,12 @@ impl Peer {
                 .send_data(Bytes::copy_from_slice(&buffer[..read]))
                 .await?;
             sent += read as u64;
+            if let Some(control) = control {
+                control.set_loaded(sent);
+            }
+        }
+        if control.is_some_and(TransferControl::cancelled) {
+            anyhow::bail!("Upload cancelled");
         }
         ensure!(sent == size, "The file changed while it was being sent");
         stream.finish().await?;
@@ -433,6 +572,7 @@ impl Peer {
         room: Shared,
         generation: u64,
         name: &str,
+        control: Option<&TransferControl>,
     ) -> Result<()> {
         let mut url = self.origin.join("api/download")?;
         url.query_pairs_mut().append_pair("file", name);
@@ -454,6 +594,9 @@ impl Peer {
             .get(header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<u64>().ok());
+        if let Some(control) = control {
+            control.set_total(size.unwrap_or_default());
+        }
         let file = room.staging_for(generation)?;
         let mut dest = tokio::io::BufWriter::with_capacity(
             transfer_buffer(size),
@@ -461,13 +604,22 @@ impl Peer {
         );
         let mut received = 0u64;
         while let Some(mut chunk) = stream.recv_data().await? {
+            if control.is_some_and(TransferControl::cancelled) {
+                anyhow::bail!("Download cancelled");
+            }
             while chunk.has_remaining() {
                 let data = chunk.chunk();
                 dest.write_all(data).await?;
                 let len = data.len();
                 received += len as u64;
+                if let Some(control) = control {
+                    control.set_loaded(received);
+                }
                 chunk.advance(len);
             }
+        }
+        if control.is_some_and(TransferControl::cancelled) {
+            anyhow::bail!("Download cancelled");
         }
         ensure!(
             size.is_none_or(|size| size == received),

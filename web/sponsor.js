@@ -6,7 +6,7 @@
     const media = root + 'sponsor-media/';
     const element = key => document.getElementById('sponsor-' + key);
     const title = element('title'), message = element('message');
-    const thumbnail = {element: element('art'), fallback: '/sponsor.png'};
+    const thumbnail = {element: element('art-image'), tile: element('art')};
     const background = {element: element('background')};
     const sound = element('sound'), refresh = element('refresh'), visit = element('visit');
     const status = element('status');
@@ -79,12 +79,9 @@
     async function artwork(slot, url) {
         slot.request?.abort();
         slot.request = null;
-        if (slot.fallback) {
-            slot.element.src = slot.fallback;
-        } else {
-            slot.element.hidden = true;
-            slot.element.removeAttribute('src');
-        }
+        slot.element.hidden = true;
+        slot.element.removeAttribute('src');
+        slot.tile?.removeAttribute?.('data-has-art');
         if (slot.url) URL.revokeObjectURL(slot.url);
         slot.url = null;
         if (!validMedia(url, '.png')) return;
@@ -103,6 +100,7 @@
                 if (request.signal.aborted) return;
                 slot.element.src = slot.url = candidate;
                 slot.element.hidden = false;
+                slot.tile?.setAttribute?.('data-has-art', '');
             } finally {
                 if (slot.url !== candidate) URL.revokeObjectURL(candidate);
             }

@@ -1,20 +1,27 @@
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     io::Write,
-    sync::{Arc, OnceLock, Weak},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, OnceLock, Weak,
+    },
+    time::Instant,
 };
-use tempfile::{NamedTempFile, TempDir};
+use tempfile::{NamedTempFile, TempDir, TempPath};
 use tokio::sync::{broadcast, watch};
 
 pub type Shared = Arc<Room>;
 
 /// Keep a private directory alive until the last transfer or save releases its
 /// file. The file is dropped first, before TempDir removes the directory.
+/// Files published into a chosen folder stay there after the session ends.
 pub struct TemporaryFile {
     file: NamedTempFile,
-    _dir: Arc<TempDir>,
+    _dir: Option<Arc<TempDir>>,
+    persistent: bool,
+    keep: bool,
 }
 
 impl std::ops::Deref for TemporaryFile {
@@ -50,47 +57,86 @@ pub(crate) fn transfer_buffer(size: Option<u64>) -> usize {
         .clamp(1, TRANSFER_BUFFER as u64) as usize
 }
 
+pub(crate) struct ActiveUpload {
+    name: String,
+    total: u64,
+    loaded: AtomicU64,
+    generation: u64,
+    started: Instant,
+    cancelled: AtomicBool,
+}
+
+pub struct UploadProgress {
+    pub id: String,
+    pub filename: String,
+    pub loaded: u64,
+    pub total: u64,
+    pub speed: f64,
+}
+
 pub struct Incoming {
     room: Shared,
     generation: u64,
     name: String,
     loaded: u64,
-    last_update: std::time::Instant,
-    progress_id: Option<uuid::Uuid>,
+    last_update: Instant,
+    id: uuid::Uuid,
+    entry: Arc<ActiveUpload>,
+    announced: bool,
     total: u64,
 }
 
 impl Incoming {
     pub fn new(room: Shared, generation: u64, name: String, total: u64) -> Self {
+        let id = uuid::Uuid::new_v4();
+        let entry = Arc::new(ActiveUpload {
+            name: name.clone(),
+            total,
+            loaded: AtomicU64::new(0),
+            generation,
+            started: Instant::now(),
+            cancelled: AtomicBool::new(false),
+        });
+        room.uploads.lock().insert(id, entry.clone());
+        let _ = room.changes.send_replace(());
         Self {
             room,
             generation,
             name,
             total,
             loaded: 0,
-            last_update: std::time::Instant::now(),
-            progress_id: None,
+            last_update: Instant::now(),
+            id,
+            entry,
+            announced: false,
         }
     }
 
     pub fn advance(&mut self, bytes: usize) {
         self.loaded += bytes as u64;
+        self.entry.loaded.store(self.loaded, Ordering::Relaxed);
         if self.last_update.elapsed() >= std::time::Duration::from_millis(250) {
             self.notify(false);
-            self.last_update = std::time::Instant::now();
+            self.last_update = Instant::now();
         }
     }
 
+    pub fn cancelled(&self) -> bool {
+        self.entry.cancelled.load(Ordering::Relaxed)
+    }
+
     fn notify(&mut self, done: bool) {
-        if (done && self.progress_id.is_none()) || self.room.events.receiver_count() == 0 {
+        if (done && !self.announced) || self.room.events.receiver_count() == 0 {
             return;
+        }
+        if !done {
+            self.announced = true;
         }
         let files = self.room.files.read();
         if files.generation != self.generation {
             return;
         }
-        let id = self.progress_id.get_or_insert_with(uuid::Uuid::new_v4);
-        let payload = serde_json::json!({"id": id.to_string(), "filename": self.name, "loaded": self.loaded, "total": self.total, "done": done});
+        let payload = serde_json::json!({"id": self.id.to_string(), "filename": self.name, "loaded": self.loaded, "total": self.total, "done": done});
         let _ = self
             .room
             .events
@@ -101,6 +147,8 @@ impl Incoming {
 impl Drop for Incoming {
     fn drop(&mut self) {
         self.notify(true);
+        self.room.uploads.lock().remove(&self.id);
+        let _ = self.room.changes.send_replace(());
     }
 }
 
@@ -282,12 +330,14 @@ pub struct Room {
     private_root: RwLock<Option<std::path::PathBuf>>,
     files: RwLock<Catalog>,
     chat: RwLock<(u64, VecDeque<Arc<Message>>)>,
+    uploads: parking_lot::Mutex<HashMap<uuid::Uuid, Arc<ActiveUpload>>>,
     changes: watch::Sender<()>,
     pub events: broadcast::Sender<(&'static str, Arc<str>)>,
 }
 
 struct Storage {
     parent: std::path::PathBuf,
+    persistent: bool,
     dir: Option<Arc<TempDir>>,
     retired: Vec<Weak<TempDir>>,
 }
@@ -308,6 +358,40 @@ impl Storage {
         let dir = Self::create(&self.parent)?;
         self.dir = Some(dir.clone());
         Ok(dir)
+    }
+
+    fn log_path(&self) -> Option<std::path::PathBuf> {
+        if self.persistent {
+            let path = self.parent.join("chat.txt");
+            path.exists().then_some(path)
+        } else {
+            self.dir.as_ref().map(|dir| dir.path().join("chat.txt"))
+        }
+    }
+
+    fn chat_log(&mut self) -> std::io::Result<(std::path::PathBuf, Option<Arc<TempDir>>)> {
+        if self.persistent {
+            std::fs::create_dir_all(&self.parent)?;
+            let path = self.parent.join("chat.txt");
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .open(&path)?;
+            Ok((path, None))
+        } else {
+            let dir = self.directory()?;
+            Ok((dir.path().join("chat.txt"), Some(dir)))
+        }
+    }
+
+    fn staging_file(&mut self) -> std::io::Result<(NamedTempFile, Option<Arc<TempDir>>, bool)> {
+        if self.persistent {
+            std::fs::create_dir_all(&self.parent)?;
+            Ok((NamedTempFile::new_in(&self.parent)?, None, true))
+        } else {
+            let dir = self.directory()?;
+            Ok((NamedTempFile::new_in(dir.path())?, Some(dir), false))
+        }
     }
 
     fn retire(&mut self) -> Option<Arc<TempDir>> {
@@ -360,12 +444,14 @@ impl Room {
         Ok(Arc::new(Self {
             storage: RwLock::new(Storage {
                 parent: parent.to_owned(),
+                persistent: false,
                 dir: None,
                 retired: Vec::new(),
             }),
             private_root: Default::default(),
             files: Default::default(),
             chat: Default::default(),
+            uploads: Default::default(),
             changes: watch::channel(()).0,
             events: broadcast::channel(128).0,
         }))
@@ -375,15 +461,28 @@ impl Room {
         *self.private_root.write() = Some(root);
     }
 
-    /// Existing published files keep their original directory alive. Only new
-    /// imports/uploads use the selected storage folder. Copy the complete chat
-    /// log too, including messages no longer in the recent-history cache.
+    /// Chooses a real folder for uploads and imports. Files are written
+    /// directly there with their real names and stay on disk after storage is
+    /// switched off or the room restarts. Existing files keep their lease.
     pub(crate) fn set_storage(&self, parent: &std::path::Path) -> anyhow::Result<()> {
+        self.switch_storage(parent, true)
+    }
+
+    /// Returns to the app's private temporary storage. Starting a room,
+    /// restarting or stopping clears these private folders and their files.
+    pub(crate) fn reset_storage(&self, parent: &std::path::Path) -> anyhow::Result<()> {
+        self.switch_storage(parent, false)
+    }
+
+    fn switch_storage(&self, parent: &std::path::Path, persistent: bool) -> anyhow::Result<()> {
         anyhow::ensure!(parent.is_absolute(), "Choose an absolute filesystem path");
         // Posts and resets take the chat lock before the directory lock too.
         // This keeps the log copy and directory switch atomic with chat writes.
         let _chat = self.chat.write();
         let mut storage = self.storage.write();
+        if storage.persistent == persistent && storage.parent == parent {
+            return Ok(());
+        }
         anyhow::ensure!(
             !storage
                 .dir
@@ -393,35 +492,95 @@ impl Room {
                     .retired
                     .iter()
                     .filter_map(Weak::upgrade)
-                    .any(|dir| parent.starts_with(dir.path())),
+                    .any(|dir| parent.starts_with(dir.path()))
+                && !(persistent
+                    && storage.persistent
+                    && parent != storage.parent
+                    && parent.starts_with(&storage.parent)),
             "Choose a folder outside the app's private temporary subfolders"
         );
         std::fs::create_dir_all(parent)?;
-        let next = Storage::create(parent)?;
-        let probe = NamedTempFile::new_in(next.path())?;
-        drop(probe);
-        let log = next.path().join("chat.txt");
-        if let Some(dir) = &storage.dir {
-            std::fs::copy(dir.path().join("chat.txt"), &log)?;
+        let old_log = storage.log_path();
+        let next_dir = if persistent {
+            let probe = NamedTempFile::new_in(parent)?;
+            drop(probe);
+            None
+        } else {
+            Some(Storage::create(parent)?)
+        };
+        let new_log = if persistent {
+            parent.join("chat.txt")
+        } else {
+            next_dir
+                .as_ref()
+                .expect("temporary folder")
+                .path()
+                .join("chat.txt")
+        };
+        if let Some(log) = &old_log {
+            if log.exists() && log != &new_log {
+                std::fs::copy(log, &new_log)?;
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&new_log)?
+                    .sync_data()?;
+            }
         }
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(log)?
-            .sync_data()?;
         let previous = storage.retire();
         storage.parent = parent.to_owned();
-        // Merely choosing storage must not leave an empty temporary folder.
-        if previous.is_some() {
-            storage.dir = Some(next.clone());
+        storage.persistent = persistent;
+        if !persistent && (old_log.is_some() || previous.is_some()) {
+            storage.dir = next_dir;
         }
+        let remove_old_log = old_log.as_ref().is_some_and(|log| log != &new_log);
         drop(storage);
-        if let Some(dir) = &previous {
-            // The current directory now owns the complete log. Files and
-            // transfers may still lease the old directory, but not its log.
-            let _ = std::fs::remove_file(dir.path().join("chat.txt"));
+        if remove_old_log {
+            if let Some(log) = &old_log {
+                let _ = std::fs::remove_file(log);
+            }
         }
         drop(previous);
         Ok(())
+    }
+
+    /// Incoming uploads that are still writing in the current room.
+    pub fn uploads(&self) -> Vec<UploadProgress> {
+        let generation = self.generation();
+        let now = Instant::now();
+        self.uploads
+            .lock()
+            .iter()
+            .filter(|(_, upload)| {
+                upload.generation == generation && !upload.cancelled.load(Ordering::Relaxed)
+            })
+            .map(|(id, upload)| {
+                let loaded = upload.loaded.load(Ordering::Relaxed);
+                let elapsed = now.duration_since(upload.started).as_secs_f64();
+                UploadProgress {
+                    id: id.to_string(),
+                    filename: upload.name.clone(),
+                    loaded,
+                    total: upload.total,
+                    speed: if elapsed > 0.15 {
+                        loaded as f64 / elapsed
+                    } else {
+                        0.
+                    },
+                }
+            })
+            .collect()
+    }
+
+    pub(crate) fn cancel_upload(&self, id: &str) -> bool {
+        let Ok(id) = uuid::Uuid::parse_str(id) else {
+            return false;
+        };
+        let uploads = self.uploads.lock();
+        let Some(upload) = uploads.get(&id) else {
+            return false;
+        };
+        upload.cancelled.store(true, Ordering::Relaxed);
+        true
     }
 
     /// Empties the shared files and chat. Starting a new share begins a fresh
@@ -433,7 +592,18 @@ impl Room {
         // Drop the old files outside the locks: unlinking can take time.
         let mut files = self.files.write();
         let mut chat = self.chat.write();
-        let previous_dir = self.storage.write().retire();
+        let (previous_dir, persistent_log) = {
+            let mut storage = self.storage.write();
+            let log = storage.persistent.then(|| storage.parent.join("chat.txt"));
+            (storage.retire(), log)
+        };
+        {
+            let uploads = self.uploads.lock();
+            for upload in uploads.values() {
+                upload.cancelled.store(true, Ordering::Relaxed);
+            }
+            uploads.clear();
+        }
         files.generation += 1;
         let previous_files = std::mem::take(&mut files.entries);
         files.snapshot.take();
@@ -447,6 +617,10 @@ impl Room {
         if let Some(dir) = &previous_dir {
             let _ = std::fs::remove_file(dir.path().join("chat.txt"));
         }
+        if let Some(log) = &persistent_log {
+            let _ = std::fs::remove_file(log);
+        }
+        // Persistent files are kept on disk when the catalog is cleared.
         drop(previous_files);
         drop(previous_dir);
         self.changes.send_replace(());
@@ -461,17 +635,24 @@ impl Room {
     /// No private folder or chat.txt is allocated until the next file or post.
     pub(crate) fn storage_path(&self) -> std::path::PathBuf {
         let storage = self.storage.read();
-        storage
-            .dir
-            .as_ref()
-            .map_or_else(|| storage.parent.clone(), |dir| dir.path().to_owned())
+        if storage.persistent {
+            storage.parent.clone()
+        } else {
+            storage
+                .dir
+                .as_ref()
+                .map_or_else(|| storage.parent.clone(), |dir| dir.path().to_owned())
+        }
     }
 
     pub fn staging(&self) -> std::io::Result<TemporaryFile> {
-        let dir = self.storage.write().directory()?;
+        let mut storage = self.storage.write();
+        let (file, _dir, persistent) = storage.staging_file()?;
         Ok(TemporaryFile {
-            file: NamedTempFile::new_in(dir.path())?,
-            _dir: dir,
+            file,
+            _dir,
+            persistent,
+            keep: false,
         })
     }
 
@@ -509,13 +690,22 @@ impl Room {
     ) -> anyhow::Result<()> {
         let name = Self::filename(name)?;
         let size = file.as_file().metadata()?.len();
+        let persistent = file.persistent;
+        let parent = file
+            .path()
+            .parent()
+            .expect("staging file has a directory")
+            .to_owned();
         let mut files = self.files.write();
         if files.generation != generation {
             return Err(SessionChanged.into());
         }
         let mut unique = name.to_owned();
         let mut n = 2;
-        while files.entries.contains_key(&unique) {
+        let available = |unique: &str, entries: &BTreeMap<String, (Entry, Arc<TemporaryFile>)>| {
+            !entries.contains_key(unique) && (!persistent || !parent.join(unique).exists())
+        };
+        while !available(&unique, &files.entries) {
             let path = std::path::Path::new(name);
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
             unique = format!("{stem} ({n})");
@@ -525,10 +715,27 @@ impl Room {
             }
             n += 1;
         }
+        let stored = if persistent {
+            let final_path = parent.join(&unique);
+            let handle = file
+                .file
+                .persist_noclobber(&final_path)
+                .map_err(|error| anyhow::Error::from(error.error))?;
+            let mut path = TempPath::try_from_path(final_path)?;
+            path.disable_cleanup(true);
+            TemporaryFile {
+                file: NamedTempFile::from_parts(handle, path),
+                _dir: None,
+                persistent: true,
+                keep: true,
+            }
+        } else {
+            file
+        };
         files.snapshot.take();
         files.entries.insert(
             unique.clone(),
-            (Entry { name: unique, size }, Arc::new(file)),
+            (Entry { name: unique, size }, Arc::new(stored)),
         );
         let _ = self.events.send(("file_added", "{}".into()));
         drop(files);
@@ -583,12 +790,16 @@ impl Room {
     }
     pub fn remove(&self, name: &str) {
         let mut files = self.files.write();
-        let Some(removed) = files.entries.remove(name) else {
+        let Some((_, removed)) = files.entries.remove(name) else {
             return;
         };
         files.snapshot.take();
         drop(files);
+        let path = removed.keep.then(|| removed.path().to_owned());
         drop(removed);
+        if let Some(path) = path {
+            let _ = std::fs::remove_file(path);
+        }
         let _ = self.events.send(("file_deleted", "{}".into()));
         self.changes.send_replace(());
     }
@@ -621,11 +832,11 @@ impl Room {
         };
         // Save before acknowledging or broadcasting. A failed disk write must
         // not create a message visible only in memory or consume a message id.
-        let dir = self.storage.write().directory()?;
+        let (log_path, dir) = self.storage.write().chat_log()?;
         let mut log = std::fs::OpenOptions::new()
             .read(true)
             .append(true)
-            .open(dir.path().join("chat.txt"))?;
+            .open(&log_path)?;
         let previous_len = log.metadata()?.len();
         let sender = msg.username.replace('\r', "\\r").replace('\n', "\\n");
         let sender = if sender.is_empty() { "Guest" } else { &sender };
@@ -735,9 +946,9 @@ fn chat_log_saves_full_history_moves_with_storage_and_resets() -> anyhow::Result
     assert!(std::fs::read_to_string(&current_log)?.contains("#502 Host: after move\n"));
     assert!(!original_log.exists());
 
-    // Resetting the storage choice uses the same switch back to app storage.
+    // Resetting the storage choice switches back to the app's private storage.
     let moved_log = std::fs::read_to_string(&current_log)?;
-    room.set_storage(parent.path())?;
+    room.reset_storage(parent.path())?;
     let default_log = room.staging()?.path().parent().unwrap().join("chat.txt");
     assert!(default_log.starts_with(parent.path()));
     assert_eq!(std::fs::read_to_string(&default_log)?, moved_log);
@@ -845,34 +1056,119 @@ fn reset_releases_directories_after_last_reader_and_upload() -> anyhow::Result<(
 
 #[cfg(test)]
 #[test]
-fn storage_switch_releases_unused_folders_and_keeps_only_leased_files() -> anyhow::Result<()> {
+fn switching_selected_folders_keeps_files_and_default_storage_cleans_private_folders(
+) -> anyhow::Result<()> {
     let parent = tempfile::tempdir()?;
-    let other = tempfile::tempdir()?;
+    let first = tempfile::tempdir()?;
+    let second = tempfile::tempdir()?;
     let room = Room::new(parent.path())?;
     assert_eq!(room.storage_path(), parent.path());
-    room.set_storage(other.path())?;
-    assert_eq!(room.storage_path(), other.path());
+    room.set_storage(first.path())?;
+    assert_eq!(room.storage_path(), first.path());
     assert!(std::fs::read_dir(parent.path())?.next().is_none());
-    assert!(std::fs::read_dir(other.path())?.next().is_none());
+    assert!(std::fs::read_dir(first.path())?.next().is_none());
 
     let upload = room.staging()?;
-    let old_dir = upload.path().parent().unwrap().to_owned();
-    assert_eq!(room.storage_path(), old_dir);
-    assert!(room.set_storage(&old_dir.join("nested")).is_err());
-    assert_eq!(room.storage_path(), old_dir);
-    room.set_storage(parent.path())?;
-    assert!(old_dir.exists());
-    assert!(!old_dir.join("chat.txt").exists());
-    room.publish("after switch.txt", upload)?;
-    assert!(room.file("after switch.txt").is_some());
-    #[cfg(not(target_os = "android"))]
-    assert!(room.is_private_path(&old_dir));
-    room.remove("after switch.txt");
-    assert!(!old_dir.exists());
+    assert!(upload.path().starts_with(first.path()));
+    assert!(room.set_storage(&first.path().join("nested")).is_err());
+    assert_eq!(room.storage_path(), first.path());
+    room.publish("first.txt", upload)?;
+    assert_eq!(std::fs::read(first.path().join("first.txt"))?, b"");
+    assert!(room.file("first.txt").is_some());
+
+    // Moving to another selected folder keeps earlier files in their folder
+    // and keeps them available in the shared list.
+    room.set_storage(second.path())?;
+    assert_eq!(room.storage_path(), second.path());
+    assert!(first.path().join("first.txt").exists());
+    assert!(room.file("first.txt").is_some());
+    assert!(room.staging()?.path().starts_with(second.path()));
+    room.remove("first.txt");
+    assert!(!first.path().join("first.txt").exists());
+
+    let mut keep = room.staging()?;
+    keep.write_all(b"keep")?;
+    room.publish("keep.txt", keep)?;
+    assert!(second.path().join("keep.txt").exists());
+    room.reset_storage(parent.path())?;
+    assert_eq!(room.storage_path(), parent.path());
+    // Turning selected storage off leaves its files in place and still managed
+    // by the room until explicitly removed.
+    assert_eq!(std::fs::read(second.path().join("keep.txt"))?, b"keep");
+    assert!(room.file("keep.txt").is_some());
+    assert!(room.staging()?.path().starts_with(parent.path()));
+    room.remove("keep.txt");
+    assert!(!second.path().join("keep.txt").exists());
+
     room.reset()?;
     assert_eq!(room.storage_path(), parent.path());
     assert!(std::fs::read_dir(parent.path())?.next().is_none());
-    assert!(std::fs::read_dir(other.path())?.next().is_none());
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn selected_storage_keeps_real_files_after_new_sessions_and_name_collisions() -> anyhow::Result<()>
+{
+    let parent = tempfile::tempdir()?;
+    let selected = tempfile::tempdir()?;
+    let room = Room::new(parent.path())?;
+    room.set_storage(selected.path())?;
+    let mut file = room.staging()?;
+    file.write_all(b"report")?;
+    let staged = file.path().to_owned();
+    room.publish("report.txt", file)?;
+    assert!(
+        !staged.exists(),
+        "the staging name is replaced by the real name"
+    );
+    assert_eq!(
+        std::fs::read(selected.path().join("report.txt"))?,
+        b"report"
+    );
+    room.post(Draft {
+        username: String::new(),
+        message: "saved next to the files".into(),
+    })?;
+    assert!(selected.path().join("chat.txt").exists());
+
+    room.reset()?;
+    assert!(room.list().is_empty());
+    assert!(!selected.path().join("chat.txt").exists());
+    assert_eq!(
+        std::fs::read(selected.path().join("report.txt"))?,
+        b"report"
+    );
+
+    // A file already in the selected folder is never overwritten by a new
+    // upload with the same display name.
+    std::fs::write(selected.path().join("external.txt"), b"external")?;
+    let mut file = room.staging()?;
+    file.write_all(b"report again")?;
+    room.publish("report.txt", file)?;
+    let mut file = room.staging()?;
+    file.write_all(b"new upload")?;
+    room.publish("external.txt", file)?;
+    assert_eq!(
+        std::fs::read(selected.path().join("report.txt"))?,
+        b"report"
+    );
+    assert_eq!(
+        std::fs::read(selected.path().join("report (2).txt"))?,
+        b"report again"
+    );
+    assert_eq!(
+        std::fs::read(selected.path().join("external.txt"))?,
+        b"external"
+    );
+    assert_eq!(
+        std::fs::read(selected.path().join("external (2).txt"))?,
+        b"new upload"
+    );
+    room.remove("report (2).txt");
+    assert!(!selected.path().join("report (2).txt").exists());
+    room.remove("external (2).txt");
+    assert!(!selected.path().join("external (2).txt").exists());
     Ok(())
 }
 

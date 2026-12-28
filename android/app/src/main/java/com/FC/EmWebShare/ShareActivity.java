@@ -236,7 +236,7 @@ public final class ShareActivity extends NativeActivity {
 
         void scheduleShow() {
             showPending = true;
-            showRetries = 3;
+            showRetries = 12;
             removeCallbacks(showIme);
             post(showIme);
         }
@@ -401,18 +401,28 @@ public final class ShareActivity extends NativeActivity {
                         return;
                     }
                 }
-                if (manager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)) {
+                boolean shown = manager.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+                if (Build.VERSION.SDK_INT >= 30 && getWindowInsetsController() != null) {
+                    // Some IMEs ignore showSoftInput for a view Android has
+                    // not finished handing to them yet; ask the window
+                    // controller as well so a press-and-hold is not left
+                    // without a keyboard.
+                    WindowInsets current = getRootWindowInsets();
+                    boolean imeVisible = current != null
+                            && current.isVisible(WindowInsets.Type.ime());
+                    if (!shown || !imeVisible) {
+                        getWindowInsetsController().show(WindowInsets.Type.ime());
+                    }
+                }
+                if (shown) {
                     showPending = false;
                     return;
-                }
-                if (Build.VERSION.SDK_INT >= 30 && getWindowInsetsController() != null) {
-                    getWindowInsetsController().show(WindowInsets.Type.ime());
                 }
             }
             // The window can have focus before Android starts serving the editor.
             if (showRetries > 0) {
                 showRetries--;
-                postDelayed(showIme, 32);
+                postDelayed(showIme, 50);
             } else {
                 showPending = false;
             }

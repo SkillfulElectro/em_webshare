@@ -99,6 +99,19 @@ struct UploadName {
     file: String,
 }
 
+#[derive(Deserialize)]
+struct UploadCancel {
+    id: String,
+}
+
+async fn cancel_upload(State(api): State<Api>, Json(request): Json<UploadCancel>) -> StatusCode {
+    if api.room.cancel_upload(&request.id) {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
+}
+
 async fn upload_raw(
     State(api): State<Api>,
     Extension(generation): Extension<RoomGeneration>,
@@ -159,6 +172,9 @@ async fn store_upload<E>(
     let mut received = 0u64;
     while let Some(chunk) = chunks.next().await {
         let chunk = chunk.map_err(|_| StatusCode::BAD_REQUEST)?;
+        if progress.cancelled() {
+            return Err(StatusCode::REQUEST_TIMEOUT);
+        }
         received = received
             .checked_add(chunk.len() as u64)
             .ok_or(StatusCode::BAD_REQUEST)?;
@@ -171,6 +187,9 @@ async fn store_upload<E>(
             .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
         progress.advance(chunk.len());
     }
+    if progress.cancelled() {
+        return Err(StatusCode::REQUEST_TIMEOUT);
+    }
     if size.is_some_and(|n| received != n) {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -179,6 +198,9 @@ async fn store_upload<E>(
         .await
         .map_err(|_| StatusCode::INSUFFICIENT_STORAGE)?;
     drop(output);
+    if progress.cancelled() {
+        return Err(StatusCode::REQUEST_TIMEOUT);
+    }
     room.publish_for(generation.0, name, file)
         .map_err(|error| {
             if error.is::<SessionChanged>() {
@@ -307,6 +329,10 @@ fn routes(api: Api) -> Router {
             post(upload)
                 .put(upload_raw)
                 .layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/api/upload/cancel",
+            post(cancel_upload).layer(DefaultBodyLimit::max(4096)),
         )
         .route("/api/download", get(download))
         .route("/api/events", get(events))
@@ -647,7 +673,6 @@ async fn restarting_host_removes_all_previous_private_storage_folders() -> anyho
         username: "Host".into(),
         message: "previous session".into(),
     })?;
-    let selected_dir = room.storage_path();
 
     let (running, task) = start(
         room.clone(),
@@ -662,22 +687,88 @@ async fn restarting_host_removes_all_previous_private_storage_folders() -> anyho
     assert!(room.list().is_empty());
     assert!(room.history(0).1.is_empty());
     assert!(!original_dir.exists());
-    assert!(!selected_dir.exists());
     assert_eq!(room.storage_path(), selected.path());
-    assert!(std::fs::read_dir(selected.path())?.next().is_none());
+    // Selected storage keeps real files on disk and clears only the previous
+    // session's chat log.
+    assert!(!selected.path().join("chat.txt").exists());
+    assert_eq!(std::fs::read(selected.path().join("moved.txt"))?, b"");
 
     room.publish("current.txt", room.staging()?)?;
-    let current_dir = room.storage_path();
+    let current_file = selected.path().join("current.txt");
     running.shutdown();
     task.await??;
     assert!(
         room.file("current.txt").is_some(),
         "stop preserves the room"
     );
-    assert!(current_dir.exists());
+    assert!(current_file.exists());
     drop(running);
     drop(room);
-    assert!(!current_dir.exists());
+    assert_eq!(std::fs::read(&current_file)?, b"");
+    assert!(selected.path().join("moved.txt").exists());
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn cancelling_an_upload_discards_its_staging_file() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let room = Room::new(dir.path())?;
+    let app = routes(Api {
+        room: room.clone(),
+        password: "".into(),
+        token: "session".into(),
+        https: false,
+        pem: "".into(),
+        failures: Default::default(),
+    });
+    let (started, wait_started) = tokio::sync::oneshot::channel();
+    let (resume, wait_resume) = tokio::sync::oneshot::channel();
+    let data = futures_util::stream::once(async {
+        let _ = started.send(());
+        Ok::<_, Infallible>(Bytes::from_static(b"half"))
+    })
+    .chain(futures_util::stream::once(async {
+        wait_resume.await.unwrap();
+        Ok::<_, Infallible>(Bytes::from_static(b" done"))
+    }));
+    let upload = tokio::spawn(
+        app.clone().oneshot(
+            Request::put("/api/upload?file=slow.txt")
+                .header("x-file-size", 9)
+                .body(Body::from_stream(data))?,
+        ),
+    );
+    tokio::time::timeout(Duration::from_secs(5), wait_started).await??;
+    let active = room.uploads();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].filename, "slow.txt");
+    let invalid = app
+        .clone()
+        .oneshot(
+            Request::post("/api/upload/cancel")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"id":"not-an-id"}"#))?,
+        )
+        .await?;
+    assert_eq!(invalid.status(), StatusCode::NOT_FOUND);
+    let cancel = app
+        .clone()
+        .oneshot(
+            Request::post("/api/upload/cancel")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({"id": active[0].id}).to_string(),
+                ))?,
+        )
+        .await?;
+    assert_eq!(cancel.status(), StatusCode::NO_CONTENT);
+    assert!(room.uploads().is_empty());
+    resume.send(()).expect("upload is waiting for its body");
+    assert_eq!(upload.await??.status(), StatusCode::REQUEST_TIMEOUT);
+    assert!(room.file("slow.txt").is_none());
+    room.reset()?;
+    assert!(std::fs::read_dir(dir.path())?.next().is_none());
     Ok(())
 }
 

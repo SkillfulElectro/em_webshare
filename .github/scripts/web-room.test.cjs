@@ -24,6 +24,9 @@ test('room layout adapts rows, chat and navigation for desktop while preserving 
     assert.match(css, /@media \(min-width: 681px\)[\s\S]*?\.file-badge \{ flex-basis: 46px;/);
     assert.match(css, /@media \(min-width: 1100px\)[\s\S]*?\.chat-text \{ font-size: 1\.08rem; \}/);
     assert.match(css, /@media \(min-width: 1100px\)[\s\S]*?#tab-bar \{ width: 360px; \}/);
+    assert.match(css, /@media \(min-width: 681px\)[\s\S]*?#chat-inner \{ max-width: 96rem;/);
+    assert.match(css, /@media \(min-width: 1100px\)[\s\S]*?body\[data-tab=chat\] #chat-panel \{ max-width: 112rem;/);
+    assert.match(css, /@media \(min-width: 1600px\)[\s\S]*?\.chat-msg \{ max-width: min\(60%, 74rem\); \}/);
     assert.match(css, /@media \(min-width: 1600px\)[\s\S]*?\.combined-layout \{ gap: 1\.75rem; \}/);
     assert.match(css, /@media \(pointer: coarse\) and \(min-width: 681px\)[\s\S]*?min-height: 48px;/);
     assert.match(css, /@media \(max-width: 680px\)[\s\S]*?\.chat-msg \{ max-width: 88%; \}/);
@@ -413,6 +416,7 @@ test('local upload keeps its full file name and waits for confirmation before co
     const meter = query('.progress-bar-container');
     const fill = query('.progress-bar-fill');
     assert.match(row.innerHTML, /aria-label="Cancel upload"/);
+    assert.match(row.innerHTML, /<svg class="icon" viewBox="0 0 24 24"/);
     assert.equal(query('.progress-info > span').textContent, name);
     assert.equal(query('.progress-info > span').dir, 'auto');
     assert.equal(meter.attributes.get('aria-label'), 'Uploading: ' + name);
@@ -447,7 +451,8 @@ test('incoming transfer reuses its row and handles an unknown total', () => {
     const update = { id: 'transfer', filename: 'draft.zip', loaded: 50, total: 0 };
     context.handleServerUploadProgress(update);
     const meter = query('.progress-bar-container');
-    assert.doesNotMatch(row.innerHTML, /Cancel upload/);
+    assert.match(row.innerHTML, /aria-label="Cancel incoming transfer"/);
+    assert.match(row.innerHTML, /<svg class="icon" viewBox="0 0 24 24"/);
     assert.equal(meter.attributes.has('aria-valuenow'), false);
     assert.equal(query('.progress-percent').textContent, '—');
     context.handleServerUploadProgress({ ...update, total: 100 });
@@ -455,6 +460,20 @@ test('incoming transfer reuses its row and handles an unknown total', () => {
     assert.equal(list.children.length, 1);
     context.handleServerUploadProgress({ ...update, done: true });
     assert.equal(row.removed, true);
+});
+
+test('incoming transfer can be cancelled and reports its id to the host', async () => {
+    const { context, requests } = room();
+    const { row, query } = transferNodes(context);
+    context.handleServerUploadProgress({ id: 'transfer-id', filename: 'draft.zip', loaded: 10, total: 100 });
+    const cancel = query('.cancel-btn');
+    cancel.onclick();
+    assert.equal(row.removed, true);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, '/api/upload/cancel');
+    assert.deepEqual(JSON.parse(requests[0].body), { id: 'transfer-id' });
+    requests[0].reply(null, 204);
+    await settle();
 });
 
 test('desktop browser Enter does not send on repeat or IME confirmation', () => {
@@ -514,9 +533,19 @@ test('chat autogrow leaves layout to supporting browsers and reads fallback heig
     assert.deepEqual(input.style, { height: '140px', overflowY: 'auto' });
 });
 
+test('sponsor fallback uses the native heart tile instead of an image', () => {
+    const html = readFileSync(resolve(__dirname, '../../web/index.html'), 'utf8');
+    const css = readFileSync(resolve(__dirname, '../../web/styles.css'), 'utf8');
+    assert.match(html, /<span id="sponsor-art" class="sponsor-art" aria-hidden="true"><svg class="icon sponsor-heart"/);
+    assert.match(html, /<img id="sponsor-art-image" alt="" hidden>/);
+    assert.doesNotMatch(html, /id="sponsor-art"[^>]*src="\/sponsor\.png"/);
+    assert.match(css, /\.sponsor-art \.sponsor-heart \{ width: 21px; height: 21px; color: var\(--primary\); stroke-width: 1\.65px; \}/);
+});
+
 test('sponsor keeps its fallback until artwork decodes and drops stale backgrounds', async () => {
     const { context } = room();
     const art = context.document.getElementById('sponsor-art');
+    const artImage = context.document.getElementById('sponsor-art-image');
     const background = context.document.getElementById('sponsor-background');
     const refresh = context.document.getElementById('sponsor-refresh');
     const root = 'https://raw.githubusercontent.com/SkillfulElectro/em_webshare/main/';
@@ -549,7 +578,8 @@ test('sponsor keeps its fallback until artwork decodes and drops stale backgroun
     });
     vm.runInContext(sponsor, context);
     await settle();
-    assert.equal(art.src, '/sponsor.png');
+    assert.equal(artImage.hidden, true);
+    assert.equal(art.attributes.has('data-has-art'), false);
     assert.equal(background.hidden, true);
     assert.equal(decodes.size, 2);
 
@@ -559,13 +589,16 @@ test('sponsor keeps its fallback until artwork decodes and drops stale backgroun
     decodes.get('blob:1')();
     decodes.get('blob:2')();
     await settle();
-    assert.equal(art.src, '/sponsor.png');
+    assert.equal(artImage.hidden, true);
+    assert.equal(art.attributes.has('data-has-art'), false);
     assert.equal(background.hidden, true);
     assert.deepEqual(revoked, ['blob:1', 'blob:2']);
     decodes.get('blob:3')();
     decodes.get('blob:4')();
     await settle();
-    assert.equal(art.src, 'blob:3');
+    assert.equal(artImage.src, 'blob:3');
+    assert.equal(artImage.hidden, false);
+    assert.equal(art.attributes.has('data-has-art'), true);
     assert.equal(background.src, 'blob:4');
     assert.equal(background.hidden, false);
 

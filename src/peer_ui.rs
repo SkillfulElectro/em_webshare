@@ -1,5 +1,5 @@
 use crate::{
-    peer::Peer,
+    peer::{Peer, TransferControl},
     share::{Entry, History, Message, Shared},
     signal::{self, Glyph},
     widgets,
@@ -21,7 +21,6 @@ enum Event {
     Connected(Peer, Vec<Entry>, crate::session::Session, SavedRoom),
     Files(Vec<Entry>),
     Sent(String, Option<u64>),
-    Received,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +45,13 @@ fn save_rooms(path: &Path, rooms: &[SavedRoom]) -> anyhow::Result<()> {
     Ok(())
 }
 
+struct Transfer {
+    direction: &'static str,
+    name: String,
+    control: TransferControl,
+    result: oneshot::Receiver<anyhow::Result<Option<Vec<Entry>>>>,
+}
+
 #[derive(Default)]
 pub struct Connection {
     offered: Option<SavedRoom>,
@@ -62,6 +68,7 @@ pub struct Connection {
     local_page: usize,
     pending: Option<oneshot::Receiver<anyhow::Result<Event>>>,
     pending_history: Option<oneshot::Receiver<anyhow::Result<History>>>,
+    transfers: Vec<Transfer>,
     notice: String,
     messages: Vec<std::sync::Arc<Message>>,
     outgoing: BTreeSet<u64>,
@@ -69,6 +76,14 @@ pub struct Connection {
     username: String,
     cursor: u64,
     last_poll: Option<Instant>,
+}
+
+impl Connection {
+    fn cancel_transfers(&mut self) {
+        for transfer in self.transfers.drain(..) {
+            transfer.control.cancel();
+        }
+    }
 }
 
 pub struct Connections {
@@ -239,6 +254,7 @@ impl Connections {
                     });
             });
         if let Some(index) = close {
+            self.sessions[index].cancel_transfers();
             if self.sessions.len() == 1 {
                 self.sessions[index] = Connection::default();
             } else {
@@ -443,13 +459,24 @@ impl Connections {
         }
     }
 
+    pub fn cancel_transfers(&mut self) {
+        for session in &mut self.sessions {
+            session.cancel_transfers();
+        }
+    }
+
     pub fn repaint_after(&self, visible: bool) -> Option<Duration> {
         if !visible {
             return None;
         }
-        self.sessions
-            .get(self.active)
-            .filter(|session| session.peer.is_some())
+        let session = self.sessions.get(self.active)?;
+        if !session.transfers.is_empty() {
+            return Some(Duration::from_millis(100));
+        }
+        session
+            .peer
+            .is_some()
+            .then(|| session)
             .filter(|session| session.pending_history.is_none())
             .map(|session| match session.last_poll {
                 Some(last) => Duration::from_secs(3).saturating_sub(last.elapsed()),
@@ -651,7 +678,55 @@ impl Connection {
         });
     }
 
+    fn start_transfer(
+        &mut self,
+        ctx: &egui::Context,
+        rt: &Runtime,
+        direction: &'static str,
+        name: String,
+        control: TransferControl,
+        work: impl Future<Output = anyhow::Result<Option<Vec<Entry>>>> + Send + 'static,
+    ) {
+        let (tx, rx) = oneshot::channel();
+        self.transfers.push(Transfer {
+            direction,
+            name,
+            control,
+            result: rx,
+        });
+        let ctx = ctx.clone();
+        ctx.request_repaint();
+        rt.spawn(async move {
+            let result = work.await;
+            if tx.send(result).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+    }
+
     fn poll(&mut self) -> Option<SavedRoom> {
+        let mut index = 0;
+        while index < self.transfers.len() {
+            let result = match self.transfers[index].result.try_recv() {
+                Ok(result) => result,
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    index += 1;
+                    continue;
+                }
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    Err(anyhow::anyhow!("Transfer stopped unexpectedly"))
+                }
+            };
+            let transfer = self.transfers.remove(index);
+            match result {
+                Ok(Some(files)) => self.files = files,
+                Ok(None) => self.notice = "Received in Shared files".into(),
+                Err(error) if !transfer.control.cancelled() => {
+                    self.notice = format!("{error:#}");
+                }
+                Err(_) => (),
+            }
+        }
         if let Some(rx) = self.pending_history.as_mut() {
             match rx.try_recv() {
                 Ok(Ok(history)) => {
@@ -710,7 +785,6 @@ impl Connection {
                 }
                 self.last_poll = None;
             }
-            Ok(Event::Received) => self.notice = "Received in Shared files".into(),
             Err(e) => {
                 self.needs_ca = e.is::<crate::peer::UnknownIssuer>();
                 self.notice = format!("{e:#}");
@@ -912,6 +986,28 @@ impl Connection {
             12.,
             91.,
         );
+        if !self.transfers.is_empty() {
+            ui.add_space(4.);
+            let mut cancel = None;
+            for (index, transfer) in self.transfers.iter().enumerate() {
+                if widgets::transfer_row(
+                    ui,
+                    transfer.direction,
+                    &transfer.name,
+                    transfer.control.loaded(),
+                    transfer.control.total(),
+                    transfer.control.speed(),
+                    "Cancel transfer",
+                ) {
+                    cancel = Some(index);
+                }
+            }
+            if let Some(index) = cancel {
+                let transfer = self.transfers.remove(index);
+                transfer.control.cancel();
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
         ui.add_enabled_ui(self.pending.is_none(), |ui| {
             ui.collapsing("Room files", |ui| {
                 if ui.button("Refresh list").clicked() {
@@ -924,22 +1020,36 @@ impl Connection {
                 }
                 if let Some(name) = select_file(ui, &self.files, &mut self.remote_page, "Download")
                 {
+                    let total = self
+                        .files
+                        .iter()
+                        .find(|file| file.name == name)
+                        .map_or(0, |file| file.size);
+                    let control = TransferControl::new(total);
+                    let task_control = control.clone();
                     let (p, room) = (peer.clone(), room.clone());
                     let generation = room.generation();
-                    self.run(ui.ctx(), rt, async move {
-                        p.download(room, generation, &name).await?;
-                        Ok(Event::Received)
+                    let task_name = name.clone();
+                    self.start_transfer(ui.ctx(), rt, "Download", name, control, async move {
+                        p.download_with(room, generation, &task_name, Some(task_control))
+                            .await?;
+                        Ok(None)
                     });
                 }
             });
             ui.collapsing("Send local files", |ui| {
                 if let Some(name) = select_file(ui, &room.snapshot(), &mut self.local_page, "Send")
                 {
-                    if let Some(source) = room.file_with_size(&name) {
+                    if let Some((source, size)) = room.file_with_size(&name) {
+                        let control = TransferControl::new(size);
+                        let task_control = control.clone();
                         let p = peer.clone();
-                        self.run(ui.ctx(), rt, async move {
-                            p.upload(source, &name).await?;
-                            Ok(Event::Files(p.files().await?))
+                        let task_name = name.clone();
+                        self.start_transfer(ui.ctx(), rt, "Upload", name, control, async move {
+                            p.upload_with((source, size), &task_name, Some(task_control))
+                                .await?;
+                            let files = p.files().await?;
+                            Ok(Some(files))
                         });
                     } else {
                         self.notice = "Local file was removed".into();
