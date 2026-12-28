@@ -24,7 +24,8 @@ test('room layout adapts rows, chat and navigation for desktop while preserving 
     assert.match(css, /@media \(min-width: 681px\)[\s\S]*?\.file-badge \{ flex-basis: 46px;/);
     assert.match(css, /@media \(min-width: 1100px\)[\s\S]*?\.chat-text \{ font-size: 1\.08rem; \}/);
     assert.match(css, /@media \(min-width: 1100px\)[\s\S]*?#tab-bar \{ width: 360px; \}/);
-    assert.match(css, /@media \(min-width: 681px\)[\s\S]*?#chat-inner \{ max-width: 96rem;/);
+    assert.match(css, /#chat-inner \{[^}]*width: 100%;/);
+    assert.doesNotMatch(css, /#chat-inner \{ max-width: 96rem;/);
     assert.match(css, /@media \(min-width: 1100px\)[\s\S]*?body\[data-tab=chat\] #chat-panel \{ max-width: 112rem;/);
     assert.match(css, /@media \(min-width: 1600px\)[\s\S]*?\.chat-msg \{ max-width: min\(60%, 74rem\); \}/);
     assert.match(css, /@media \(min-width: 1600px\)[\s\S]*?\.combined-layout \{ gap: 1\.75rem; \}/);

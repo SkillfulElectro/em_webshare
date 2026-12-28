@@ -151,7 +151,7 @@ input:not([type=file]), textarea {
 .progress-bar-fill { height: 100%; background: var(--primary); transform: scaleX(0); transform-origin: left; transition: transform .13s ease-out; }
 .server-upload .progress-bar-fill { background: var(--focus); }
 #chat-panel { scroll-margin-bottom: 110px; margin-top: 1rem; display: flex; flex-direction: column; height: min(44rem, calc(100dvh - 9rem)); min-height: 24rem; }
-#chat-inner { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+#chat-inner { flex: 1 1 auto; width: 100%; display: flex; flex-direction: column; min-height: 0; }
 #chat-user-row, #chat-input-row { flex: none; }
 #chat-user-row { margin-top: 0; }
 #chat-user-row { gap: .8rem; padding: .7rem .85rem; border: 1px solid var(--line); border-radius: 18px; background: var(--canvas); }
@@ -165,7 +165,7 @@ input:not([type=file]), textarea {
     flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
     margin-block: .9rem; padding: .25rem 0; border: 0; background: transparent;
 }
-#chat-messages:empty::before { content: 'No messages yet.'; margin-block: auto; color: var(--muted); }
+#chat-messages:empty::before { content: 'No messages yet.'; align-self: center; margin-block: auto; color: var(--muted); }
 #chat-scroll-latest { flex: none; display: flex; justify-content: center; margin: -.35rem 0 .45rem; }
 #chat-scroll-btn { min-height: 34px; padding: .35rem .9rem; border-radius: 999px; font-size: .82rem; }
 .chat-msg { flex: none; min-width: min(14rem, 100%); max-width: min(100%, 46rem); background: var(--raised); border: 1px solid var(--line); border-radius: 20px; padding: .8rem 1rem .35rem; }
@@ -288,7 +288,7 @@ body[data-tab=chat] #chat-panel { margin: 0 auto; width: 100%; max-width: 96rem;
 #tab-bar button:not(:disabled):hover { background: var(--nav-hover); }
 #tab-bar button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 #notification-container { bottom: calc(96px + env(safe-area-inset-bottom)); }
-@media (min-width: 681px) { #tab-bar { width: 260px; } #chat-panel { padding: 1.75rem; } #chat-inner { max-width: 96rem; margin-inline: auto; } }
+@media (min-width: 681px) { #tab-bar { width: 260px; } #chat-panel { padding: 1.75rem; } }
 @media (max-width: 680px) {
     .chat-msg { max-width: 88%; }
     #send { order: -1; }
