@@ -598,7 +598,7 @@ impl Room {
             (storage.retire(), log)
         };
         {
-            let uploads = self.uploads.lock();
+            let mut uploads = self.uploads.lock();
             for upload in uploads.values() {
                 upload.cancelled.store(true, Ordering::Relaxed);
             }
