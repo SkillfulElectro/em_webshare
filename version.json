@@ -1,5 +1,5 @@
 {
   "release": "1.1.0",
   "prerelease": null,
-  "release_notes": "- Adapt the native app, browser room and project website layouts for both desktop and mobile sizes, with larger desktop typography, rows, chat and controls.\n- Keep compact layouts and touch targets on phones, and keep project-site navigation available on narrow screens.\n- Add a Jump to latest button for browser chat when reading older messages."
+  "release_notes": "- Adapt the native app, browser room and project website layouts for both desktop and mobile sizes, with larger desktop typography, rows, chat and controls.\n- Widen browser chat messages for desktop while keeping compact phone layouts and touch targets.\n- Use the native heart tile as the browser sponsor fallback and show incoming and outgoing transfer metrics with trash cancel controls in both the native app and browser room.\n- Make Android text fields open the keyboard more reliably on tap and press-and-hold.\n- Keep files uploaded to a chosen temporary storage folder in that folder after storage is turned off, while default temporary storage still cleans up between sessions."
 }
