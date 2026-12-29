@@ -97,7 +97,7 @@ jobs:
           save-if: ${{ github.ref_type == 'branch' }}
       - name: Set up Java 17
         if: matrix.android
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with: {distribution: temurin, java-version: '17'}
       - name: Set up Gradle
         if: matrix.android
