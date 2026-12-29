@@ -24,7 +24,7 @@ cosmic-text = { version = "0.19", default-features = false, features = ["fontcon
 async-stream = "0.3"
 futures-util = { version = "0.3", default-features = false }
 h3 = "0.0.8"
-h3-quinn = "0.0.10"
+h3-quinn = "0.0.12"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 axum = { version = "0.8", features = ["multipart"] }
 axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
