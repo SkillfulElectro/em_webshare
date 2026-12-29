@@ -1,4 +1,4 @@
-plugins { id 'com.android.application' version '8.7.3' }
+plugins { id 'com.android.application' version '9.5.3' }
 
 def selectedAbi = providers.gradleProperty('emwsAbi').orNull
 def buildNumber = providers.environmentVariable('EMWS_ANDROID_CODE').orElse('1').get().toInteger()
