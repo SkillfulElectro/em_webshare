@@ -40,7 +40,7 @@ jobs:
       version: ${{ steps.metadata.outputs.version }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
       - name: Resolve build version
         id: metadata
         env:
@@ -70,7 +70,7 @@ jobs:
       PACKAGE: ${{ matrix.package }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
       - name: Install Linux build dependencies
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libgl1-mesa-dev libx11-dev libasound2-dev
@@ -311,12 +311,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out release tooling from the build revision
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           path: .release-source
           persist-credentials: false
       - name: Check out release feed
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           path: .release-feed

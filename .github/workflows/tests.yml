@@ -28,7 +28,7 @@ jobs:
           - {label: macOS tests, os: macos-15-intel, target: x86_64-apple-darwin}
           - {label: Windows tests, os: windows-latest, target: x86_64-pc-windows-msvc}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libgl1-mesa-dev libx11-dev libasound2-dev fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
@@ -57,7 +57,7 @@ jobs:
     name: Build Android smoke APKs
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-linux-android
@@ -116,7 +116,7 @@ jobs:
           - {label: Android 12 keyboard and focus, api: 31}
           - {label: Android 15 keyboard and clipboard, api: 35}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: android-smoke-apks
