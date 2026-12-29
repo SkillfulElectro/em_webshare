@@ -1,0 +1,68 @@
+name: Bug report
+description: Report a problem with the app, browser room, or project site.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Do not include room passwords, private file contents, or certificate private keys.
+        For security vulnerabilities, follow SECURITY.md instead of opening a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Release version shown in About, or the commit hash for a local build.
+      placeholder: "1.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Android
+        - Windows
+        - macOS
+        - Linux
+        - Browser room (desktop)
+        - Browser room (phone/tablet)
+        - Project website
+        - Other / unsure
+    validations:
+      required: true
+  - type: input
+    id: install
+    attributes:
+      label: How did you install it?
+      description: Release asset, package manager, or local build.
+      placeholder: Android universal ZIP, macOS arm64 DMG, cargo build...
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include room setup (plain HTTP or HTTPS, HTTP mode), device/network setup, and the actions that trigger the bug.
+      placeholder: |
+        1. Host a room with ...
+        2. Join from ...
+        3. Tap/open ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include exact error messages, logs, or screenshots if available.
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Network/VPN/firewall notes, browser name and version, or anything else useful.

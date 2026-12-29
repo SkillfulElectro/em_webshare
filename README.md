@@ -13,8 +13,31 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/SkillfulElectro/em_webshare/releases/latest"><img src="https://img.shields.io/github/v/release/SkillfulElectro/em_webshare?color=2c725b" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/SkillfulElectro/em_webshare?color=2c725b" alt="AGPL-3.0 license"></a>
   <a href="https://github.com/SkillfulElectro/em_webshare/releases"><img src="https://img.shields.io/github/downloads/SkillfulElectro/em_webshare/total?label=all-time%20downloads&amp;color=2c725b" alt="All-time downloads across GitHub Releases"></a>
+  <a href="#downloads"><img src="https://img.shields.io/badge/platform-Android%20%7C%20macOS%20%7C%20Windows%20%7C%20Linux-2c725b" alt="Supported platforms"></a>
 </p>
+
+<p align="center">
+  <a href="#features">Features</a>
+  · <a href="#how-it-works">How it works</a>
+  · <a href="docs/ARCHITECTURE.md">Architecture</a>
+  · <a href="docs/FAQ.md">FAQ &amp; troubleshooting</a>
+  · <a href="CONTRIBUTING.md">Contributing</a>
+  · <a href="SECURITY.md">Security</a>
+</p>
+
+## Features
+
+- **Local and private:** devices talk over the local network; rooms, files, and chat never go through a cloud service.
+- **App or browser:** host from Android, Windows, macOS, or Linux and let guests join from the native app or any modern browser.
+- **Two-way file transfer:** send files and folders to the room, download shared files, watch live progress, and cancel transfers with the trash button. Uploads appear atomically only after they finish.
+- **Room chat:** Unicode and RTL-friendly messages, a 500-message in-app cache, a complete `chat.txt` log, copy buttons, and a jump-to-latest control.
+- **Security options:** optional room password, local HTTPS CA, certificate fingerprint verification, HTTP/1.1, HTTP/2, and HTTP/3 over QUIC.
+- **Easy discovery:** nearby room beacons, saved rooms, manual joining by address, and host certificate export/import.
+- **Flexible storage:** keep received files in a chosen persistent folder or use the default temporary folder that cleans up between sessions.
+- **Comfortable UI:** dark and light themes, responsive layouts for phones, tablets, and desktops, and built-in update checks.
 
 ## Screenshots
 
@@ -47,6 +70,16 @@ If you change networks, restart sharing to refresh the addresses. Your firewall 
 
 Chat keeps Unicode text and emoji intact across native and browser rooms. Native message drafts, chat history, and shared filenames use system fonts to shape right-to-left and other complex scripts. Android uses its system renderer for color emoji. The characters and emoji you see depend on the fonts installed on your device. On Ubuntu, `fonts-noto-core`, `fonts-noto-cjk`, and `fonts-noto-color-emoji` provide broad coverage.
 
+## How it works
+
+EMWebShare is host-centric and self-contained. The host app embeds an HTTP server and the browser room files, so guests need no install and no internet connection:
+
+- **Host:** a Rust app built with `eframe`/`egui` for desktop and Android, an `axum` server with TLS, HTTP/2, HTTP/1.1, and optional HTTP/3, plus the shared room state in [`src/share.rs`](src/share.rs).
+- **Guests:** browsers load the embedded vanilla HTML/CSS/JS room from [`web/`](web/); native app peers use the Rust client in [`src/peer.rs`](src/peer.rs) and can prefer HTTP/3 for transfers.
+- **Discovery:** while hosting, the app can announce the room on UDP port `37771`. Joining by address works without discovery.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the component map, HTTP API, storage lifecycle, security model, and release pipeline.
+
 ## Build from source
 
 ### Desktop
@@ -65,6 +98,26 @@ Run `cargo run --release` on the host, or build for the matching Rust target:
 ### Android
 
 Use a development machine with JDK 17, Gradle 8.9, Android SDK Platform 35, NDK r28 or newer, and `cargo-ndk`. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`, put Gradle on `PATH`, then run `bash android/build-apk.sh`. Gradle writes unsigned release APKs for `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64` under `android/app/build/outputs/apk/release/`; sign before installing. The CI ZIPs contain signed APKs. The Android activity bridges the document picker, system clipboard and local network information. Files selected with the picker do not require broad storage permissions.
+
+### Tests and checks
+
+Run the same lightweight checks as CI before opening a pull request:
+
+```sh
+cargo fmt --check
+cargo test --locked --lib
+node --check web/scripts.js
+node --check web/sponsor.js
+node --test .github/scripts/web-room.test.cjs
+```
+
+On Linux, set `EMWS_TEST_SYSTEM_FONTS=true` to include the system-font shaping tests. The ignored `transfer_comparison` benchmark measures HTTPS loopback throughput:
+
+```sh
+cargo test --locked --lib transfer_comparison -- --ignored --nocapture
+```
+
+The manual [Tests workflow](https://github.com/SkillfulElectro/em_webshare/actions/workflows/tests.yml) runs the Rust and browser tests on Linux, macOS, and Windows. It also builds Android smoke APKs and drives keyboard and clipboard checks on Android 12 and Android 15 emulators.
 
 ### CI builds and publishing
 
@@ -98,6 +151,17 @@ CI embeds the repository and version automatically. To test updates in a local b
 - HTTPS uses a local CA stored in the host's application data directory; several CAs are kept and the selected one is served. The browser can download that public certificate from `/cert.crt`; verify its provenance before installing it. Passwords travel in a login request, and subsequent requests use an HTTP-only session cookie. Plain HTTP is unencrypted. Opening a room with the other scheme redirects to the configured scheme on the same host and port. Browsers must trust the certificate before receiving an HTTPS-to-HTTP redirect; a plain room without a configured CA uses a temporary certificate for the redirect. Login and upload requests must use the displayed address directly. HTTPS responses expire HSTS and clear browser HTTP/3 advertisements when HTTP/3 is not offered to browsers.
 - Live downloads of unfinished uploads are not part of this port. Browsers discover HTTP/3 through `Alt-Svc` on the same port, so no port redirect is needed.
 
+## Related projects
+
+Other open-source tools solve adjacent local-transfer problems:
+
+- [LocalSend](https://localsend.org/) focuses on cross-platform device-to-device file and text sharing.
+- [PairDrop](https://pairdrop.net/) and [Snapdrop](https://snapdrop.net/) offer browser-based local file sharing.
+- [croc](https://github.com/schollz/croc) provides command-line encrypted file transfer between computers.
+- [KDE Connect](https://kdeconnect.kde.org/) integrates phones and desktops with notifications and device controls.
+
+EMWebShare focuses on a persistent room model: one host address serves both installed apps and arbitrary browsers, with room chat, optional HTTPS/HTTP/3, and a shared file list.
+
 ## Support EMWebShare
 
 Open **About** in the app or in a browser room for links to GitHub, support, and source code. The sponsor card has a refresh button and optional sound, off by default. It shows bundled artwork if no sponsor is active or the list can’t load.
@@ -110,3 +174,15 @@ Open **About** in the app or in a browser room for links to GitHub, support, and
   ```
 
 - **Sponsor the project:** Read the [sponsor policy](SPONSOR_POLICY.md) and contact [@mronoob on Telegram](https://t.me/mronoob) about a placement.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for build prerequisites, test commands, coding expectations, and the release process. For usage questions and common fixes, see [docs/FAQ.md](docs/FAQ.md). Please report security issues privately as described in [SECURITY.md](SECURITY.md).
+
+## Security
+
+EMWebShare is designed for trusted local networks. Plain HTTP rooms are unencrypted; use HTTPS and a room password when you need protection on a shared network. Read [SECURITY.md](SECURITY.md) for the threat model, hardening advice, and vulnerability reporting process.
+
+## License
+
+EMWebShare is licensed under the [GNU Affero General Public License v3.0](LICENSE). The EMWebShare name, logo, and branding assets are covered by [TRADEMARKS.md](TRADEMARKS.md). Bundled Noto fonts are distributed under the [SIL Open Font License](branding/licenses/OFL-NotoSans.txt).

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: FAQ and troubleshooting
+    url: https://github.com/SkillfulElectro/em_webshare/blob/main/docs/FAQ.md
+    about: Check common setup, storage, and connection questions first.
+  - name: Security policy
+    url: https://github.com/SkillfulElectro/em_webshare/blob/main/SECURITY.md
+    about: Report vulnerabilities privately instead of opening a public issue.
+  - name: Contributing guide
+    url: https://github.com/SkillfulElectro/em_webshare/blob/main/CONTRIBUTING.md
+    about: Build prerequisites, tests, and pull request expectations.
