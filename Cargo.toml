@@ -16,7 +16,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 semver = { version = "1", features = ["serde"] }
 if-addrs = "0.15"
 socket2 = { version = "0.6", features = ["all"] }
-walkdir = "2"
+walkdir = "3"
 anyhow = "1"
 ab_glyph = "0.2"
 base64 = "0.22"
